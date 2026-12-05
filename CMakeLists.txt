@@ -44,10 +44,9 @@ if(NOT IS_DIRECTORY "${PSX_PRELOADED_MODS}")
 endif()
 
 # Box art for the launcher is optional: put your own at launcher_assets/img/boxart.tga.
-set(TP_BOXART "${CMAKE_CURRENT_SOURCE_DIR}/launcher_assets/img/boxart.tga")
 set(TP_BOXART_ARGS)
-if(EXISTS "${TP_BOXART}")
-    set(TP_BOXART_ARGS LAUNCHER_BOXART "${TP_BOXART}")
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/launcher_assets/img/boxart.tga")
+    set(TP_BOXART_ARGS LAUNCHER_BOXART "${CMAKE_CURRENT_SOURCE_DIR}/launcher_assets/img/boxart.tga")
 endif()
 
 psxrecomp_add_game_runtime(psx-runtime
@@ -103,6 +102,15 @@ target_sources(psx-runtime PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/src/mods/tp_customlevels.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/mods/tp_crash.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/mods/tp_render.c")
+# The setup host (the download build, no game code yet) links empty stand-ins for the game
+# functions the mods call directly. Same test as the framework's for "no game C".
+set(TP_HAS_GAME_C FALSE)
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/generated/SCUS_946.47_dispatch.c")
+    set(TP_HAS_GAME_C TRUE)
+endif()
+if(PSXRECOMP_FORCE_SETUP_HOST OR NOT TP_HAS_GAME_C)
+    target_sources(psx-runtime PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/setup_host_stubs.c")
+endif()
 # The console's disc activity reads the framework's device-event ring (device_trace.h)
 # when this framework version has it.
 file(GLOB_RECURSE TP_DEVICE_TRACE_SRC "${PSXRECOMP_ROOT}/runtime/*device_trace.c*")

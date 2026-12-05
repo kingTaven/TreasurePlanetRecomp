@@ -63,6 +63,15 @@ fi
 if [[ -d "${ROOT}/assets" ]]; then
   EXTRA_PROJECT+=(--project-dir assets)
 fi
+# Our framework changes. The staged psxrecomp/ already has them applied; the patch
+# ships too, because CMakeLists.txt names it.
+if [[ -d "${ROOT}/patches" ]]; then
+  EXTRA_PROJECT+=(--project-dir patches)
+fi
+# Optional launcher box art (launcher_assets/img/boxart.tga): not in the repo, players may add it.
+if [[ -d "${ROOT}/launcher_assets" ]]; then
+  EXTRA_PROJECT+=(--project-dir launcher_assets)
+fi
 # Generated symbol headers. Game-owned C in src/ includes these by relative
 # path ("../psx_symbols.h"), so they are compile inputs of the shipped tree even
 # though nothing in CMakeLists.txt names them.
@@ -90,5 +99,4 @@ exec bash "${PACKAGER}" \
   --project-file codegen_setup.h \
   --project-file README.md \
   --project-dir seeds \
-  --project-dir launcher_assets \
   "${EXTRA_PROJECT[@]}"

@@ -32,7 +32,16 @@ On the Mods page, under Debug & Practice (each one off until you tick it):
   His files are built from your own Crash Bandicoot disc, see below.
 - **Research Tools**: RAM and VRAM snapshots (F5, F8) and logs, for reverse engineering.
 
-## Building
+## Download (Windows)
+
+Get `treasureplanet-<version>-windows-x64.zip` from
+[Releases](https://github.com/kingTaven/TreasurePlanetRecomp/releases), unzip it anywhere
+and run `TreasurePlanet_Recompiled.exe`. On first launch it asks for your disc, generates
+the game's code from it and builds the game on your PC. That takes a few minutes, and the
+first time it downloads a free compiler pack. You need Python 3 installed. The download
+contains nothing from the game.
+
+## Building from source
 
 You need your own disc image of the game (the .cue and .bin), Git, Python 3, CMake 3.20
 or newer, Ninja and a C/C++ compiler. psxrecomp's
