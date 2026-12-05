@@ -1,0 +1,978 @@
+# Autofilled by tools/new_project_layout/probe_disc.py from your legal dump.
+# Review before shipping. Runtime quirks / overlay seeds still need hand work.
+
+[game]
+name = "TreasurePlanet"
+id = "SCUS-94647"
+players = 1
+exe = "disc/SCUS_946.47"
+disc = ""
+load_address = "0x80010000"
+entry_pc = "0x80098C48"
+text_size = "0x000CA800"
+stack_base = "0x801FFFF0"
+
+# Digests are for data Track 01 (first BINARY FILE / TRACK 01).
+[prepare_disc]
+out_dir = "disc"
+bin_name = "Disney's Treasure Planet (USA).bin"
+cue_name = "Disney's Treasure Planet (USA).cue"
+boot_exe = "SCUS_946.47"
+known_sizes = [586534704]
+known_md5 = [
+  "b50ba2b09b4b9005e097d621bc5d6e5f",
+]
+known_sha1 = [
+  "f01d2c76a6541454beb911e94f69b8e75aea055e",
+]
+known_crc32 = [
+  "89d392e1",
+]
+
+[recompiler]
+seeds = "seeds/ghidra_funcs.txt"
+out_dir = "generated"
+strict = true
+mod_function_entry_funcs = ["0x8001D048", "0x8003C600", "0x8003BB74", "0x8009D69C", "0x8009D6B4", "0x8006BD40", "0x8003C8BC", "0x8003C180"]   # FlyCam switch point (debug text routine)
+
+[runtime]
+window_title = "TreasurePlanet Recompiled"
+memcard_dir = "saves"
+overlay_cache = true
+
+[video]
+renderer = "software"
+aspect_ratio = "16:9"
+
+[widescreen]
+hud_sprt_squash = true
+auto_ui_squash  = true
+
+[widescreen.cull]
+auto_screen_x = true
+
+[controller]
+default_mode = "digital"
+
+# Online mount gate: digests + track count + optional TOC fingerprint
+# (see docs/NETPLAY.md).
+multitap_analog = true
+[netplay]
+require_cue = true
+required_tracks = 1
+required_disc_fp = "db6d6e6eb9d6dcb8b107cf8a91edc15bf30003a7a8f3f77fb9e24756764a1545"
+
+# --- Widescreen: build-time patches (outcode left/right bits off; 2x object/sector cone) ---
+
+[[recompiler.patch]]
+id          = "ws-80062c78"
+address     = "0x80062C78"
+expected    = "0x35EF0004"
+replacement = "0x00000000"
+note        = "Widescreen: stop 4:3 horizontal culling (draw-only)"
+
+[[recompiler.patch]]
+id          = "ws-80062c84"
+address     = "0x80062C84"
+expected    = "0x35EF0008"
+replacement = "0x00000000"
+note        = "Widescreen: stop 4:3 horizontal culling (draw-only)"
+
+[[recompiler.patch]]
+id          = "ws-80062ccc"
+address     = "0x80062CCC"
+expected    = "0x35EF000C"
+replacement = "0x00000000"
+note        = "Widescreen: stop 4:3 horizontal culling (draw-only)"
+
+[[recompiler.patch]]
+id          = "ws-80063924"
+address     = "0x80063924"
+expected    = "0x35CE0004"
+replacement = "0x00000000"
+note        = "Widescreen: stop 4:3 horizontal culling (draw-only)"
+
+[[recompiler.patch]]
+id          = "ws-80063930"
+address     = "0x80063930"
+expected    = "0x35CE0008"
+replacement = "0x00000000"
+note        = "Widescreen: stop 4:3 horizontal culling (draw-only)"
+
+[[recompiler.patch]]
+id          = "ws-800642cc"
+address     = "0x800642CC"
+expected    = "0x35CE0004"
+replacement = "0x00000000"
+note        = "Widescreen: stop 4:3 horizontal culling (draw-only)"
+
+[[recompiler.patch]]
+id          = "ws-800642d8"
+address     = "0x800642D8"
+expected    = "0x35CE0008"
+replacement = "0x00000000"
+note        = "Widescreen: stop 4:3 horizontal culling (draw-only)"
+
+[[recompiler.patch]]
+id          = "ws-80064e20"
+address     = "0x80064E20"
+expected    = "0x35CE0004"
+replacement = "0x00000000"
+note        = "Widescreen: stop 4:3 horizontal culling (draw-only)"
+
+[[recompiler.patch]]
+id          = "ws-80064e2c"
+address     = "0x80064E2C"
+expected    = "0x35CE0008"
+replacement = "0x00000000"
+note        = "Widescreen: stop 4:3 horizontal culling (draw-only)"
+
+[[recompiler.patch]]
+id          = "ws-80065e50"
+address     = "0x80065E50"
+expected    = "0x35CE0004"
+replacement = "0x00000000"
+note        = "Widescreen: stop 4:3 horizontal culling (draw-only)"
+
+[[recompiler.patch]]
+id          = "ws-80065e5c"
+address     = "0x80065E5C"
+expected    = "0x35CE0008"
+replacement = "0x00000000"
+note        = "Widescreen: stop 4:3 horizontal culling (draw-only)"
+
+[[recompiler.patch]]
+id          = "ws-80066484"
+address     = "0x80066484"
+expected    = "0x356B0004"
+replacement = "0x00000000"
+note        = "Widescreen: stop 4:3 horizontal culling (draw-only)"
+
+[[recompiler.patch]]
+id          = "ws-80066490"
+address     = "0x80066490"
+expected    = "0x356B0008"
+replacement = "0x00000000"
+note        = "Widescreen: stop 4:3 horizontal culling (draw-only)"
+
+[[recompiler.patch]]
+id          = "ws-800667d0"
+address     = "0x800667D0"
+expected    = "0x356B0004"
+replacement = "0x00000000"
+note        = "Widescreen: stop 4:3 horizontal culling (draw-only)"
+
+[[recompiler.patch]]
+id          = "ws-800667dc"
+address     = "0x800667DC"
+expected    = "0x356B0008"
+replacement = "0x00000000"
+note        = "Widescreen: stop 4:3 horizontal culling (draw-only)"
+
+[[recompiler.patch]]
+id          = "ws-80093a8c"
+address     = "0x80093A8C"
+expected    = "0x36940004"
+replacement = "0x00000000"
+note        = "Widescreen: stop 4:3 horizontal culling (draw-only)"
+
+[[recompiler.patch]]
+id          = "ws-80093a98"
+address     = "0x80093A98"
+expected    = "0x36940008"
+replacement = "0x00000000"
+note        = "Widescreen: stop 4:3 horizontal culling (draw-only)"
+
+[[recompiler.patch]]
+id          = "ws-80093acc"
+address     = "0x80093ACC"
+expected    = "0x36B50004"
+replacement = "0x00000000"
+note        = "Widescreen: stop 4:3 horizontal culling (draw-only)"
+
+[[recompiler.patch]]
+id          = "ws-80093ad8"
+address     = "0x80093AD8"
+expected    = "0x36B50008"
+replacement = "0x00000000"
+note        = "Widescreen: stop 4:3 horizontal culling (draw-only)"
+
+[[recompiler.patch]]
+id          = "ws-80093b0c"
+address     = "0x80093B0C"
+expected    = "0x36D60004"
+replacement = "0x00000000"
+note        = "Widescreen: stop 4:3 horizontal culling (draw-only)"
+
+[[recompiler.patch]]
+id          = "ws-80093b18"
+address     = "0x80093B18"
+expected    = "0x36D60008"
+replacement = "0x00000000"
+note        = "Widescreen: stop 4:3 horizontal culling (draw-only)"
+
+[[recompiler.patch]]
+id          = "ws-8001a584"
+address     = "0x8001A584"
+expected    = "0x00451023"
+replacement = "0x00021043"
+note        = "Widescreen: stop 4:3 horizontal culling (draw-only)"
+
+[[recompiler.patch]]
+id          = "ws-8001a728"
+address     = "0x8001A728"
+expected    = "0x00E51823"
+replacement = "0x00071843"
+note        = "Widescreen: stop 4:3 horizontal culling (draw-only)"
+
+# --- Widescreen: cutscene letterbox bars span -224..736 (clipped to 0..512 at 4:3) ---
+
+[[recompiler.patch]]
+id          = "ws-bars-80093320"
+address     = "0x80093320"
+expected    = "0x24030200"
+replacement = "0x240302E0"
+note        = "Letterbox: right edge 512 -> 736"
+
+[[recompiler.patch]]
+id          = "ws-bars-80093350"
+address     = "0x80093350"
+expected    = "0xA4C00008"
+replacement = "0x3409FF20"
+note        = "Letterbox: t1 = 0x0000FF20 (x=-224, y=0)"
+
+[[recompiler.patch]]
+id          = "ws-bars-80093354"
+address     = "0x80093354"
+expected    = "0xA4C0000A"
+replacement = "0xACC90008"
+note        = "Letterbox: top bar x0/y0 via one word store"
+
+[[recompiler.patch]]
+id          = "ws-bars-80093360"
+address     = "0x80093360"
+expected    = "0xA4C00010"
+replacement = "0xA4C90010"
+note        = "Letterbox: top bar x2 = -224"
+
+[[recompiler.patch]]
+id          = "ws-bars-80093380"
+address     = "0x80093380"
+expected    = "0xA4A00008"
+replacement = "0xA4A90008"
+note        = "Letterbox: bottom bar x0 = -224"
+
+[[recompiler.patch]]
+id          = "ws-bars-80093388"
+address     = "0x80093388"
+expected    = "0xA4A00010"
+replacement = "0xA4A90010"
+note        = "Letterbox: bottom bar x2 = -224"
+
+# --- Instant boot: skip the Sony logo and the three boot movies (remove this block to restore) ---
+
+[[recompiler.patch]]
+id          = "boot-800d9804"
+address     = "0x800D9804"
+expected    = "0x0C03659B"
+replacement = "0x00000000"
+note        = "Sony logo: skip call to 0x800D966C"
+
+[[recompiler.patch]]
+id          = "boot-800d98e8"
+address     = "0x800D98E8"
+expected    = "0x0C014A43"
+replacement = "0x00000000"
+note        = "DI_LOGO.STR: don't queue the Disney Interactive movie"
+
+[[recompiler.patch]]
+id          = "boot-800d9900"
+address     = "0x800D9900"
+expected    = "0x0C014A43"
+replacement = "0x00000000"
+note        = "MGN_15A.STR: don't queue the Magenta movie"
+
+[[recompiler.patch]]
+id          = "boot-800d9918"
+address     = "0x800D9918"
+expected    = "0x0C014A43"
+replacement = "0x00000000"
+note        = "SEQ12.STR: don't queue the opening movie"
+
+# --- Full-screen dims/fades drawn as TILE rects so native-wide's full-screen rect
+# detection (gpu_flat_rect) extends them across 16:9. Identical at 4:3.
+
+[[recompiler.patch]]
+id          = "ws-tile-8006d914"
+address     = "0x8006D914"
+expected    = "0xA4430012"
+replacement = "0xA443000E"
+note        = "dim -> TILE: height 240 into +0xE"
+
+[[recompiler.patch]]
+id          = "ws-tile-8006d91c"
+address     = "0x8006D91C"
+expected    = "0x24030005"
+replacement = "0x24030003"
+note        = "dim -> TILE: length 3"
+
+[[recompiler.patch]]
+id          = "ws-tile-8006d928"
+address     = "0x8006D928"
+expected    = "0x2404002A"
+replacement = "0x24040062"
+note        = "dim -> TILE: code 0x62 (semi rect)"
+
+[[recompiler.patch]]
+id          = "ws-tile-8006d934"
+address     = "0x8006D934"
+expected    = "0xA440000E"
+replacement = "0x00000000"
+note        = "dim -> TILE: drop y1=0 store"
+
+[[recompiler.patch]]
+id          = "ws-tile-8006db14"
+address     = "0x8006DB14"
+expected    = "0xA4430012"
+replacement = "0xA443000E"
+note        = "dim -> TILE: height 240 into +0xE"
+
+[[recompiler.patch]]
+id          = "ws-tile-8006db1c"
+address     = "0x8006DB1C"
+expected    = "0x24030005"
+replacement = "0x24030003"
+note        = "dim -> TILE: length 3"
+
+[[recompiler.patch]]
+id          = "ws-tile-8006db28"
+address     = "0x8006DB28"
+expected    = "0x2404002A"
+replacement = "0x24040062"
+note        = "dim -> TILE: code 0x62 (semi rect)"
+
+[[recompiler.patch]]
+id          = "ws-tile-8006db34"
+address     = "0x8006DB34"
+expected    = "0xA440000E"
+replacement = "0x00000000"
+note        = "dim -> TILE: drop y1=0 store"
+
+[[recompiler.patch]]
+id          = "ws-tile-8006dd40"
+address     = "0x8006DD40"
+expected    = "0xA4430012"
+replacement = "0xA443000E"
+note        = "dim -> TILE: height 240 into +0xE"
+
+[[recompiler.patch]]
+id          = "ws-tile-8006dd48"
+address     = "0x8006DD48"
+expected    = "0x24030005"
+replacement = "0x24030003"
+note        = "dim -> TILE: length 3"
+
+[[recompiler.patch]]
+id          = "ws-tile-8006dd54"
+address     = "0x8006DD54"
+expected    = "0x2404002A"
+replacement = "0x24040062"
+note        = "dim -> TILE: code 0x62 (semi rect)"
+
+[[recompiler.patch]]
+id          = "ws-tile-8006dd60"
+address     = "0x8006DD60"
+expected    = "0xA440000E"
+replacement = "0x00000000"
+note        = "dim -> TILE: drop y1=0 store"
+
+[[recompiler.patch]]
+id          = "ws-tile-8006e490"
+address     = "0x8006E490"
+expected    = "0xA4430012"
+replacement = "0xA443000E"
+note        = "dim -> TILE: height 240 into +0xE"
+
+[[recompiler.patch]]
+id          = "ws-tile-8006e498"
+address     = "0x8006E498"
+expected    = "0x24030005"
+replacement = "0x24030003"
+note        = "dim -> TILE: length 3"
+
+[[recompiler.patch]]
+id          = "ws-tile-8006e4a4"
+address     = "0x8006E4A4"
+expected    = "0x2404002A"
+replacement = "0x24040062"
+note        = "dim -> TILE: code 0x62 (semi rect)"
+
+[[recompiler.patch]]
+id          = "ws-tile-8006e4b0"
+address     = "0x8006E4B0"
+expected    = "0xA440000E"
+replacement = "0x00000000"
+note        = "dim -> TILE: drop y1=0 store"
+
+[[recompiler.patch]]
+id          = "ws-tile-8006e5e4"
+address     = "0x8006E5E4"
+expected    = "0xA4430012"
+replacement = "0xA443000E"
+note        = "dim -> TILE: height 240 into +0xE"
+
+[[recompiler.patch]]
+id          = "ws-tile-8006e5ec"
+address     = "0x8006E5EC"
+expected    = "0x24030005"
+replacement = "0x24030003"
+note        = "dim -> TILE: length 3"
+
+[[recompiler.patch]]
+id          = "ws-tile-8006e5f8"
+address     = "0x8006E5F8"
+expected    = "0x2404002A"
+replacement = "0x24040062"
+note        = "dim -> TILE: code 0x62 (semi rect)"
+
+[[recompiler.patch]]
+id          = "ws-tile-8006e604"
+address     = "0x8006E604"
+expected    = "0xA440000E"
+replacement = "0x00000000"
+note        = "dim -> TILE: drop y1=0 store"
+
+[[recompiler.patch]]
+id          = "ws-tile-8006e97c"
+address     = "0x8006E97C"
+expected    = "0xA4430012"
+replacement = "0xA443000E"
+note        = "dim -> TILE: height 240 into +0xE"
+
+[[recompiler.patch]]
+id          = "ws-tile-8006e984"
+address     = "0x8006E984"
+expected    = "0x24030005"
+replacement = "0x24030003"
+note        = "dim -> TILE: length 3"
+
+[[recompiler.patch]]
+id          = "ws-tile-8006e990"
+address     = "0x8006E990"
+expected    = "0x2404002A"
+replacement = "0x24040062"
+note        = "dim -> TILE: code 0x62 (semi rect)"
+
+[[recompiler.patch]]
+id          = "ws-tile-8006e99c"
+address     = "0x8006E99C"
+expected    = "0xA440000E"
+replacement = "0x00000000"
+note        = "dim -> TILE: drop y1=0 store"
+
+[[recompiler.patch]]
+id          = "ws-tile-8006f9e8"
+address     = "0x8006F9E8"
+expected    = "0xA4430012"
+replacement = "0xA443000E"
+note        = "dim -> TILE: height 240 into +0xE"
+
+[[recompiler.patch]]
+id          = "ws-tile-8006f9f0"
+address     = "0x8006F9F0"
+expected    = "0x24030005"
+replacement = "0x24030003"
+note        = "dim -> TILE: length 3"
+
+[[recompiler.patch]]
+id          = "ws-tile-8006f9fc"
+address     = "0x8006F9FC"
+expected    = "0x2404002A"
+replacement = "0x24040062"
+note        = "dim -> TILE: code 0x62 (semi rect)"
+
+[[recompiler.patch]]
+id          = "ws-tile-8006fa08"
+address     = "0x8006FA08"
+expected    = "0xA440000E"
+replacement = "0x00000000"
+note        = "dim -> TILE: drop y1=0 store"
+
+[[recompiler.patch]]
+id          = "ws-tile-80092e54"
+address     = "0x80092E54"
+expected    = "0xA4A20016"
+replacement = "0xA4A20012"
+note        = "fade -> TILE: height 240 into +0x12"
+
+[[recompiler.patch]]
+id          = "ws-tile-80092e5c"
+address     = "0x80092E5C"
+expected    = "0x24020006"
+replacement = "0x24020004"
+note        = "fade -> TILE: length 4 (E1 + tile)"
+
+[[recompiler.patch]]
+id          = "ws-tile-80092e6c"
+address     = "0x80092E6C"
+expected    = "0xA4A00012"
+replacement = "0x00000000"
+note        = "fade -> TILE: drop y1=0 store"
+
+[[recompiler.patch]]
+id          = "ws-tile-80092e98"
+address     = "0x80092E98"
+expected    = "0x2403002A"
+replacement = "0x24030062"
+note        = "fade -> TILE: code 0x62 (semi rect)"
+
+[[recompiler.patch]]
+id          = "ws-tile-800962c0"
+address     = "0x800962C0"
+expected    = "0xA4A20016"
+replacement = "0xA4A20012"
+note        = "fade -> TILE: height 240 into +0x12"
+
+[[recompiler.patch]]
+id          = "ws-tile-800962e0"
+address     = "0x800962E0"
+expected    = "0x24030006"
+replacement = "0x24030004"
+note        = "fade -> TILE: length 4 (E1 + tile)"
+
+[[recompiler.patch]]
+id          = "ws-tile-800962e8"
+address     = "0x800962E8"
+expected    = "0x2402002A"
+replacement = "0x24020062"
+note        = "fade -> TILE: code 0x62 (semi rect)"
+
+[[recompiler.patch]]
+id          = "ws-tile-800962f8"
+address     = "0x800962F8"
+expected    = "0xA4A00012"
+replacement = "0x00000000"
+note        = "fade -> TILE: drop y1=0 store"
+
+# --- Prompt margins: lhu -> lh so negative (widescreen) margins work; no-op at 4:3 ---
+
+[[recompiler.patch]]
+id          = "ws-prompt-8006ee64"
+address     = "0x8006EE64"
+expected    = "0x97820FE8"
+replacement = "0x87820FE8"
+note        = "Widescreen: prompt margin read lhu -> lh (pair B x)"
+
+[[recompiler.patch]]
+id          = "ws-prompt-8006eee4"
+address     = "0x8006EEE4"
+expected    = "0x97830FE8"
+replacement = "0x87830FE8"
+note        = "Widescreen: prompt margin read lhu -> lh (pair B x)"
+
+[[recompiler.patch]]
+id          = "ws-prompt-8006ef68"
+address     = "0x8006EF68"
+expected    = "0x97840FE4"
+replacement = "0x87840FE4"
+note        = "Widescreen: prompt margin read lhu -> lh (pair A x)"
+
+[[recompiler.patch]]
+id          = "ws-prompt-8006f120"
+address     = "0x8006F120"
+expected    = "0x97860FE4"
+replacement = "0x87860FE4"
+note        = "Widescreen: prompt margin read lhu -> lh (pair A x)"
+
+[[recompiler.patch]]
+id          = "ws-prompt-8006f2ac"
+address     = "0x8006F2AC"
+expected    = "0x97860FE4"
+replacement = "0x87860FE4"
+note        = "Widescreen: prompt margin read lhu -> lh (pair A x)"
+
+[[recompiler.patch]]
+id          = "ws-prompt-8006f468"
+address     = "0x8006F468"
+expected    = "0x97870FE4"
+replacement = "0x87870FE4"
+note        = "Widescreen: prompt margin read lhu -> lh (pair A x)"
+
+# --- In-game menu prompts (X / Triangle) placed from the menu clip rect instead of fixed 32 / 480.
+#     Stock clip {30,452} gives the original positions; the widescreen plugin widens the clip at 16:9 ---
+
+[[recompiler.patch]]
+id          = "ws-mprompt-8006d714"
+address     = "0x8006D714"
+expected    = "0x24020020"
+replacement = "0x878821FC"
+note        = "Widescreen menu prompts: X(A): lh t0, clip.x (delay slot, both paths)"
+
+[[recompiler.patch]]
+id          = "ws-mprompt-8006d724"
+address     = "0x8006D724"
+expected    = "0xA7820F88"
+replacement = "0x97830F8A"
+note        = "Widescreen menu prompts: X(A): lhu v1, text.y (moved up)"
+
+[[recompiler.patch]]
+id          = "ws-mprompt-8006d728"
+address     = "0x8006D728"
+expected    = "0x24020022"
+replacement = "0x25020002"
+note        = "Widescreen menu prompts: X(A): v0 = clip.x + 2"
+
+[[recompiler.patch]]
+id          = "ws-mprompt-8006d72c"
+address     = "0x8006D72C"
+expected    = "0xA7820F98"
+replacement = "0xA7820F88"
+note        = "Widescreen menu prompts: X(A): store text.x"
+
+[[recompiler.patch]]
+id          = "ws-mprompt-8006d730"
+address     = "0x8006D730"
+expected    = "0x3C02800C"
+replacement = "0x24440002"
+note        = "Widescreen menu prompts: X(A): a0 = shadow x"
+
+[[recompiler.patch]]
+id          = "ws-mprompt-8006d734"
+address     = "0x8006D734"
+expected    = "0x97830F8A"
+replacement = "0x3C02800C"
+note        = "Widescreen menu prompts: X(A): lui v0 (moved down)"
+
+[[recompiler.patch]]
+id          = "ws-mprompt-8006d748"
+address     = "0x8006D748"
+expected    = "0x00000000"
+replacement = "0xA7840F98"
+note        = "Widescreen menu prompts: X(A): store shadow.x (delay slot)"
+
+[[recompiler.patch]]
+id          = "ws-mprompt-8006d7d0"
+address     = "0x8006D7D0"
+expected    = "0x24020020"
+replacement = "0x878821FC"
+note        = "Widescreen menu prompts: X(B): lh t0, clip.x"
+
+[[recompiler.patch]]
+id          = "ws-mprompt-8006d7d4"
+address     = "0x8006D7D4"
+expected    = "0xA7820F88"
+replacement = "0x24630001"
+note        = "Widescreen menu prompts: X(B): y + 1 (moved up)"
+
+[[recompiler.patch]]
+id          = "ws-mprompt-8006d7d8"
+address     = "0x8006D7D8"
+expected    = "0x24020022"
+replacement = "0x25020002"
+note        = "Widescreen menu prompts: X(B): v0 = clip.x + 2"
+
+[[recompiler.patch]]
+id          = "ws-mprompt-8006d7dc"
+address     = "0x8006D7DC"
+expected    = "0xA7820F98"
+replacement = "0xA7820F88"
+note        = "Widescreen menu prompts: X(B): store text.x"
+
+[[recompiler.patch]]
+id          = "ws-mprompt-8006d7e0"
+address     = "0x8006D7E0"
+expected    = "0x24630001"
+replacement = "0x24420002"
+note        = "Widescreen menu prompts: X(B): shadow x = x + 2"
+
+[[recompiler.patch]]
+id          = "ws-mprompt-8006d7e4"
+address     = "0x8006D7E4"
+expected    = "0xA7830F9A"
+replacement = "0xA7820F98"
+note        = "Widescreen menu prompts: X(B): store shadow.x"
+
+[[recompiler.patch]]
+id          = "ws-mprompt-8006d7ec"
+address     = "0x8006D7EC"
+expected    = "0x00000000"
+replacement = "0xA7830F9A"
+note        = "Widescreen menu prompts: X(B): store shadow.y (delay slot)"
+
+[[recompiler.patch]]
+id          = "ws-mprompt-8006d82c"
+address     = "0x8006D82C"
+expected    = "0x00000000"
+replacement = "0x879121FC"
+note        = "Widescreen menu prompts: Tri: lh s1, clip.x (delay slot; s1 survives calls)"
+
+[[recompiler.patch]]
+id          = "ws-mprompt-8006d844"
+address     = "0x8006D844"
+expected    = "0x240201E0"
+replacement = "0x87822200"
+note        = "Widescreen menu prompts: Tri: lh v0, clip.w (was li 480)"
+
+[[recompiler.patch]]
+id          = "ws-mprompt-8006d84c"
+address     = "0x8006D84C"
+expected    = "0x9604001E"
+replacement = "0x00511021"
+note        = "Widescreen menu prompts: Tri: right edge = clip.w + clip.x"
+
+[[recompiler.patch]]
+id          = "ws-mprompt-8006d858"
+address     = "0x8006D858"
+expected    = "0xA7820F88"
+replacement = "0xA7820F98"
+note        = "Widescreen menu prompts: Tri: store shadow.x = right - width"
+
+[[recompiler.patch]]
+id          = "ws-mprompt-8006d85c"
+address     = "0x8006D85C"
+expected    = "0x24420002"
+replacement = "0x2442FFFE"
+note        = "Widescreen menu prompts: Tri: x = shadow - 2"
+
+[[recompiler.patch]]
+id          = "ws-mprompt-8006d860"
+address     = "0x8006D860"
+expected    = "0xA7820F98"
+replacement = "0xA7820F88"
+note        = "Widescreen menu prompts: Tri: store text.x"
+
+[[recompiler.patch]]
+id          = "ws-mprompt-8006d870"
+address     = "0x8006D870"
+expected    = "0x00000000"
+replacement = "0x9604001E"
+note        = "Widescreen menu prompts: Tri: lhu a0, text id (delay slot)"
+
+# --- Confirm dialog (Are You Sure? / Yes / No, 0x8006E15C): prompts placed from the menu clip rect
+#     instead of fixed 32 / 480, like the menu renderer. Stock clip gives the original positions ---
+
+[[recompiler.patch]]
+id          = "ws-cprompt-8006e2a4"
+address     = "0x8006E2A4"
+expected    = "0xA7820F9A"
+replacement = "0x24430001"
+note        = "Widescreen confirm prompts: v1 = y + 1 (206)"
+
+[[recompiler.patch]]
+id          = "ws-cprompt-8006e2ac"
+address     = "0x8006E2AC"
+expected    = "0x24020020"
+replacement = "0xA7830F9A"
+note        = "Widescreen confirm prompts: store shadow.y (branch delay slot, both paths)"
+
+[[recompiler.patch]]
+id          = "ws-cprompt-8006e2b0"
+address     = "0x8006E2B0"
+expected    = "0x27850F88"
+replacement = "0x879021FC"
+note        = "Widescreen confirm prompts: L: lh s0, clip.x"
+
+[[recompiler.patch]]
+id          = "ws-cprompt-8006e2b4"
+address     = "0x8006E2B4"
+expected    = "0x278621FC"
+replacement = "0x27850F88"
+note        = "Widescreen confirm prompts: L: a1 = text struct"
+
+[[recompiler.patch]]
+id          = "ws-cprompt-8006e2b8"
+address     = "0x8006E2B8"
+expected    = "0x24030022"
+replacement = "0x278621FC"
+note        = "Widescreen confirm prompts: L: a2 = clip"
+
+[[recompiler.patch]]
+id          = "ws-cprompt-8006e2bc"
+address     = "0x8006E2BC"
+expected    = "0xA7820F88"
+replacement = "0x26020002"
+note        = "Widescreen confirm prompts: L: x = clip.x + 2"
+
+[[recompiler.patch]]
+id          = "ws-cprompt-8006e2c0"
+address     = "0x8006E2C0"
+expected    = "0x240200CE"
+replacement = "0xA7820F88"
+note        = "Widescreen confirm prompts: L: store text.x"
+
+[[recompiler.patch]]
+id          = "ws-cprompt-8006e2c4"
+address     = "0x8006E2C4"
+expected    = "0xA7830F98"
+replacement = "0x24420002"
+note        = "Widescreen confirm prompts: L: shadow x = x + 2"
+
+[[recompiler.patch]]
+id          = "ws-cprompt-8006e2c8"
+address     = "0x8006E2C8"
+expected    = "0xA7820F9A"
+replacement = "0xA7820F98"
+note        = "Widescreen confirm prompts: L: store shadow.x"
+
+[[recompiler.patch]]
+id          = "ws-cprompt-8006e2fc"
+address     = "0x8006E2FC"
+expected    = "0x27850F88"
+replacement = "0x87832200"
+note        = "Widescreen confirm prompts: R: lh v1, clip.w"
+
+[[recompiler.patch]]
+id          = "ws-cprompt-8006e300"
+address     = "0x8006E300"
+expected    = "0x97A20010"
+replacement = "0x879021FC"
+note        = "Widescreen confirm prompts: R: lh s0, clip.x"
+
+[[recompiler.patch]]
+id          = "ws-cprompt-8006e304"
+address     = "0x8006E304"
+expected    = "0x240301E0"
+replacement = "0x97A20010"
+note        = "Widescreen confirm prompts: R: lhu v0, width (was li 480)"
+
+[[recompiler.patch]]
+id          = "ws-cprompt-8006e308"
+address     = "0x8006E308"
+expected    = "0x00621823"
+replacement = "0x00701821"
+note        = "Widescreen confirm prompts: R: right edge = clip.w + clip.x"
+
+[[recompiler.patch]]
+id          = "ws-cprompt-8006e30c"
+address     = "0x8006E30C"
+expected    = "0x97820F8A"
+replacement = "0x27850F88"
+note        = "Widescreen confirm prompts: R: a1 = text struct"
+
+[[recompiler.patch]]
+id          = "ws-cprompt-8006e310"
+address     = "0x8006E310"
+expected    = "0x278621FC"
+replacement = "0x00621823"
+note        = "Widescreen confirm prompts: R: shadow x = right - width"
+
+[[recompiler.patch]]
+id          = "ws-cprompt-8006e314"
+address     = "0x8006E314"
+expected    = "0xA7830F88"
+replacement = "0xA7830F98"
+note        = "Widescreen confirm prompts: R: store shadow.x"
+
+[[recompiler.patch]]
+id          = "ws-cprompt-8006e318"
+address     = "0x8006E318"
+expected    = "0x24630002"
+replacement = "0x2463FFFE"
+note        = "Widescreen confirm prompts: R: x = shadow - 2"
+
+[[recompiler.patch]]
+id          = "ws-cprompt-8006e31c"
+address     = "0x8006E31C"
+expected    = "0xA7830F98"
+replacement = "0xA7830F88"
+note        = "Widescreen confirm prompts: R: store text.x"
+
+[[recompiler.patch]]
+id          = "ws-cprompt-8006e320"
+address     = "0x8006E320"
+expected    = "0x24420001"
+replacement = "0x278621FC"
+note        = "Widescreen confirm prompts: R: a2 = clip"
+
+[[recompiler.patch]]
+id          = "ws-cprompt-8006e324"
+address     = "0x8006E324"
+expected    = "0xA7820F9A"
+replacement = "0x00000000"
+note        = "Widescreen confirm prompts: R: nop (shadow y set up front)"
+
+# --- Custom levels: the near-camera queues moved to free RAM above the heap, 4096 entries each (tp_render.c) ---
+
+[[recompiler.patch]]
+id          = "queue-8006288c"
+address     = "0x8006288C"
+expected    = "0x3C1F800C"
+replacement = "0x3C1F801E"
+note        = "Custom levels: the renderer's clip queue at 0x801DC000 (4096 entries; was 256) - lui"
+
+[[recompiler.patch]]
+id          = "queue-80062890"
+address     = "0x80062890"
+expected    = "0x27FFF654"
+replacement = "0x27FFC000"
+note        = "Custom levels: the renderer's clip queue at 0x801DC000 (4096 entries; was 256) - addiu"
+
+[[recompiler.patch]]
+id          = "queue-80062894"
+address     = "0x80062894"
+expected    = "0x3C1C800C"
+replacement = "0x3C1C801D"
+note        = "Custom levels: the renderer's near queue at 0x801D0000 (4096 entries; was 256) - lui"
+
+[[recompiler.patch]]
+id          = "queue-80062898"
+address     = "0x80062898"
+expected    = "0x279CEA54"
+replacement = "0x279C0000"
+note        = "Custom levels: the renderer's near queue at 0x801D0000 (4096 entries; was 256) - addiu"
+
+[[recompiler.patch]]
+id          = "queue-80062940"
+address     = "0x80062940"
+expected    = "0x3C1F800C"
+replacement = "0x3C1F801E"
+note        = "Custom levels: the renderer's clip queue at 0x801DC000 (4096 entries; was 256) - lui"
+
+[[recompiler.patch]]
+id          = "queue-80062944"
+address     = "0x80062944"
+expected    = "0x27FFF654"
+replacement = "0x27FFC000"
+note        = "Custom levels: the renderer's clip queue at 0x801DC000 (4096 entries; was 256) - addiu"
+
+[[recompiler.patch]]
+id          = "queue-80062948"
+address     = "0x80062948"
+expected    = "0x3C1C800C"
+replacement = "0x3C1C801D"
+note        = "Custom levels: the renderer's near queue at 0x801D0000 (4096 entries; was 256) - lui"
+
+[[recompiler.patch]]
+id          = "queue-8006294c"
+address     = "0x8006294C"
+expected    = "0x279CEA54"
+replacement = "0x279C0000"
+note        = "Custom levels: the renderer's near queue at 0x801D0000 (4096 entries; was 256) - addiu"
+
+[[recompiler.patch]]
+id          = "queue-800634e8"
+address     = "0x800634E8"
+expected    = "0x3C1C800C"
+replacement = "0x3C1C801D"
+note        = "Custom levels: the renderer's near queue at 0x801D0000 (4096 entries; was 256) - lui"
+
+[[recompiler.patch]]
+id          = "queue-800634ec"
+address     = "0x800634EC"
+expected    = "0x279CEA54"
+replacement = "0x279C0000"
+note        = "Custom levels: the renderer's near queue at 0x801D0000 (4096 entries; was 256) - addiu"
+
+[[recompiler.patch]]
+id          = "queue-800645d8"
+address     = "0x800645D8"
+expected    = "0x3C1C800C"
+replacement = "0x3C1C801E"
+note        = "Custom levels: the renderer's clip queue at 0x801DC000 (4096 entries; was 256) - lui"
+
+[[recompiler.patch]]
+id          = "queue-800645dc"
+address     = "0x800645DC"
+expected    = "0x279CF654"
+replacement = "0x279CC000"
+note        = "Custom levels: the renderer's clip queue at 0x801DC000 (4096 entries; was 256) - addiu"

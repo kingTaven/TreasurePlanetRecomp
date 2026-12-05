@@ -1,0 +1,61 @@
+/* tp_test.h - the test suite's tiny toolkit.
+ *
+ * The plugin modules run unchanged against a fake framework (fake_framework.c: 2 MB of
+ * RAM loaded from a snapshot, our Expansion memory, recorded registrations) and a fake
+ * host (fake_platform.c: keys the test presses, the blob folder). Results go to stderr;
+ * the plugins' own log goes to tests.log next to the test program. */
+#ifndef TP_TEST_H
+#define TP_TEST_H
+#include <stdint.h>
+#include <stdio.h>
+#include "tp_platform.h"
+
+extern int tt_failed, tt_passed, tt_skipped;
+extern const char *tt_root;                 /* the project folder */
+
+#define CHECK(cond, ...) do { if (cond) ++tt_passed; else { ++tt_failed; \
+    fprintf(stderr, "    FAIL %s:%d: ", __FILE__, __LINE__); fprintf(stderr, __VA_ARGS__); fputc('\n', stderr); } } while (0)
+
+/* fake framework */
+void     fake_reset(void);                              /* RAM zeroed, keys up, registrations kept */
+int      fake_load_ram(const char *relpath);            /* snapshot into RAM; 0 (and SKIP printed) if missing */
+uint8_t *fake_ram(void);                                /* the 2 MB */
+void     fake_set_margin(int32_t m);
+uint32_t fake_pool_used(void);                          /* Expansion memory handed out so far */
+uint32_t fake_stray_writes(void);                       /* writes outside RAM, our memory and the GPU port */
+void     fake_gpu_dma(int on);                          /* the GPU DMA aperture: allocations succeed (1) or not */
+void     fake_before_write(uint32_t address, void (*game)(void));   /* the game runs once, just before the next write there */
+typedef struct { int kind; const char *id; uint32_t address; } fake_reg;   /* kind 0 activation, 1 vblank, 2 entry, 3 game */
+int      fake_registrations(const fake_reg **out);
+const char *fake_status(void);                          /* the text block on screen (host OSD status) */
+typedef struct { uint32_t fn, a0, a1, a2; } fake_call;   /* a game routine a plugin called */
+int      fake_calls(const fake_call **out);
+void     fake_calls_reset(void);
+
+/* fake host */
+void fake_key(tp_key k, int down);
+void fake_shift(int down);
+void fake_set_exe_dir(const char *dir);                 /* where the blobs are (with a trailing separator) */
+void fake_disc(unsigned events);                        /* CD-ROM interrupts for the next tp_disc_events() */
+void fake_advance(double seconds);                      /* move the clock on */
+
+/* helpers */
+int  tt_file_exists(const char *relpath);
+void tt_skip(const char *what);
+void tt_section(const char *name);
+unsigned tt_ram_diff(const uint8_t *before, uint32_t *first, unsigned nfirst);   /* bytes differing from `before` */
+
+/* the tests */
+void test_plugin(void);
+void test_char(void);
+void test_ride(void);
+void test_hud(void);
+void test_log(void);
+void test_console(void);
+void test_research(void);
+void test_levelsel(void);
+void test_customlevels(void);
+void test_crash(void);
+void test_render(void);
+
+#endif

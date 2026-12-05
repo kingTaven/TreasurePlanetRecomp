@@ -1,0 +1,889 @@
+diff --git a/runtime/include/mod_packages.h b/runtime/include/mod_packages.h
+index b4860c92..df8150cb 100644
+--- a/runtime/include/mod_packages.h
++++ b/runtime/include/mod_packages.h
+@@ -194,6 +194,33 @@ struct ModPlugin {
+     int64_t order = 0;
+ };
+ 
++/* format_version 7: a file the package adds to the disc ("D1/MYLEVEL.WAD"), placed by
++ * the runtime in [[disc_pool]] space with a record in its directory. */
++struct ModDiscFile {
++    std::string feature_id;
++    std::string path;
++    std::filesystem::path file;
++    std::string sha256;
++    uint64_t size = 0;
++    std::map<std::string, std::string> when;
++    int64_t order = 0;
++};
++
++/* format_version 7: a stock file whose sectors may hold added files ("BLANK.BIN"). */
++struct ModDiscPool {
++    std::string feature_id;
++    std::string path;
++};
++
++/* format_version 7: game data a package declares for plugins ([[record]] kind = "level"). */
++struct ModRecord {
++    std::string feature_id;
++    std::string kind;
++    std::map<std::string, std::string> fields;
++    std::map<std::string, std::string> when;
++    int64_t order = 0;
++};
++
+ struct ModResource {
+     std::string feature_id;
+     std::string id;
+@@ -263,6 +290,9 @@ struct ModPackage {
+     std::vector<ModPatch> patches;
+     std::vector<ModOverlay> overlays;
+     std::vector<ModPlugin> plugins;
++    std::vector<ModDiscFile> disc_files;
++    std::vector<ModDiscPool> disc_pools;
++    std::vector<ModRecord> records;
+     std::vector<ModResource> resources;
+     std::vector<ModDerivedDisc> derived_discs;
+ };
+@@ -325,6 +355,26 @@ struct ModResolution {
+         std::string feature_id;
+     };
+     std::vector<Plugin> plugins;
++    struct DiscFile {
++        std::string path;
++        std::vector<uint8_t> payload;
++        std::string payload_sha256;
++        std::string package_id;
++        std::string feature_id;
++    };
++    std::vector<DiscFile> disc_files;
++    struct DiscPool {
++        std::string path;
++        std::string package_id;
++    };
++    std::vector<DiscPool> disc_pools;
++    struct Record {
++        std::string kind;
++        std::map<std::string, std::string> fields;
++        std::string package_id;
++        std::string feature_id;
++    };
++    std::vector<Record> records;
+     struct Resource {
+         std::string package_id;
+         std::string feature_id;
+diff --git a/runtime/include/mod_plugins.h b/runtime/include/mod_plugins.h
+index 30887ac5..e6226a35 100644
+--- a/runtime/include/mod_plugins.h
++++ b/runtime/include/mod_plugins.h
+@@ -33,6 +33,13 @@ int psx_mod_game_started(void);
+  * otherwise capacity must hold the entire file. Active sector mods apply. */
+ int psx_mod_read_disc_file(const char* path, void* buffer, uint32_t capacity,
+                            uint32_t* size);
++/* Records declared by enabled package features ([[record]], manifest format 7), in mod
++ * order. psx_mod_record_field copies one field (NUL-terminated) and returns 1, or 0 when
++ * the record or field does not exist or does not fit; the keys "@package" and "@feature"
++ * give the declaring package and feature. Emulation-thread callbacks only. */
++int psx_mod_record_count(const char* kind);
++int psx_mod_record_field(const char* kind, int index, const char* key, char* out,
++                         uint32_t out_size);
+ /* Experimental retained-texture service (currently OpenGL only). IDs are
+  * nonzero, stable game-owned identities, NOT GL names. Banks are immutable
+  * 16-bit PS1 texels/indices with a caller-selected row pitch (width).
+diff --git a/runtime/src/gpu.c b/runtime/src/gpu.c
+index 3988c095..6760f447 100644
+--- a/runtime/src/gpu.c
++++ b/runtime/src/gpu.c
+@@ -4564,6 +4564,8 @@ static void gp0_exec_textured_16x16(void) {
+ 
+ /* ---- GP0 command execution ---- */
+ 
++void gl_renderer_wide_copy_rows(int src_base, int src_y, int dst_base, int dst_y, int h);
++
+ static void gp0_exec_nop(void) {
+     /* 0x00 / 0x01 — nothing to do */
+ }
+@@ -5604,6 +5606,11 @@ static void gp0_execute_command(void) {
+             if (w == 0) w = 0x400;
+             if (h == 0) h = 0x200;
+             gr_copy_rect(src_x, src_y, dst_x, dst_y, w, h);
++            /* Native-wide: a full-frame copy between display buffers also
++             * carries the reveal margins (freeze-frame pause / fade). */
++            if (ws_native_wide_active() && w >= (int)ws_disp_w() &&
++                ws_is_fb_base((uint32_t)src_x) && ws_is_fb_base((uint32_t)dst_x))
++                gl_renderer_wide_copy_rows(src_x, src_y, dst_x, dst_y, h);
+             break;
+         }
+ 
+@@ -6225,3 +6232,4 @@ int gpu_snapshot_read(const uint8_t *p, uint32_t len) {
+ }
+ uint16_t* gpu_get_vram_ptr(void){ return vram; }
+ uint32_t  gpu_get_vram_bytes(void){ return (uint32_t)sizeof(vram); }
++
+diff --git a/runtime/src/gpu_gl_renderer.c b/runtime/src/gpu_gl_renderer.c
+index 45f6c6ca..f37ba735 100644
+--- a/runtime/src/gpu_gl_renderer.c
++++ b/runtime/src/gpu_gl_renderer.c
+@@ -315,6 +315,7 @@ static int           s_req_scale = 1;      /* requested before context init */
+ static GLuint        s_present_tex = 0;    /* CPU-readout present path (24bpp) */
+ static int           s_present_w = 0, s_present_h = 0;
+ static GLuint        s_osd_tex = 0;
++static int           s_osd_blend = 0;   /* local patch: alpha-blend the host text OSD */
+ static int           s_osd_tw = 0, s_osd_th = 0;
+ static GLuint        s_present_prog = 0, s_present_vao = 0;
+ static void          gl_swap_with_osd(void);
+@@ -2205,6 +2206,7 @@ static void gpu_flat_rect(int x,int y,int w,int h,uint16_t c,int semi) {
+     gpu_triangle(x,   y,   c, x+w, y,   c, x,   y+h, c, semi);
+     gpu_triangle(x+w, y,   c, x,   y+h, c, x+w, y+h, c, semi);
+     if (overlay) {
++        flush_flat_batch();   /* draw the queued canonical tris now, while the wide mirror is still suppressed (else they mirror again = double dim) */
+         s_wide_suppress = 0;
+         /* The two canonical triangles drew into the hr FBO already (each
+          * gpu_triangle ran its own hr_begin/hr_end). Re-open the bracket just
+@@ -3570,6 +3572,31 @@ static void glb_wide_clear(int base_x, int y, int h, uint16_t color) {
+     s_cw_wide_ms += cw_ms() - t0;
+ }
+ 
++/* Native-wide: mirror a full-width VRAM->VRAM framebuffer copy into the wide
++ * surfaces so the reveal margins travel with the copied picture. Games that
++ * freeze-frame (pause screens, load fades) copy the last rendered frame between
++ * display buffers; the canonical copy alone leaves the destination's margins
++ * holding stale content that full-screen overlays then dim inconsistently. */
++void gl_renderer_wide_copy_rows(int src_base, int src_y, int dst_base, int dst_y, int h) {
++    if (!s_raster_ok || g_wide_w <= 0 || h <= 0 || s_ws_ablate == 1) return;
++    flush_flat_batch();
++    flush_tex_batch();
++    GLuint sf = wide_fbo_for(src_base), df = wide_fbo_for(dst_base);
++    if (!sf || !df) return;
++    int S = s_scale, H = VRAM_H * S, W = g_wide_w * S;
++    int sy0 = src_y * S, dy0 = dst_y * S, hh = h * S;
++    if (sy0 < 0 || dy0 < 0 || sy0 + hh > H || dy0 + hh > H) return;
++    if (sf == df && sy0 < dy0 + hh && dy0 < sy0 + hh) return;   /* overlapping same-surface copy */
++    gl_perf_mirror_begin();
++    p_glBindFramebuffer(PSXGL_READ_FRAMEBUFFER, sf);
++    p_glBindFramebuffer(PSXGL_DRAW_FRAMEBUFFER, df);
++    glDisable(GL_SCISSOR_TEST);
++    p_glBlitFramebuffer(0, sy0, W, sy0 + hh, 0, dy0, W, dy0 + hh, GL_COLOR_BUFFER_BIT, GL_NEAREST);
++    p_glBindFramebuffer(PSXGL_READ_FRAMEBUFFER, 0);
++    p_glBindFramebuffer(PSXGL_DRAW_FRAMEBUFFER, 0);
++    gl_perf_mirror_end();
++}
++
+ /* Clear only the two synthetic reveal strips, preserving the centred canonical
+  * framebuffer. This is an opt-in transition cleanup driven by gpu.c. */
+ static void glb_wide_clear_margins(int base_x, int y, int h, uint16_t color, int sides) {
+@@ -4199,6 +4226,13 @@ static void gl_draw_osd_image(const uint32_t *px, int ow, int oh,
+     if (p_glBlendEquationSeparate)
+         p_glBlendEquationSeparate(PSXGL_FUNC_ADD, PSXGL_FUNC_ADD);
+     /* GL viewport origin is bottom-left. */
++    if (s_osd_blend) {   /* local patch: transparent text OSD (outlined glyphs) */
++        glEnable(GL_BLEND);
++        if (p_glBlendFuncSeparate)
++            p_glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE);
++        else
++            glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
++    }
+     glViewport(vx, wh - vy - dh, dw, dh);
+     p_glUseProgram(s_present_prog);
+     p_glUniform1i(s_present_uTex, 0);
+@@ -4231,9 +4265,13 @@ static void gl_swap_with_osd(void) {
+             if (ui < 1) ui = 1;
+             if (ui > 8) ui = 8;
+             margin = 8 * ui;
+-            if (host_osd_image(&px, &ow, &oh) && px)
++            if (host_osd_image(&px, &ow, &oh) && px) {
++                s_osd_blend = 1;
+                 gl_draw_osd_image(px, ow, oh, ow * ui, oh * ui,
+                                   margin, margin, ww, wh);
++                s_osd_blend = 0;
++                glDisable(GL_BLEND);
++            }
+             if (host_osd_volume_image(&px, &ow, &oh) && px) {
+                 const int dw = ow * ui, dh = oh * ui;
+                 int vx = (ww > dw + margin) ? (ww - dw - margin) : margin;
+@@ -4648,3 +4686,5 @@ static const GpuRenderBackend GL_BACKEND = {
+ };
+ 
+ const GpuRenderBackend *gl_backend_get(void) { return &GL_BACKEND; }
++
++
+diff --git a/runtime/src/host_keymap.c b/runtime/src/host_keymap.c
+index b23a8386..212575f1 100644
+--- a/runtime/src/host_keymap.c
++++ b/runtime/src/host_keymap.c
+@@ -102,14 +102,14 @@ static void apply_defaults(void) {
+         add_bind(HOST_KEYMAP_DISPLAY_PERF, (int)SDLK_f, (int)SDL_SCANCODE_F, 0);
+ #if defined(PSX_HAS_RBENGINE_SNAP)
+     if (want_default(HOST_KEYMAP_REWIND))
+-        add_bind(HOST_KEYMAP_REWIND, (int)SDLK_F8, (int)SDL_SCANCODE_F8, 0);
++        add_bind(HOST_KEYMAP_REWIND, (int)SDLK_F2, (int)SDL_SCANCODE_F2, 0);
+ #endif
+     if (want_default(HOST_KEYMAP_SAVE_STATE_MENU))
+-        add_bind(HOST_KEYMAP_SAVE_STATE_MENU, (int)SDLK_F7, (int)SDL_SCANCODE_F7, 0);
++        add_bind(HOST_KEYMAP_SAVE_STATE_MENU, (int)SDLK_F1, (int)SDL_SCANCODE_F1, 0);
+     if (want_default(HOST_KEYMAP_SCANLINES))
+-        add_bind(HOST_KEYMAP_SCANLINES, (int)SDLK_F6, (int)SDL_SCANCODE_F6, 0);
++        add_bind(HOST_KEYMAP_SCANLINES, (int)SDLK_F4, (int)SDL_SCANCODE_F4, 0);
+     if (want_default(HOST_KEYMAP_TURBO_TOGGLE))
+-        add_bind(HOST_KEYMAP_TURBO_TOGGLE, (int)SDLK_F9, (int)SDL_SCANCODE_F9, 0);
++        add_bind(HOST_KEYMAP_TURBO_TOGGLE, (int)SDLK_F3, (int)SDL_SCANCODE_F3, 0);
+ }
+ 
+ /* Parse one "Ctrl+Alt+PageUp" token into key+mods. */
+diff --git a/runtime/src/host_osd.c b/runtime/src/host_osd.c
+index 62c387d0..93852c73 100644
+--- a/runtime/src/host_osd.c
++++ b/runtime/src/host_osd.c
+@@ -18,6 +18,8 @@
+ #endif
+ 
+ #define OSD_MAX_CHARS  64
++#define OSD_MAX_LINES  12   /* local patch: multi-line status panel */
++#define OSD_STATUS_CHARS (OSD_MAX_CHARS * OSD_MAX_LINES)
+ #define OSD_PAD_X      2
+ #define OSD_PAD_Y      2
+ #define OSD_SCALE      2
+@@ -130,7 +132,7 @@ static Uint32   s_expire_ms;
+ static int      s_active;
+ static int      s_img_dirty = 1;
+ 
+-static char     s_status_msg[OSD_MAX_CHARS];
++static char     s_status_msg[OSD_STATUS_CHARS];
+ static int      s_status_active;
+ static int      s_status_dirty = 1;
+ 
+@@ -143,7 +145,7 @@ static int      s_vol_dirty = 1;
+ static int      s_needs_clear;
+ 
+ #define OSD_IMG_W  ((OSD_PAD_X * 2 + OSD_MAX_CHARS * OSD_GLYPH_W) * OSD_SCALE)
+-#define OSD_IMG_H  ((OSD_PAD_Y * 2 + OSD_GLYPH_H) * OSD_SCALE)
++#define OSD_IMG_H  ((OSD_PAD_Y * 2 + OSD_MAX_LINES * (OSD_GLYPH_H + 1)) * OSD_SCALE)
+ static uint32_t s_img[OSD_IMG_W * OSD_IMG_H];
+ static int      s_img_w;
+ static int      s_img_h;
+@@ -202,20 +204,31 @@ static int vol_visible(void) {
+ }
+ 
+ static void rasterize_text(const char *msg) {
+-    int n = (int)strlen(msg);
+-    if (n > OSD_MAX_CHARS) n = OSD_MAX_CHARS;
+-    s_img_w = (OSD_PAD_X * 2 + n * OSD_GLYPH_W) * OSD_SCALE;
+-    s_img_h = (OSD_PAD_Y * 2 + OSD_GLYPH_H) * OSD_SCALE;
++    /* Local patch: '\n' starts a new line (up to OSD_MAX_LINES lines of up to
++     * OSD_MAX_CHARS each), so the status text can be a multi-line panel.
++     * Background is transparent; glyphs get a 1-pixel black outline so they
++     * read on any picture without a box. */
++    int lines = 1, cols = 0, cur = 0;
++    for (const char *p = msg; *p; ++p) {
++        if (*p == '\n') { if (lines < OSD_MAX_LINES) ++lines; cur = 0; continue; }
++        if (++cur > cols) cols = cur;
++    }
++    if (cols > OSD_MAX_CHARS) cols = OSD_MAX_CHARS;
++    s_img_w = (OSD_PAD_X * 2 + cols * OSD_GLYPH_W) * OSD_SCALE;
++    s_img_h = (OSD_PAD_Y * 2 + lines * (OSD_GLYPH_H + 1) - 1) * OSD_SCALE;
+     if (s_img_w < 1) s_img_w = 1;
+     if (s_img_h < 1) s_img_h = 1;
+     if (s_img_w > OSD_IMG_W) s_img_w = OSD_IMG_W;
+     if (s_img_h > OSD_IMG_H) s_img_h = OSD_IMG_H;
+ 
+     for (int i = 0; i < s_img_w * s_img_h; i++)
+-        s_img[i] = 0xFF202020u;
++        s_img[i] = 0x00000000u;                               /* transparent */
+ 
+-    for (int ci = 0; ci < n; ci++) {
+-        unsigned char ch = (unsigned char)msg[ci];
++    int line = 0, ci = 0;
++    for (const char *p = msg; *p && line < OSD_MAX_LINES; ++p) {
++        unsigned char ch = (unsigned char)*p;
++        if (ch == '\n') { ++line; ci = 0; continue; }
++        if (ci >= OSD_MAX_CHARS) continue;
+         if (ch < 32 || ch > 126) ch = '?';
+         const uint8_t *g = FONT8X8[ch - 32];
+         for (int row = 0; row < OSD_GLYPH_H; row++) {
+@@ -223,7 +236,7 @@ static void rasterize_text(const char *msg) {
+             for (int col = 0; col < OSD_GLYPH_W; col++) {
+                 if (!(bits & (1u << col))) continue;
+                 int x0 = (OSD_PAD_X + ci * OSD_GLYPH_W + col) * OSD_SCALE;
+-                int y0 = (OSD_PAD_Y + row) * OSD_SCALE;
++                int y0 = (OSD_PAD_Y + line * (OSD_GLYPH_H + 1) + row) * OSD_SCALE;
+                 for (int dy = 0; dy < OSD_SCALE; dy++) {
+                     for (int dx = 0; dx < OSD_SCALE; dx++) {
+                         int x = x0 + dx, y = y0 + dy;
+@@ -234,6 +247,24 @@ static void rasterize_text(const char *msg) {
+                 }
+             }
+         }
++        ++ci;
++    }
++
++    /* outline: any transparent pixel touching a white one becomes black.
++     * Only transparent pixels are written, so one pass in place is exact. */
++    for (int y = 0; y < s_img_h; y++) {
++        for (int x = 0; x < s_img_w; x++) {
++            if (s_img[y * s_img_w + x] != 0u) continue;
++            int edge = 0;
++            for (int dy = -1; dy <= 1 && !edge; dy++)
++                for (int dx = -1; dx <= 1 && !edge; dx++) {
++                    int nx = x + dx, ny = y + dy;
++                    if ((unsigned)nx < (unsigned)s_img_w && (unsigned)ny < (unsigned)s_img_h &&
++                        s_img[ny * s_img_w + nx] == 0xFFFFFFFFu)
++                        edge = 1;
++                }
++            if (edge) s_img[y * s_img_w + x] = 0xFF000000u;
++        }
+     }
+     s_img_dirty = 0;
+ }
+@@ -410,20 +441,25 @@ int host_osd_image(const uint32_t **pixels, int *w, int *h) {
+     if (h) *h = 0;
+     return 0;
+ #else
++    /* Local patch: a toast no longer hides the status panel; while both are
++     * active the toast is drawn as an extra line underneath it. */
++    static int s_last_mix = -1;
+     const int show_msg = msg_visible();
+-    if (!show_msg && !s_status_active) {
++    const int mix = (show_msg ? 1 : 0) | (s_status_active ? 2 : 0);
++    if (!mix) {
++        s_last_mix = 0;
+         if (pixels) *pixels = NULL;
+         if (w) *w = 0;
+         if (h) *h = 0;
+         return 0;
+     }
+-    if (show_msg) {
+-        if (s_img_dirty) rasterize_text(s_msg);
+-    } else {
+-        if (s_status_dirty || s_img_dirty) {
+-            rasterize_text(s_status_msg);
+-            s_status_dirty = 0;
+-        }
++    if (s_img_dirty || s_status_dirty || mix != s_last_mix) {
++        static char buf[OSD_STATUS_CHARS + OSD_MAX_CHARS + 2];
++        if (mix == 3) snprintf(buf, sizeof buf, "%s\n%s", s_status_msg, s_msg);
++        else          snprintf(buf, sizeof buf, "%s", show_msg ? s_msg : s_status_msg);
++        rasterize_text(buf);
++        s_status_dirty = 0;
++        s_last_mix = mix;
+     }
+     if (pixels) *pixels = s_img;
+     if (w) *w = s_img_w;
+diff --git a/runtime/src/mod_packages.cpp b/runtime/src/mod_packages.cpp
+index 150a5a3d..feece0f7 100644
+--- a/runtime/src/mod_packages.cpp
++++ b/runtime/src/mod_packages.cpp
+@@ -22,7 +22,7 @@ namespace PSXRecompV4 {
+ namespace {
+ 
+ constexpr uint32_t kMinFormatVersion = 1;
+-constexpr uint32_t kMaxFormatVersion = 6;
++constexpr uint32_t kMaxFormatVersion = 7;
+ constexpr uint64_t kMaxArchiveBytes = 256ull * 1024ull * 1024ull;
+ constexpr uint32_t kMaxArchiveFiles = 4096;
+ 
+@@ -2342,6 +2342,112 @@ bool ModPackageManager::read_manifest(const fs::path& path, ModPackage& out,
+                 ++declaration_index;
+             }
+         }
++        /* format_version 7: disc files, disc pools and records */
++        const auto disc_path_ok = [](const std::string& path) {
++            /* [DIR/]NAME.EXT, ISO 9660 level 1 names (A-Z 0-9 _), one directory level */
++            const auto chars_ok = [](const std::string& s) {
++                return !s.empty() && std::all_of(s.begin(), s.end(), [](char c) {
++                    return (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_';
++                });
++            };
++            std::string file = path;
++            const size_t slash = path.find('/');
++            if (slash != std::string::npos) {
++                const std::string dir = path.substr(0, slash);
++                file = path.substr(slash + 1);
++                if (dir.size() > 8 || !chars_ok(dir) || file.find('/') != std::string::npos)
++                    return false;
++            }
++            const size_t dot = file.find('.');
++            if (dot == std::string::npos || dot > 8) return false;
++            const std::string ext = file.substr(dot + 1);
++            return chars_ok(file.substr(0, dot)) && ext.size() <= 3 && chars_ok(ext);
++        };
++        if (cfg.contains("disc_file")) {
++            if (!feature_style || out.format_version < 7)
++                throw std::runtime_error(
++                    "disc files require [[feature]] ownership and format_version 7");
++            size_t declaration_index = 0;
++            for (const toml::value& v : toml::find(cfg, "disc_file").as_array()) {
++                ModDiscFile file;
++                file.feature_id = toml::find<std::string>(v, "feature");
++                if (!find_feature(out, file.feature_id))
++                    throw std::runtime_error("disc_file references unknown feature");
++                file.path = toml::find<std::string>(v, "path");
++                if (!disc_path_ok(file.path))
++                    throw std::runtime_error(
++                        "disc_file path must be [DIR/]NAME.EXT in upper case: " + file.path);
++                const std::string relative_file = toml::find<std::string>(v, "file");
++                if (!safe_archive_name(relative_file))
++                    throw std::runtime_error("disc_file file path is unsafe");
++                file.file = out.root / fs::path(relative_file);
++                file.sha256 = toml::find<std::string>(v, "sha256");
++                if (!valid_sha256(file.sha256))
++                    throw std::runtime_error("disc_file hash must be lowercase SHA-256");
++                std::string file_error;
++                std::vector<uint8_t> payload;
++                if (!read_file(file.file, payload, &file_error))
++                    throw std::runtime_error(file_error);
++                if (payload.empty() || payload.size() > 64u * 1024u * 1024u)
++                    throw std::runtime_error("disc_file payload is empty or over 64 MB");
++                if (fingerprint_text(std::string((const char*)payload.data(), payload.size())) !=
++                    file.sha256)
++                    throw std::runtime_error("disc_file payload checksum failed");
++                file.size = payload.size();
++                file.order = toml::find_or<int64_t>(v, "order", (int64_t)declaration_index);
++                read_conditions(v, out.options, file.feature_id, file.when, "disc_file");
++                out.disc_files.push_back(std::move(file));
++                ++declaration_index;
++            }
++        }
++        if (cfg.contains("disc_pool")) {
++            if (!feature_style || out.format_version < 7)
++                throw std::runtime_error(
++                    "disc pools require [[feature]] ownership and format_version 7");
++            for (const toml::value& v : toml::find(cfg, "disc_pool").as_array()) {
++                ModDiscPool pool;
++                pool.feature_id = toml::find<std::string>(v, "feature");
++                if (!find_feature(out, pool.feature_id))
++                    throw std::runtime_error("disc_pool references unknown feature");
++                pool.path = toml::find<std::string>(v, "path");
++                if (!disc_path_ok(pool.path))
++                    throw std::runtime_error("disc_pool path must be [DIR/]NAME.EXT in upper case");
++                out.disc_pools.push_back(std::move(pool));
++            }
++        }
++        if (cfg.contains("record")) {
++            if (!feature_style || out.format_version < 7)
++                throw std::runtime_error(
++                    "records require [[feature]] ownership and format_version 7");
++            size_t declaration_index = 0;
++            for (const toml::value& v : toml::find(cfg, "record").as_array()) {
++                ModRecord record;
++                record.feature_id = toml::find<std::string>(v, "feature");
++                if (!find_feature(out, record.feature_id))
++                    throw std::runtime_error("record references unknown feature");
++                record.kind = toml::find<std::string>(v, "kind");
++                if (!valid_id(record.kind))
++                    throw std::runtime_error("invalid record kind");
++                for (const auto& [key, value] : v.as_table()) {
++                    if (key == "feature" || key == "kind" || key == "order" ||
++                        key.rfind("when", 0) == 0)
++                        continue;
++                    if (value.is_string())
++                        record.fields[key] = value.as_string();
++                    else if (value.is_integer())
++                        record.fields[key] = std::to_string(value.as_integer());
++                    else if (value.is_boolean())
++                        record.fields[key] = value.as_boolean() ? "true" : "false";
++                    else
++                        throw std::runtime_error(
++                            "record field must be a string, integer or boolean: " + key);
++                }
++                record.order = toml::find_or<int64_t>(v, "order", (int64_t)declaration_index);
++                read_conditions(v, out.options, record.feature_id, record.when, "record");
++                out.records.push_back(std::move(record));
++                ++declaration_index;
++            }
++        }
+         if (cfg.contains("derived_disc")) {
+             if (feature_style)
+                 throw std::runtime_error(
+@@ -3429,6 +3535,55 @@ ModResolution ModPackageManager::resolve(const std::string& game_id,
+             resolved.feature_id = plugin->feature_id;
+             result.plugins.push_back(std::move(resolved));
+         }
++        /* format_version 7: disc files and records of enabled features, disc pools of
++         * enabled features; placed and listed by the runtime (mod_runtime.cpp). */
++        std::vector<const ModDiscFile*> disc_files;
++        for (const ModDiscFile& file : package->disc_files) {
++            const ModFeature* feature = find_feature(*package, file.feature_id);
++            if (feature && is_feature_enabled(*package, selected, *feature) &&
++                conditions_match(*package, selected, file.feature_id, file.when))
++                disc_files.push_back(&file);
++        }
++        std::stable_sort(disc_files.begin(), disc_files.end(),
++            [](const ModDiscFile* a, const ModDiscFile* b) { return a->order < b->order; });
++        for (const ModDiscFile* file : disc_files) {
++            std::vector<uint8_t> payload;
++            std::string payload_error;
++            if (!read_file(file->file, payload, &payload_error)) {
++                result.errors.push_back(package->id + "/" + file->feature_id + ": " + payload_error);
++                continue;
++            }
++            if (payload.size() != file->size ||
++                fingerprint_text(std::string((const char*)payload.data(), payload.size())) !=
++                    file->sha256) {
++                result.errors.push_back(package->id + "/" + file->feature_id +
++                                        ": disc file changed after installation: " + file->path);
++                continue;
++            }
++            ModResolution::DiscFile resolved;
++            resolved.path = file->path;
++            resolved.payload = std::move(payload);
++            resolved.payload_sha256 = file->sha256;
++            resolved.package_id = package->id;
++            resolved.feature_id = file->feature_id;
++            result.disc_files.push_back(std::move(resolved));
++        }
++        for (const ModDiscPool& pool : package->disc_pools) {
++            const ModFeature* feature = find_feature(*package, pool.feature_id);
++            if (feature && is_feature_enabled(*package, selected, *feature))
++                result.disc_pools.push_back({pool.path, package->id});
++        }
++        std::vector<const ModRecord*> records;
++        for (const ModRecord& record : package->records) {
++            const ModFeature* feature = find_feature(*package, record.feature_id);
++            if (feature && is_feature_enabled(*package, selected, *feature) &&
++                conditions_match(*package, selected, record.feature_id, record.when))
++                records.push_back(&record);
++        }
++        std::stable_sort(records.begin(), records.end(),
++            [](const ModRecord* a, const ModRecord* b) { return a->order < b->order; });
++        for (const ModRecord* record : records)
++            result.records.push_back({record->kind, record->fields, package->id, record->feature_id});
+         for (const ModResource& resource : package->resources) {
+             const ModFeature* feature =
+                 find_feature(*package, resource.feature_id);
+diff --git a/runtime/src/mod_runtime.cpp b/runtime/src/mod_runtime.cpp
+index 92e4ee97..ecbb6537 100644
+--- a/runtime/src/mod_runtime.cpp
++++ b/runtime/src/mod_runtime.cpp
+@@ -67,6 +67,8 @@ struct RuntimeMods {
+     std::string disc_sha256;
+     std::filesystem::path disc_path;
+     std::filesystem::path effective_disc_path;
++    /* package disc files as placed: "D1/MYLEVEL.WAD" -> (lba, size) */
++    std::map<std::string, std::pair<uint32_t, uint32_t>> placed_files;
+     uint32_t entry_phys = 0;
+     bool initialized = false;
+     bool main_applied = false;
+@@ -128,6 +130,209 @@ bool option_is_disabled(const ModPackage& package, const ModOption& option) {
+     return false;
+ }
+ 
++/* ---- package disc files: [[disc_file]] placed in [[disc_pool]] space --------------
++ * Every added file gets whole sectors from the enabled pools (stock files whose sectors
++ * the game never reads, such as padding) and a record in its directory, written into the
++ * directory's existing sectors after its stock records. Both become ordinary disc_user
++ * overlays, so the game's CD reads, psx_mod_read_disc_file and save states all see one
++ * disc. No new directories: the path table stays stock. */
++std::string disc_key(std::string path) {
++    /* "\D1\DEMO3.WAD;1", "/d1/demo3.wad" -> "D1/DEMO3.WAD" */
++    for (char& c : path) {
++        if (c == '\\') c = '/';
++        c = (char)std::toupper((unsigned char)c);
++    }
++    while (!path.empty() && path.front() == '/') path.erase(path.begin());
++    const size_t semi = path.find(';');
++    if (semi != std::string::npos) path.erase(semi);
++    return path;
++}
++
++struct IsoDirRecord {
++    std::vector<uint8_t> bytes;
++    bool is_file = false;
++};
++
++bool iso_read_directory(PS1::ISOReader& reader, uint32_t lba, uint32_t size,
++                        std::vector<IsoDirRecord>& out, std::string* error) {
++    uint8_t sector[2048];
++    for (uint32_t i = 0; i < (size + 2047u) / 2048u; ++i) {
++        if (!reader.ReadSector(lba + i, sector)) {
++            *error = "disc files: cannot read a directory sector";
++            return false;
++        }
++        for (uint32_t at = 0; at < 2048u && sector[at] != 0;) {
++            const uint32_t length = sector[at];
++            if (length < 34u || at + length > 2048u || 33u + sector[at + 32] > length) {
++                *error = "disc files: malformed directory record";
++                return false;
++            }
++            IsoDirRecord record;
++            record.bytes.assign(sector + at, sector + at + length);
++            record.is_file = !(sector[at + 25] & 2u) && sector[at + 32] > 1u;
++            out.push_back(std::move(record));
++            at += length;
++        }
++    }
++    return true;
++}
++
++std::vector<uint8_t> iso_file_record(const std::vector<uint8_t>& like, const std::string& name,
++                                     uint32_t lba, uint32_t size) {
++    /* a stock file record's date, unit, gap, volume and system-use (CD-XA) bytes, with
++     * this file's extent, size and identifier ("NAME.EXT;1") */
++    const size_t like_name = like[32];
++    const size_t system_use = 33u + like_name + ((like_name & 1u) ? 0u : 1u);
++    std::vector<uint8_t> record(like.begin(), like.begin() + 33);
++    for (int k = 0; k < 4; ++k) {
++        record[2 + k] = (uint8_t)(lba >> (8 * k));
++        record[9 - k] = (uint8_t)(lba >> (8 * k));
++        record[10 + k] = (uint8_t)(size >> (8 * k));
++        record[17 - k] = (uint8_t)(size >> (8 * k));
++    }
++    record[25] = 0;
++    record[32] = (uint8_t)name.size();
++    record.insert(record.end(), name.begin(), name.end());
++    if ((name.size() & 1u) == 0) record.push_back(0);
++    if (system_use < like.size())
++        record.insert(record.end(), like.begin() + system_use, like.end());
++    record[0] = (uint8_t)record.size();
++    return record;
++}
++
++bool iso_write_directory(const std::vector<IsoDirRecord>& records, uint32_t sectors,
++                         std::vector<uint8_t>& out) {
++    /* records never cross a sector boundary (ISO 9660) */
++    out.assign((size_t)sectors * 2048u, 0);
++    uint32_t sector = 0, at = 0;
++    for (const IsoDirRecord& record : records) {
++        if (at + record.bytes.size() > 2048u) { ++sector; at = 0; }
++        if (sector >= sectors) return false;
++        std::copy(record.bytes.begin(), record.bytes.end(),
++                  out.begin() + (size_t)sector * 2048u + at);
++        at += (uint32_t)record.bytes.size();
++    }
++    return true;
++}
++
++bool place_disc_files(const std::filesystem::path& disc, ModResolution& plan,
++                      std::map<std::string, std::pair<uint32_t, uint32_t>>& placed,
++                      std::string* error) {
++    placed.clear();
++    if (plan.disc_files.empty()) return true;
++    PS1::ISOReader reader;
++    if (!reader.Open(disc.string())) {
++        *error = "disc files: cannot open the disc image";
++        return false;
++    }
++    std::vector<std::pair<uint32_t, uint32_t>> free_runs;   /* [first, end) sectors */
++    std::vector<std::string> pools;
++    for (const ModResolution::DiscPool& pool : plan.disc_pools) {
++        const std::string key = disc_key(pool.path);
++        if (std::find(pools.begin(), pools.end(), key) != pools.end()) continue;
++        pools.push_back(key);
++        PS1::ISOFileEntry entry;
++        if (!reader.FindFile(key, entry) || entry.is_directory || entry.size < 2048u) {
++            *error = pool.package_id + ": disc pool is not a file on this disc: " + pool.path;
++            return false;
++        }
++        uint8_t raw[2352];
++        if (reader.ReadRawSector(entry.lba, raw) &&
++            !(raw[15] == 1 || (raw[15] == 2 && !(raw[18] & 0x20u)))) {
++            *error = pool.package_id + ": disc pool sectors are not Form 1 data: " + pool.path;
++            return false;
++        }
++        free_runs.push_back({entry.lba, entry.lba + entry.size / 2048u});
++    }
++    if (free_runs.empty()) {
++        *error = "disc files need an enabled [[disc_pool]]";
++        return false;
++    }
++    std::map<std::string, std::vector<std::pair<std::string, std::pair<uint32_t, uint32_t>>>> by_dir;
++    for (const ModResolution::DiscFile& file : plan.disc_files) {
++        const std::string key = disc_key(file.path);
++        PS1::ISOFileEntry entry;
++        if (placed.count(key) || reader.FindFile(key, entry)) {
++            *error = file.package_id + "/" + file.feature_id +
++                ": disc file already exists: " + file.path;
++            return false;
++        }
++        const uint32_t need = (uint32_t)((file.payload.size() + 2047u) / 2048u);
++        bool found = false;
++        uint32_t lba = 0;
++        for (auto& run : free_runs) {
++            if (run.second - run.first >= need) {
++                lba = run.first;
++                run.first += need;
++                found = true;
++                break;
++            }
++        }
++        if (!found) {
++            *error = file.package_id + "/" + file.feature_id + ": disc pools are full: " + file.path;
++            return false;
++        }
++        placed[key] = {lba, (uint32_t)file.payload.size()};
++        ModResolution::Overlay data;
++        data.target = ModPatchTarget::DiscUser;
++        data.location = (uint64_t)lba * 2048u;
++        data.payload = file.payload;
++        data.payload.resize((size_t)need * 2048u, 0);
++        data.payload_sha256 = file.payload_sha256;
++        data.package_id = file.package_id;
++        data.feature_id = file.feature_id;
++        plan.overlays.push_back(std::move(data));
++        const size_t slash = key.find('/');
++        by_dir[slash == std::string::npos ? "" : key.substr(0, slash)].push_back(
++            {slash == std::string::npos ? key : key.substr(slash + 1),
++             {lba, (uint32_t)file.payload.size()}});
++    }
++    for (const auto& [dir, files] : by_dir) {
++        uint32_t dir_lba = 0, dir_size = 0;
++        if (dir.empty()) {
++            const PS1::RootDirectoryInfo root = reader.GetRootDirectory();
++            dir_lba = root.lba;
++            dir_size = root.size;
++        } else {
++            PS1::ISOFileEntry entry;
++            if (!reader.FindFile(dir, entry) || !entry.is_directory) {
++                *error = "disc files: no directory " + dir + " on this disc";
++                return false;
++            }
++            dir_lba = entry.lba;
++            dir_size = entry.size;
++        }
++        std::vector<IsoDirRecord> records;
++        if (!iso_read_directory(reader, dir_lba, dir_size, records, error)) return false;
++        const IsoDirRecord* like = nullptr;
++        for (const IsoDirRecord& record : records)
++            if (record.is_file) like = &record;
++        if (!like) {
++            *error = "disc files: directory " + dir + " has no file record to copy";
++            return false;
++        }
++        const std::vector<uint8_t> like_bytes = like->bytes;
++        for (const auto& [name, extent] : files) {
++            IsoDirRecord record;
++            record.bytes = iso_file_record(like_bytes, name + ";1", extent.first, extent.second);
++            record.is_file = true;
++            records.push_back(std::move(record));
++        }
++        ModResolution::Overlay directory;
++        directory.target = ModPatchTarget::DiscUser;
++        directory.location = (uint64_t)dir_lba * 2048u;
++        if (!iso_write_directory(records, (dir_size + 2047u) / 2048u, directory.payload)) {
++            *error = "disc files: directory " + (dir.empty() ? std::string("/") : dir) +
++                " has no room for more records";
++            return false;
++        }
++        directory.package_id = "psxrecomp";
++        directory.feature_id = "disc-files";
++        plan.overlays.push_back(std::move(directory));
++    }
++    return true;
++}
++
+ void build_disc_index(RuntimeMods& s) {
+     s.raw_disc_index.clear();
+     s.user_disc_index.clear();
+@@ -1205,11 +1410,18 @@ bool mod_runtime_commit(const std::filesystem::path& disc_path, std::string* err
+         if (error) *error = s.error;
+         return false;
+     }
++    std::map<std::string, std::pair<uint32_t, uint32_t>> placed;
++    if (!place_disc_files(effective_disc.empty() ? s.disc_path : effective_disc,
++                          plan, placed, &s.error)) {
++        if (error) *error = s.error;
++        return false;
++    }
+     if (!s.manager.save_state(&s.error)) {
+         if (error) *error = s.error;
+         return false;
+     }
+     s.plan = std::move(plan);
++    s.placed_files = std::move(placed);
+     build_disc_index(s);
+     s.effective_disc_path = std::move(effective_disc);
+     s.main_applied = false;
+@@ -1308,7 +1520,14 @@ extern "C" int psx_mod_read_disc_file(const char* path, void* buffer,
+         if (mount.empty()) return 0;
+         PS1::ISOReader reader;
+         PS1::ISOFileEntry entry;
+-        if (!reader.Open(mount.string()) || !reader.FindFile(path, entry) ||
++        const auto added = s.placed_files.find(disc_key(path));
++        if (added != s.placed_files.end()) {
++            entry.lba = added->second.first;
++            entry.size = added->second.second;
++            entry.is_directory = false;
++        }
++        if (!reader.Open(mount.string()) ||
++            (added == s.placed_files.end() && !reader.FindFile(path, entry)) ||
+             entry.is_directory || !entry.size || entry.size > 64u * 1024u * 1024u)
+             return 0;
+         if (!buffer) { *size = entry.size; return 1; }
+@@ -1334,7 +1553,64 @@ extern "C" int psx_mod_read_disc_file(const char* path, void* buffer,
+     } catch (...) { return 0; }
+ }
+ 
++extern "C" int psx_mod_record_count(const char* kind) {
++    using namespace PSXRecompV4;
++    if (!kind) return 0;
++    int count = 0;
++    for (const ModResolution::Record& record : state().plan.records)
++        if (record.kind == kind) ++count;
++    return count;
++}
++
++extern "C" int psx_mod_record_field(const char* kind, int index, const char* key,
++                                    char* out, uint32_t out_size) {
++    using namespace PSXRecompV4;
++    if (!kind || !key || !out || !out_size || index < 0) return 0;
++    for (const ModResolution::Record& record : state().plan.records) {
++        if (record.kind != kind || index-- != 0) continue;
++        std::string value;
++        if (std::strcmp(key, "@package") == 0) value = record.package_id;
++        else if (std::strcmp(key, "@feature") == 0) value = record.feature_id;
++        else {
++            const auto field = record.fields.find(key);
++            if (field == record.fields.end()) return 0;
++            value = field->second;
++        }
++        if (value.size() + 1 > out_size) return 0;
++        std::memcpy(out, value.c_str(), value.size() + 1);
++        return 1;
++    }
++    return 0;
++}
++
++/* Game-owned standard behaviour (not mods). A recomp registers these from its
++ * own code for features every player should have; they run at activation and
++ * every VBlank regardless of the mod plan. Mods stay optional on top. */
++namespace {
++std::vector<void (*)(void)>& game_activation_callbacks() {
++    static std::vector<void (*)(void)> callbacks;
++    return callbacks;
++}
++std::vector<void (*)(void)>& game_vblank_callbacks() {
++    static std::vector<void (*)(void)> callbacks;
++    return callbacks;
++}
++} // namespace
++
++extern "C" int psx_game_register_activation(void (*callback)(void)) {
++    if (!callback) return 0;
++    game_activation_callbacks().push_back(callback);
++    return 1;
++}
++
++extern "C" int psx_game_register_vblank(void (*callback)(void)) {
++    if (!callback) return 0;
++    game_vblank_callbacks().push_back(callback);
++    return 1;
++}
++
+ extern "C" void mod_runtime_activate_plugins(void) {
++    for (void (*cb)(void) : game_activation_callbacks()) cb();
+     using namespace PSXRecompV4;
+     RuntimeMods& s = state();
+     if (!s.initialized || !s.plan.ok) return;
+@@ -1346,6 +1622,7 @@ extern "C" void mod_runtime_activate_plugins(void) {
+ }
+ 
+ extern "C" void mod_runtime_on_vblank(void) {
++    for (void (*cb)(void) : game_vblank_callbacks()) cb();
+     using namespace PSXRecompV4;
+     RuntimeMods& s = state();
+     if (!s.initialized || !s.plan.ok) return;
+@@ -1582,3 +1859,4 @@ extern "C" void mod_runtime_patch_disc_sector(uint32_t lba, int raw_sector,
+     if (has_mode2_form1_user_data && !s.disc_guard_failed)
+         mod_runtime_patch_disc_sector(lba, 0, bytes + 24, 2048);
+ }
++

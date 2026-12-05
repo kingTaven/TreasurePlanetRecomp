@@ -1,0 +1,120 @@
+# How the Treasure Planet mods are put together
+
+Everything we add to the game is C code in `src/mods` (the tools that build its data
+files are in `tools`, see `tools/README.md`), compiled into the game
+executable next to the recompiled game. It talks to the game only through the
+framework's plugin API (`psxrecomp/runtime/include/mod_plugins.h`): reading and
+writing the game's memory, being called once per frame, being called when the game
+enters one chosen function.
+
+## Where to start reading
+
+| File | What it is |
+|---|---|
+| `tp_plugin.c` | **Start here.** The one place every feature is connected to the framework. |
+| `tp_game.h` | Every game address and fact we use, named, with how we know it. |
+| `tp_char.c` | Playing as Crash on foot (F11, F7). |
+| `tp_spin.c` | Crash's spin - the first character *action*. |
+| `tp_ride.c` | Crash on the race vehicles. |
+| `tp_hud.c`, `tp_widescreen.c` | The widescreen setting, the HUD, menus and prompts. |
+| `tp_title.c` | Quit to Desktop and the Warp picker on the title screen. |
+| `tp_debug.c`, `tp_flycam.c` | Developer options, the Debug Info overlay, FlyCam. |
+| `tp_research.c` | Reverse-engineering tools (off unless "Research Tools" is ticked). |
+| `tp_console.c`, `tp_gamelog.c`, `tp_watch.c` | The console (`docs/CONSOLE.md`): the screen, the game's own messages, what the game is doing. |
+| `tp_screen.c` | The text layer over the picture, shared by the console and Debug Info. |
+| `tp_levelsel.c` | Level Select in the pause menu (`docs/LEVEL_SELECT.md`). |
+| `tp_log`, `tp_guest`, `tp_mem`, `tp_platform` | Small foundations, see below. |
+
+Each `.c` file starts with a comment explaining what it does and how. Each `.h`
+file is the module's interface: what other modules may call.
+
+## Features: standard and Mods page
+
+**Standard** behaviour is always on and has no Mods-page entry: the widescreen
+setting (switched in the game's own Options menus or with F12) and Quit to Desktop.
+These use the framework's game hooks `psx_game_register_activation/vblank` (a local
+framework patch).
+
+**Mods-page features** come from the package
+`mods/preloaded/packages/treasureplanet.debug/1.0.0/manifest.toml`. Each
+`[[feature]]` there has a `[[plugin]]` id, and `tp_plugin.c` registers that id:
+
+| Feature | Plugin id | Code | Keys |
+|---|---|---|---|
+| Unlock All Levels, Invulnerability, Ammo, No Race Clock | `all-levels` ... | `tp_debug.c` | |
+| Debug Info | `debug-info` | `tp_debug_overlay` | |
+| Start Level (Warp) | `start-level` | `tp_title.c` | Left/Right on "Warp to" |
+| FlyCam | `flycam` | `tp_flycam.c` | L3+R3, R3 |
+| Crash Bandicoot | `characters` | `tp_char.c`, `tp_spin.c`, `tp_ride.c` | F11, Shift+F11, F7, Triangle |
+| Research Tools | `research` | `tp_research.c` | F5, F8 |
+| Console | `console` | `tp_console.c`, `tp_gamelog.c`, `tp_watch.c` | `` ` ``, Tab, PgUp, PgDn, End |
+| Level Select (pause menu) | `level-select` | `tp_levelsel.c` | |
+
+A feature runs **only** when ticked. No feature depends on another: Crash does not
+need Debug Info, the spin's textures do not need FlyCam. (`tests/test_plugin.c`
+checks that the manifest and the registrations list the same ids.)
+
+## What happens each frame
+
+The framework calls each ticked feature's *vblank* function once per frame, between
+frames of the game. That is where nearly everything happens: reading keys, checking
+what the game did, swapping models.
+
+Some work must happen *inside* the game's frame: calling the game's own routines
+(FlyCam) or writing video memory (the spin's textures, the VRAM dump). For that the
+game's per-frame debug-text routine `0x8001D048` is compiled with a function-entry
+hook (`game.toml`, `mod_function_entry_funcs`), and `tp_frame_hook` in `tp_plugin.c`
+runs there. The vblank side only *asks* (sets a request); the hook does the work and
+clears the request, so it does not matter how many features registered the hook.
+
+The console hooks four more routines the same way, the ones the game prints its
+messages through (`tp_gamelog.c`): there the hook only reads the message from the CPU
+registers. Level Select hooks the pause menu's engine (`0x8006BD40`), so its pages are in
+place before the engine reads input or draws. A new hook address goes into `game.toml`
+and needs `pwsh tools\regen.ps1` once.
+
+## Guest memory
+
+Models and animations we add must live in memory the game can read. The framework
+hands out memory in Expansion 1 (`0x9F000000`) and never takes it back, so
+`tp_mem.c` reserves three fixed **arenas** when the Crash feature activates and
+reuses them:
+
+| Arena | Size | Holds | Emptied when |
+|---|---|---|---|
+| blob | 544 KB | Crash's blob and his vertex buffer | a different blob loads (other Jim, F7) |
+| level | 64 KB | copies of Jim's attachments | every swap-in |
+| ride | 192 KB | the rider copy in a race | every rider build |
+
+The Debug Info overlay shows how full each one is. A request that does not fit is
+refused and logged; nothing overflows. The test suite checks the real blobs and all
+race sets fit.
+
+## The rules every module follows
+
+1. **No bare addresses.** Game facts live in `tp_game.h`. (Tables of patched
+   instructions stay in the module that applies them.)
+2. **Only write what we can put back.** Before changing a game value, keep the
+   original; when restoring, only put it back if our value is still there (the game
+   may have rebuilt the data meanwhile). The tests check restores leave RAM exactly
+   as it was.
+3. **Notice when the game rebuilds things.** Death and level changes rebuild Jim
+   and the HUD; modules check every frame that what they changed is still theirs,
+   and stop managing it otherwise - never writing into data the game has replaced.
+4. **One way to log.** `tp_log(category, ...)` prints `tpcr: ...`, `tphud: ...` and
+   so on, flushed immediately, and keeps the last 512 lines (category, time, repeat
+   count) for the console. `tp_note()` also puts a message on screen. Detailed logs that only help
+   reverse engineering are written only when Research Tools is ticked
+   (`tp_research_on()`).
+5. **SDL only in `tp_platform.c`.** Keys, gamepad clicks, files next to the exe and
+   time all go through `tp_platform.h`, so the tests can run every other module
+   against RAM snapshots.
+
+## Adding a character action
+
+An action is data (`tp_action` in `tp_spin.h`): the button, how many ticks the game
+must still be in normal play before it starts, the game's hit bits it applies, and
+its reach. The spin shows the whole pattern: wait for the button in a ground
+animation, swap in the action's model and frames from the character blob, apply the
+hits once per target, put everything back when it ends. A new action (a slide, a
+belly flop) is a new `tp_action` plus its animation in the blob.

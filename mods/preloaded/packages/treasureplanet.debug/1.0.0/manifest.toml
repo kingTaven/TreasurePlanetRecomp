@@ -1,0 +1,289 @@
+format_version = 6
+id = "treasureplanet.debug"
+version = "1.0.0"
+name = "Debug & Practice"
+author = "Taven"
+description = "The developers' own debug options plus a start-level selector. All off by default."
+resolver = "declarative"
+save_compatibility = "shared"
+
+[[target]]
+game_id = "SCUS-94647"
+disc_sha256 = "2722ce41c846d766e572f8ef80e0ba47f7c2a31be8de0bd925ac0263f65d2eb4"
+
+[[feature]]
+id = "all-levels"
+name = "Unlock All Levels"
+description = "Turns on the developers' AllLevels option: every level is selectable."
+group = "Debug & Practice"
+default_enabled = false
+
+[[plugin]]
+feature = "all-levels"
+id = "treasureplanet.debug.all-levels"
+
+[[feature]]
+id = "debug-info"
+name = "Debug Info"
+description = "Shows a debug overlay on top of the picture: FPS, frame time, level, menu and widescreen state."
+group = "Debug & Practice"
+default_enabled = false
+
+[[plugin]]
+feature = "debug-info"
+id = "treasureplanet.debug.debug-info"
+
+[[feature]]
+id = "invuln"
+name = "Invulnerability"
+description = "Turns on the developers' Invuln option."
+group = "Debug & Practice"
+channel = "experimental"
+default_enabled = false
+
+[[plugin]]
+feature = "invuln"
+id = "treasureplanet.debug.invuln"
+
+[[feature]]
+id = "ammo"
+name = "Ammo"
+description = "Turns on the developers' Ammo option (likely infinite ammo)."
+group = "Debug & Practice"
+channel = "experimental"
+default_enabled = false
+
+[[plugin]]
+feature = "ammo"
+id = "treasureplanet.debug.ammo"
+
+[[feature]]
+id = "no-race-clock"
+name = "No Clock on Race Levels"
+description = "Turns on the developers' option that removes the race-level clock. Changes gameplay."
+group = "Debug & Practice"
+channel = "experimental"
+default_enabled = false
+
+[[plugin]]
+feature = "no-race-clock"
+id = "treasureplanet.debug.no-race-clock"
+
+[[feature]]
+id = "start-level"
+name = "Start Level"
+description = "Adds a Warp to... entry under Start (Left/Right to pick a level, including the attract demos). The option sets where the picker starts."
+group = "Debug & Practice"
+channel = "experimental"
+default_enabled = false
+
+[[option]]
+feature = "start-level"
+id = "level"
+label = "Level"
+type = "choice"
+default = "5"
+
+[[option.choice]]
+value = "1"
+label = "Hub"
+
+[[option.choice]]
+value = "2"
+label = "Demo 1 (attract, Level 1)"
+
+[[option.choice]]
+value = "3"
+label = "Demo 2 (attract, Level 11)"
+
+[[option.choice]]
+value = "4"
+label = "Demo 3 (attract, Level 2)"
+
+[[option.choice]]
+value = "5"
+label = "Level 1 (MONE)"
+
+[[option.choice]]
+value = "6"
+label = "Level 2 (MONE)"
+
+[[option.choice]]
+value = "7"
+label = "Level 3 (SPAE)"
+
+[[option.choice]]
+value = "8"
+label = "Level 4 (SPAE)"
+
+[[option.choice]]
+value = "9"
+label = "Level 5 (LEGE)"
+
+[[option.choice]]
+value = "10"
+label = "Level 6 (LEGE)"
+
+[[option.choice]]
+value = "11"
+label = "Level 7 (TREE)"
+
+[[option.choice]]
+value = "12"
+label = "Level 8 (TREE)"
+
+[[option.choice]]
+value = "13"
+label = "Level 9 (SPAR)"
+
+[[option.choice]]
+value = "14"
+label = "Level 10 (LEGR)"
+
+[[option.choice]]
+value = "15"
+label = "Level 11 (MONR)"
+
+[[option.choice]]
+value = "16"
+label = "Level 12 (SCRO)"
+
+[[option.choice]]
+value = "17"
+label = "Level 13 (SILV)"
+
+[[option.choice]]
+value = "18"
+label = "Level 14 (TRER)"
+
+[[option.choice]]
+value = "19"
+label = "Credits"
+
+[[plugin]]
+feature = "start-level"
+id = "treasureplanet.debug.start-level"
+
+# --- Silver's laser/highlight for the Warp submenu (FRONTEND.BIN, disc_user) ---
+# Per-item phase/fade arrays moved into free frontend memory, sized for 55 items.
+
+[[patch]]
+feature = "start-level"
+target = "disc_user"
+offset = 3160192   # FRONTEND.BIN +0x880 = 800D9624
+expected = "c8 3d 45 24"
+replace  = "74 3f 45 24"   # anim loop: phase array -> 0x800E3F74
+
+[[patch]]
+feature = "start-level"
+target = "disc_user"
+offset = 3160200   # FRONTEND.BIN +0x888 = 800D962C
+expected = "84 3c 64 24"
+replace  = "e2 3f 64 24"   # anim loop: fade array -> 0x800E3FE2
+
+[[patch]]
+feature = "start-level"
+target = "disc_user"
+offset = 3160320   # FRONTEND.BIN +0x900 = 800D96A4
+expected = "1a 00 c2 28"
+replace  = "37 00 c2 28"   # anim loop bound 26 -> 55 items
+
+[[patch]]
+feature = "start-level"
+target = "disc_user"
+offset = 3168768   # FRONTEND.BIN +0x2A00 = 800DB7A4
+expected = "84 3c 42 24"
+replace  = "e2 3f 42 24"   # highlight: fade array -> 0x800E3FE2
+
+[[patch]]
+feature = "start-level"
+target = "disc_user"
+offset = 3169540   # FRONTEND.BIN +0x2D04 = 800DBAA8
+expected = "84 3c 08 25"
+replace  = "e2 3f 08 25"   # item draw: fade array -> 0x800E3FE2
+
+[[patch]]
+feature = "start-level"
+target = "disc_user"
+offset = 3169552   # FRONTEND.BIN +0x2D10 = 800DBAB4
+expected = "c8 3d 42 24"
+replace  = "74 3f 42 24"   # item draw: phase array -> 0x800E3F74
+
+[[patch]]
+feature = "start-level"
+target = "disc_user"
+offset = 3177496   # FRONTEND.BIN +0x4C18 = 800DD9BC
+expected = "c8 3d 42 24"
+replace  = "74 3f 42 24"   # laser sweep: phase array -> 0x800E3F74
+
+[[feature]]
+id = "instant-title"
+name = "Instant Title"
+description = "Removes the title screen's loading screen (logo, ship and progress bar) and its minimum display time, so boot goes straight to the title menu. Levels keep their loading screens."
+group = "Debug & Practice"
+default_enabled = false
+
+[[patch]]
+feature = "instant-title"
+target = "main_exe"
+address = 0x800AA0A0
+expected = "30 4d 0b 80"   # -> "FRON_LS_E.R16"
+replace  = "00 00 00 00"
+
+[[feature]]
+id = "flycam"
+name = "FlyCam (L3 + R3)"
+description = "The developers' free camera. In a level, click both sticks to fly the camera; click both again to return to Jim, or click only the right stick to bring Jim to the camera."
+group = "Debug & Practice"
+channel = "experimental"
+default_enabled = false
+
+[[plugin]]
+feature = "flycam"
+id = "treasureplanet.debug.flycam"
+
+[[feature]]
+id = "characters"
+name = "Crash Bandicoot (F11)"
+description = "F11 swaps Jim for Crash Bandicoot, on foot and on the race vehicles; Triangle on the ground spins (it hits like the sword and the plasma shot). F7 reloads Crash's files after rebuilding them with tools/crash/build_crash.ps1."
+group = "Characters"
+default_enabled = false
+
+[[plugin]]
+feature = "characters"
+id = "treasureplanet.debug.characters"
+
+[[feature]]
+id = "research"
+name = "Research Tools"
+description = "For reverse engineering: logs every button and every unexpected change to enemies and breakables, reports the player model per level, F5 saves a RAM snapshot and F8 a VRAM dump to research/disc (launch from the project folder)."
+group = "Debug & Practice"
+channel = "experimental"
+default_enabled = false
+
+[[plugin]]
+feature = "research"
+id = "treasureplanet.debug.research"
+
+[[feature]]
+id = "console"
+name = "Console (` key)"
+description = "A live log over the game: what it loads and how long levels take, the developers' own debug messages and error reports, Sony's library messages, level, state and region changes, disc activity, and every mod's log. ` opens and closes it, Tab filters, Page Up/Down scroll. Everything also goes to the run log."
+group = "Debug & Practice"
+default_enabled = false
+
+[[plugin]]
+feature = "console"
+id = "treasureplanet.debug.console"
+
+[[feature]]
+id = "level-select"
+name = "Level Select (pause menu)"
+description = "Adds Level Select to the pause menu: pick any level - Levels 1-14, the Hub, the attract demos, the credits - and the game goes there straight away."
+group = "Debug & Practice"
+default_enabled = false
+
+[[plugin]]
+feature = "level-select"
+id = "treasureplanet.debug.level-select"
+
