@@ -68,6 +68,11 @@ fi
 if [[ -d "${ROOT}/patches" ]]; then
   EXTRA_PROJECT+=(--project-dir patches)
 fi
+# The program icon: CMakeLists.txt runs this at configure, on the player's PC, to copy the game's
+# memory-card skull off their disc (nothing of the game's is in the zip).
+if [[ -f "${ROOT}/scripts/game_icon.py" ]]; then
+  EXTRA_PROJECT+=(--project-file scripts/game_icon.py)
+fi
 # Optional launcher box art (launcher_assets/img/boxart.tga): not in the repo, players may add it.
 if [[ -d "${ROOT}/launcher_assets" ]]; then
   EXTRA_PROJECT+=(--project-dir launcher_assets)

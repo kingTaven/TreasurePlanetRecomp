@@ -49,6 +49,38 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/launcher_assets/img/boxart.tga")
     set(TP_BOXART_ARGS LAUNCHER_BOXART "${CMAKE_CURRENT_SOURCE_DIR}/launcher_assets/img/boxart.tga")
 endif()
 
+# The setup host (the download build) has no game code yet: it builds the game on the player's PC,
+# from their disc. Same test as the framework's for "no game C".
+set(TP_HAS_GAME_C FALSE)
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/generated/SCUS_946.47_dispatch.c")
+    set(TP_HAS_GAME_C TRUE)
+endif()
+
+# The program icon: the game's memory-card skull, copied off your disc when the game is built
+# (scripts/game_icon.py; nothing of the game's is in this repo or the download, whose setup host
+# keeps the framework's icon). Your own psxrecomp.ico (and psxrecomp.png) at launcher_assets/icon/
+# wins. The framework copies psxrecomp.png from the icon's folder beside the exe (the window icon).
+set(TP_APP_ICON "${CMAKE_CURRENT_SOURCE_DIR}/assets/psxrecomp.ico")
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/launcher_assets/icon/psxrecomp.ico")
+    set(TP_APP_ICON "${CMAKE_CURRENT_SOURCE_DIR}/launcher_assets/icon/psxrecomp.ico")
+elseif(TP_HAS_GAME_C AND NOT PSXRECOMP_FORCE_SETUP_HOST)
+    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/scripts/game_icon.py")
+        find_package(Python3 COMPONENTS Interpreter QUIET)
+        if(Python3_Interpreter_FOUND)
+            execute_process(
+                COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/game_icon.py"
+                        --project-root "${CMAKE_CURRENT_SOURCE_DIR}" --out "${CMAKE_CURRENT_BINARY_DIR}/game_icon"
+                RESULT_VARIABLE _tp_icon_result
+                OUTPUT_VARIABLE _tp_icon_said ERROR_VARIABLE _tp_icon_said
+                OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_STRIP_TRAILING_WHITESPACE)
+            message(STATUS "Program icon: ${_tp_icon_said}")
+            if(_tp_icon_result EQUAL 0)
+                set(TP_APP_ICON "${CMAKE_CURRENT_BINARY_DIR}/game_icon/psxrecomp.ico")
+            endif()
+        endif()
+    endif()
+endif()
+
 psxrecomp_add_game_runtime(psx-runtime
     PRELOADED_MODS_DIR "${PSX_PRELOADED_MODS}"
     ENABLE_SETUP_WIZARD
@@ -56,7 +88,7 @@ psxrecomp_add_game_runtime(psx-runtime
     DEFAULT_GAME_CONFIG_PATH "game.toml"
     MAX_PLAYERS 1
     ${TP_BOXART_ARGS}
-    APP_ICON "${CMAKE_CURRENT_SOURCE_DIR}/assets/psxrecomp.ico"
+    APP_ICON "${TP_APP_ICON}"
     GEN_MARKER "generated/SCUS_946.47_dispatch.c"
     GEN_FULL_GLOB "generated/SCUS_946.47_full_*.c"
     CODEGEN_SETUP_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/codegen_setup.c"
@@ -102,12 +134,7 @@ target_sources(psx-runtime PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/src/mods/tp_customlevels.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/mods/tp_crash.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/mods/tp_render.c")
-# The setup host (the download build, no game code yet) links empty stand-ins for the game
-# functions the mods call directly. Same test as the framework's for "no game C".
-set(TP_HAS_GAME_C FALSE)
-if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/generated/SCUS_946.47_dispatch.c")
-    set(TP_HAS_GAME_C TRUE)
-endif()
+# The setup host links empty stand-ins for the game functions the mods call directly.
 if(PSXRECOMP_FORCE_SETUP_HOST OR NOT TP_HAS_GAME_C)
     target_sources(psx-runtime PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/setup_host_stubs.c")
 endif()

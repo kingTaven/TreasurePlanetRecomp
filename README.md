@@ -60,6 +60,8 @@ cmake --build build-release --target psx-runtime
 The first configure applies `patches/psxrecomp-local.patch` (our changes to the
 framework) to the psxrecomp checkout. Run `build-release/TreasurePlanet_Recompiled.exe`.
 Box art for the launcher is optional: put your own at `launcher_assets/img/boxart.tga`.
+The program icon is the game's memory-card skull, copied off your disc when the game is built
+(`scripts/game_icon.py`); your own `psxrecomp.ico` and `psxrecomp.png` in `launcher_assets/icon/` win.
 
 `tools/regen.ps1` regenerates the game code after a change to `game.toml`, and
 `tools/run_tests.ps1` builds and runs the mod tests (see `docs/TESTING.md`).

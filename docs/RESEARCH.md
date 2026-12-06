@@ -159,7 +159,7 @@ The level start (`0x8001B3B4`, the end of the routine that sets the play state a
 plays the current slot's intro movie: the level record's `+0x34` (`TP_LR_MOVIE`), a pointer to a
 movie record (0x24 bytes each from `0x800A9B68`, the path first: DI_LOGO, SEQ13, MGN_15A, SEQ01,
 SEQ02 ...), through `0x8005290C` and the player `0x80051CB8` ("Playing %s"). It is skipped when
-`0x800B5A2C` is 4: the exit handler writes 8 there for exit type 1 (New Game) and 4 for type 2.
+`0x800B5A2C` is 4: the exit handler writes 8 there for exit type 1 (the title's load path; New Game is type 3) and 4 for type 2.
 
 | Slot | Movie | Slot | Movie |
 |---|---|---|---|
