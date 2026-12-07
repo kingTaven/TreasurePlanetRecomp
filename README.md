@@ -120,6 +120,8 @@ The mods are C modules in `src/mods`, compiled into the game next to the recompi
 Built on [psxrecomp](https://github.com/mstan/psxrecomp) and
 [recomp-ui](https://github.com/RetroPortingToolKit/recomp-ui) by Matthew Stanley.
 
+This project is made with AI assistance. Contributors: Taven and Claude (Anthropic).
+
 This project's own code is under the PolyForm Noncommercial License 1.0.0 (see
 [LICENSE](LICENSE)), the same license as psxrecomp: free to use, change and share, but not
 for commercial use.
