@@ -35,7 +35,7 @@ static void tp_settings_path(char *out, size_t n) { snprintf(out, n, "%s%s", tp_
 static void tp_settings_load(void) {
     char path[1024], line[128];
     tp_settings_path(path, sizeof path);
-    FILE *f = fopen(path, "r");
+    FILE *f = tp_fopen(path, "r");
     if (!f) return;                                   /* no file yet: defaults */
     while (fgets(line, sizeof line, f)) {
         int v;
@@ -46,7 +46,7 @@ static void tp_settings_load(void) {
 static void tp_settings_save(void) {
     char path[1024];
     tp_settings_path(path, sizeof path);
-    FILE *f = fopen(path, "w");
+    FILE *f = tp_fopen(path, "w");
     if (!f) { tp_log(TPL_WIDE, "could not write %s", path); return; }
     fprintf(f, "# Treasure Planet Recompiled settings (written by the game)\n");
     fprintf(f, "widescreen = %d\n", ws_on);

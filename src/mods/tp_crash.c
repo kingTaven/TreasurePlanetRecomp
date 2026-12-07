@@ -43,7 +43,7 @@ static void cr_keep_log(void) {                           /* before our own line
 
 static FILE *cr_open(char *path, size_t size) {
     snprintf(path, size, "%scrash_report.txt", tp_exe_dir());
-    return fopen(path, "w");
+    return tp_fopen(path, "w");
 }
 
 static void cr_line(FILE *f, const char *fmt, ...) {      /* the file and the log */

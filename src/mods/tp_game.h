@@ -244,9 +244,17 @@
 #define TP_FE_ANCHORS        0x800E3CA4u   /* 8 menu anchors, 0x1C bytes (initializer 0x800E0968) */
 #define TP_FE_ANCHOR_SIZE    0x1Cu
 #define TP_FE_ANCHOR_N       8u
-#define TP_FE_FREE_ARRAYS    0x800E3F74u   /* free FRONTEND memory: relocated anim arrays .. */
-#define TP_FE_FREE_LABEL     0x800E401Cu   /* .. then room for our Warp label */
-#define TP_FE_STOCK_LABEL6   0x800E3A18u   /* stock item 6's label record, unused once moved */
+/* FRONTEND.BIN (0xB16C bytes at 0x800D8DA4) ends at 0x800E3F10. Its 7 menus are 0x800E3DFC-0x800E3EF7; its
+ * last words are its own variables (0x800E3EF8 memory-card screen mode, 0x800E3F04 card slot, 0x800E3F08
+ * Load Game frame counter, 0x800E3F0C save icon angle), so item 51 (0x800E3F04) is FRONTEND's, not free.
+ * From the file's end to the heap's fixed start (TP_HEAP_BASE) nothing is used while the title runs:
+ * no FRONTEND or EXE code refers there, and a title RAM dump holds only the last level's leftover bytes. */
+#define TP_FE_BIN_END        0x800E3F10u
+#define TP_HEAP_BASE         0x800EFD48u   /* the heap's start, fixed at boot (0x800D96DC -> 0x80072910) */
+#define TP_FE_FREE_ARRAYS    0x800E3F90u   /* past items 52-55: relocated anim arrays (56 phases, 56 fades) .. */
+#define TP_FE_FREE_LABEL     0x800E4038u   /* .. then our Warp label (24 bytes) .. */
+#define TP_FE_QUIT_LABEL     0x800E4050u   /* .. and "Quit to Desktop" (20 bytes), never in a game record */
+#define TP_FE_FREE_END       0x800E4064u
 /* Options items (shared record format; "Screen Setup" becomes our Widescreen toggle) */
 #define TP_OPTS_TITLE_ITEM   0x800E3A6Cu   /* FRONTEND item 9, stock handler 0x800DC8E8 */
 #define TP_OPTS_TITLE_HND    0x800DC8E8u
@@ -361,15 +369,40 @@
 #define TP_CLIP_QUEUE        0x800BF654u   /* = TP_NEAR_QUEUE + 256 entries */
 #define TP_QUEUE_ENTRY       12u
 #define TP_QUEUE_SIZE        256u
-/* ...and where game.toml's [[recompiler.patch]] entries "queue-*" move them: the six lui/addiu pairs
- * that place them (renderer 0x8006288C-0x8006294C, split pass 0x800634E8, clip pass 0x800645D8) point
- * into main RAM above the heap - 0x801C83D0 (TP_HEAP_TEMP_START) to the stack's ~1 KB under 0x80200000
- * was never written in 23 snapshots of the title and five levels. Main RAM, because the recompiler
- * compiles these queue stores as main-RAM stores: moved into the mod memory aperture (0x80800000) they
- * landed on its 2 MB mirror, 0x80000000, the kernel's own memory, and the title broke. */
-#define TP_NEAR_QUEUE_BIG    0x801D0000u
-#define TP_CLIP_QUEUE_BIG    0x801DC000u   /* 48 KB on; the stack keeps 0x801E8000 up */
-#define TP_QUEUE_BIG         4096u         /* entries each */
+/* The queues stay here. game.toml's 12 "queue-*" patches once moved them to 0x801D0000 / 0x801DC000
+ * (4096 entries) for custom levels, as RAM 23 snapshots never saw written - but that is the game's own
+ * render space (0x801C83D0 up) whenever its own buffers are in use: the title after a level, every
+ * level teardown. Triangles overwrote the queues there and the split pass linked one over the BIOS B0
+ * vector: the quit-to-main-menu crash, so the patches went (2026-12-06, 0.1.2). The mod's GPU DMA
+ * aperture would do (a build with them there at 0x80800000 drew from them, 2026-12-06: the
+ * generated code reaches memory through the runtime's accessors, which map every allocated aperture
+ * address), but they don't need it: the Spaceport Race, the most they were measured to hold, filled
+ * at most 165 and 65 of 256 with the widescreen culling patches. */
+
+/* The renderer's big-polygon list (in the scenery renderer 0x800627F8): a polygon too big on screen
+ * for the GPU (corners 1024 or more apart across, or 511 down) is built, then listed, 8 bytes an
+ * entry (the packet, its depth bucket), and after the batch a split pass (0x80066248) cuts each into
+ * smaller triangles. Each batch fills the list from its first entry, the next free one kept in the
+ * scratchpad's first word (0x1F800000). The game's own holds 256 and nothing checks it: past that it
+ * runs into the split pass's constant tables (TP_SPLIT_TABLES: which corner goes where), and from then
+ * on every split polygon is cut from the wrong points - triangles with no colour or position, whose
+ * first word is no GPU command, the GPU stream out of step, VRAM overwritten by stray copies - until
+ * the game is closed, as the tables are never loaded again. The original game lists very few (2 in a
+ * Spaceport Race round, on a build without the patches below). game.toml's ws-* culling patches,
+ * which stop culling polygons off the 4:3 sides, list every big polygon out there too: 256 and more in
+ * the Spaceport Race, at 4:3 as well - the race's garbled textures, 0.1.0 to 0.1.2 (2026-12-06). So
+ * game.toml's 8 bigpoly-* patches point the renderer at a bigger list in the mod's GPU DMA aperture,
+ * which tp_render.c allocates first thing, at TP_BIGPOLY_LIST, stopping the game if it can't. It holds
+ * as many entries as the render space has packets (40 bytes the smallest), so it can't fill before the
+ * frame would. tests/test_render.c checks the patches against these addresses. */
+#define TP_BIGPOLY_STOCK     0x80012024u   /* the game's own list, 256 entries, unused with the patches */
+#define TP_SPLIT_TABLES      0x80012824u   /* the split pass's constant tables, after the game's list */
+#define TP_SPLIT_TABLES_END  0x80012984u
+#define TP_BIGPOLY_ENTRY     8u
+#define TP_BIGPOLY_SIZE      32768u        /* entries: 1 MB of render space / 40 bytes, up to a power of 2 */
+#define TP_BIGPOLY_LIST      0x80800000u   /* the aperture's first allocation (tp_render_activate) */
+#define TP_BIGPOLY_GUARD     4096u         /* bytes after the list, kept zero: a run past it shows */
+#define TP_BIGPOLY_BYTES     (TP_BIGPOLY_SIZE * TP_BIGPOLY_ENTRY + TP_BIGPOLY_GUARD)
 #define TP_HOOK_DEBUG_PRINT  0x8003C600u   /* debug print(a0): "Executing LoadLevel"..., calls puts
                                             * unless the gate below is closed */
 #define TP_DEBUG_PRINT_GATE  0x800B4154u   /* u32: 0 = print (retail), else only if +4 == 1 */

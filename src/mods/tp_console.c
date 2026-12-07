@@ -27,7 +27,7 @@ enum { TP_F_ALL, TP_F_GAME, TP_F_PROBLEMS, TP_F_MODS, TP_F_COUNT };
 static const char *const tp_filter_name[TP_F_COUNT] = { "everything", "the game", "problems", "the mods" };
 static const char *const tp_cat_tag[TPL_COUNT] = {
     "crash", "spin", "ride", "hud", "wide", "level", "input", "hit", "fly", "debug", "mem", "rsrch",
-    "game", "sys", "ERROR", "watch", "con", "lvsel",
+    "game", "sys", "ERROR", "watch", "con", "lvsel", "report",
 };
 
 static struct { int open, filter; unsigned scroll; tp_edge k_toggle, k_tab, k_up, k_down, k_end; } C;

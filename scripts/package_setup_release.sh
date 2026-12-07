@@ -38,6 +38,11 @@ fi
 if [[ -f "${ROOT}/framework_pins.txt" ]]; then
   EXTRA_PROJECT+=(--project-file framework_pins.txt)
 fi
+# RecompLauncher (recomplauncher.com) reads this at the top of the zip: the disc it asks for, the
+# windowless setup step (--prepare), how to start the game, its settings and saves.
+if [[ -f "${ROOT}/recomplauncher.json" ]]; then
+  EXTRA_PROJECT+=(--project-file recomplauncher.json)
+fi
 # Optional in-game options defaults (titles that POST_BUILD-copy this file).
 if [[ -f "${ROOT}/game_options.toml" ]]; then
   EXTRA_PROJECT+=(--project-file game_options.toml)
@@ -73,7 +78,7 @@ fi
 if [[ -f "${ROOT}/scripts/game_icon.py" ]]; then
   EXTRA_PROJECT+=(--project-file scripts/game_icon.py)
 fi
-# Optional launcher box art (launcher_assets/img/boxart.tga): not in the repo, players may add it.
+# Launcher box art (launcher_assets/img/boxart.tga, from libretro-thumbnails): the launcher's game card.
 if [[ -d "${ROOT}/launcher_assets" ]]; then
   EXTRA_PROJECT+=(--project-dir launcher_assets)
 fi

@@ -8,7 +8,7 @@
 
 static const char *const tp_prefix[TPL_COUNT] = {
     "tpcr", "tpsp", "tprd", "tphud", "tpws", "tplv", "tpin", "tphit", "tpfly", "tpdebug", "tpmem", "tprs",
-    "tpgame", "tpsys", "tperr", "tpwatch", "tpcon", "tplvl",
+    "tpgame", "tpsys", "tperr", "tpwatch", "tpcon", "tplvl", "tprep",
 };
 
 static tp_log_entry tp_ring[TP_LOG_RING];

@@ -113,6 +113,7 @@ endforeach()
 target_sources(psx-runtime PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/src/mods/tp_plugin.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/mods/tp_platform.c"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/mods/tp_files.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/mods/tp_log.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/mods/tp_guest.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/mods/tp_mem.c"
@@ -133,10 +134,13 @@ target_sources(psx-runtime PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/src/mods/tp_levelsel.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/mods/tp_customlevels.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/mods/tp_crash.c"
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/mods/tp_render.c")
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/mods/tp_render.c"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/mods/tp_report.c")
 # The setup host links empty stand-ins for the game functions the mods call directly.
 if(PSXRECOMP_FORCE_SETUP_HOST OR NOT TP_HAS_GAME_C)
     target_sources(psx-runtime PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/setup_host_stubs.c")
+    # No game runs in the setup host, and it ends by handing over (ExitProcess): no crash reports (tp_report.c).
+    target_compile_definitions(psx-runtime PRIVATE TP_SETUP_HOST=1)
 endif()
 # The console's disc activity reads the framework's device-event ring (device_trace.h)
 # when this framework version has it.

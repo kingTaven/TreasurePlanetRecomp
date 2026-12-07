@@ -43,6 +43,13 @@ overlay_cache = true
 [video]
 renderer = "software"
 aspect_ratio = "16:9"
+# The software renderer draws on one CPU core: at 3x and 4x Internal resolution it ran at 36-44 frames a
+# second instead of 60 (2026-12-06), so it stops at 2x; OpenGL keeps 1x-4x.
+software_max_supersampling = 2
+# "Perspective textures" never reached a triangle in this game: 0 of about 1.25 million in Level 1, with the box,
+# the PGXP mod and its CPU mode (2026-12-06). The framework can't follow the game's vertex packets back to their
+# depth, so the launcher doesn't show the box and a saved tick is ignored.
+offer_perspective_textures = false
 
 [widescreen]
 hud_sprt_squash = true
@@ -891,88 +898,72 @@ expected    = "0xA7820F9A"
 replacement = "0x00000000"
 note        = "Widescreen confirm prompts: R: nop (shadow y set up front)"
 
-# --- Custom levels: the near-camera queues moved to free RAM above the heap, 4096 entries each (tp_render.c) ---
+# The near-camera queues stay where the game keeps them (256 entries each at 0x800BEA54 / 0x800BF654).
+# Removed 2026-12-06: 12 "queue-*" patches that moved them to 0x801D0000 / 0x801DC000 (4096 entries) for custom
+# levels. That RAM is the game's own render space whenever its own buffers are in use (the title after a level,
+# every level teardown), so triangles overwrote the queues, the split pass took a triangle for a queue entry and
+# linked a triangle at 0xB6, over the BIOS B0 call vector: the quit-to-main-menu flicker and hang (fixed in
+# 0.1.2). Bigger queues need memory no game state uses.
+
+# The big-polygon list moves to the mod's GPU DMA aperture (0x80800000, 32768 entries; tp_render_place_bigpoly).
+# The game lists every polygon 1024+ pixels across or 511+ down at 0x80012024 (256 entries of 8 bytes, write
+# pointer at scratchpad 0x1F800000) with no bounds check, and the split pass at 0x80066248 cuts them up using
+# constant tables right after the list (0x80012824..0x80012984). The ws-* culling patches above keep polygons
+# beyond the left and right screen edges, so the Spaceport Race listed 256+ of them (the original: 2), wrote over
+# those tables, and from then on every split polygon drew as garbage (0.1.0 to 0.1.2, found 2026-12-06).
+# These are the only references (three resets and the split pass; no level BIN has any).
+[[recompiler.patch]]
+id          = "bigpoly-8006289c"
+address     = "0x8006289C"
+expected    = "0x3C0C8001"
+replacement = "0x3C0C8080"
+note        = "Big-polygon list: reset (draw start): lui t4, 0x8080"
 
 [[recompiler.patch]]
-id          = "queue-8006288c"
-address     = "0x8006288C"
-expected    = "0x3C1F800C"
-replacement = "0x3C1F801E"
-note        = "Custom levels: the renderer's clip queue at 0x801DC000 (4096 entries; was 256) - lui"
+id          = "bigpoly-800628a0"
+address     = "0x800628A0"
+expected    = "0x258C2024"
+replacement = "0x258C0000"
+note        = "Big-polygon list: reset (draw start): addiu t4, 0"
 
 [[recompiler.patch]]
-id          = "queue-80062890"
-address     = "0x80062890"
-expected    = "0x27FFF654"
-replacement = "0x27FFC000"
-note        = "Custom levels: the renderer's clip queue at 0x801DC000 (4096 entries; was 256) - addiu"
+id          = "bigpoly-80062950"
+address     = "0x80062950"
+expected    = "0x3C018001"
+replacement = "0x3C018080"
+note        = "Big-polygon list: reset (second entry): lui at, 0x8080"
 
 [[recompiler.patch]]
-id          = "queue-80062894"
-address     = "0x80062894"
-expected    = "0x3C1C800C"
-replacement = "0x3C1C801D"
-note        = "Custom levels: the renderer's near queue at 0x801D0000 (4096 entries; was 256) - lui"
+id          = "bigpoly-80062954"
+address     = "0x80062954"
+expected    = "0x24212024"
+replacement = "0x24210000"
+note        = "Big-polygon list: reset (second entry): addiu at, 0"
 
 [[recompiler.patch]]
-id          = "queue-80062898"
-address     = "0x80062898"
-expected    = "0x279CEA54"
-replacement = "0x279C0000"
-note        = "Custom levels: the renderer's near queue at 0x801D0000 (4096 entries; was 256) - addiu"
+id          = "bigpoly-800629e0"
+address     = "0x800629E0"
+expected    = "0x3C0C8001"
+replacement = "0x3C0C8080"
+note        = "Big-polygon list: reset (third entry): lui t4, 0x8080"
 
 [[recompiler.patch]]
-id          = "queue-80062940"
-address     = "0x80062940"
-expected    = "0x3C1F800C"
-replacement = "0x3C1F801E"
-note        = "Custom levels: the renderer's clip queue at 0x801DC000 (4096 entries; was 256) - lui"
+id          = "bigpoly-800629e4"
+address     = "0x800629E4"
+expected    = "0x258C2024"
+replacement = "0x258C0000"
+note        = "Big-polygon list: reset (third entry): addiu t4, 0"
 
 [[recompiler.patch]]
-id          = "queue-80062944"
-address     = "0x80062944"
-expected    = "0x27FFF654"
-replacement = "0x27FFC000"
-note        = "Custom levels: the renderer's clip queue at 0x801DC000 (4096 entries; was 256) - addiu"
+id          = "bigpoly-80066248"
+address     = "0x80066248"
+expected    = "0x3C088001"
+replacement = "0x3C088080"
+note        = "Big-polygon list: split pass start: lui t0, 0x8080"
 
 [[recompiler.patch]]
-id          = "queue-80062948"
-address     = "0x80062948"
-expected    = "0x3C1C800C"
-replacement = "0x3C1C801D"
-note        = "Custom levels: the renderer's near queue at 0x801D0000 (4096 entries; was 256) - lui"
-
-[[recompiler.patch]]
-id          = "queue-8006294c"
-address     = "0x8006294C"
-expected    = "0x279CEA54"
-replacement = "0x279C0000"
-note        = "Custom levels: the renderer's near queue at 0x801D0000 (4096 entries; was 256) - addiu"
-
-[[recompiler.patch]]
-id          = "queue-800634e8"
-address     = "0x800634E8"
-expected    = "0x3C1C800C"
-replacement = "0x3C1C801D"
-note        = "Custom levels: the renderer's near queue at 0x801D0000 (4096 entries; was 256) - lui"
-
-[[recompiler.patch]]
-id          = "queue-800634ec"
-address     = "0x800634EC"
-expected    = "0x279CEA54"
-replacement = "0x279C0000"
-note        = "Custom levels: the renderer's near queue at 0x801D0000 (4096 entries; was 256) - addiu"
-
-[[recompiler.patch]]
-id          = "queue-800645d8"
-address     = "0x800645D8"
-expected    = "0x3C1C800C"
-replacement = "0x3C1C801E"
-note        = "Custom levels: the renderer's clip queue at 0x801DC000 (4096 entries; was 256) - lui"
-
-[[recompiler.patch]]
-id          = "queue-800645dc"
-address     = "0x800645DC"
-expected    = "0x279CF654"
-replacement = "0x279CC000"
-note        = "Custom levels: the renderer's clip queue at 0x801DC000 (4096 entries; was 256) - addiu"
+id          = "bigpoly-80066250"
+address     = "0x80066250"
+expected    = "0x25082024"
+replacement = "0x25080000"
+note        = "Big-polygon list: split pass start: addiu t0, 0"

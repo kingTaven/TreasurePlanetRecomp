@@ -27,7 +27,7 @@ static void tp_rs_ram_snapshot(void) {
     if (n < 0)
         for (n = 0;; ++n) {
             snprintf(path, sizeof path, "research/disc/ram_%02d.bin", n);
-            FILE *f = fopen(path, "rb");
+            FILE *f = tp_fopen(path, "rb");
             if (!f) break;
             fclose(f);
         }
@@ -50,7 +50,7 @@ void tp_research_hook(void) {
     static int n = 0;
     char path[64];
     snprintf(path, sizeof path, "research/disc/vram_%02d.bin", n++);
-    FILE *f = fopen(path, "wb");
+    FILE *f = tp_fopen(path, "wb");
     if (!f) { tp_note(2000, "VRAM dump failed (run from the project folder)"); return; }
     tp_w32(TP_GPU_GP0, TP_GP0_COPY_FROM_VRAM);
     tp_w32(TP_GPU_GP0, 0u);                                     /* from x 0, y 0 */
@@ -167,7 +167,7 @@ static void tp_rs_level_report(void) {
     if (pend_model && model == pend_model && !c->on && tp_r32(TP_GAME_STATE) == TP_STATE_PLAY) {
         char path[80];
         snprintf(path, sizeof path, "research/disc/player_L%02u_%08X.bin", level, model);
-        FILE *f = fopen(path, "rb");
+        FILE *f = tp_fopen(path, "rb");
         if (f) fclose(f);
         else if (tp_dump_guest(path, 0x80000000u, 0x80200000u)) tp_log(TPL_LEVEL, "RAM snapshot %s", path);
         pend_model = 0;

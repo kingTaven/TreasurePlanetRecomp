@@ -165,56 +165,57 @@ feature = "start-level"
 id = "treasureplanet.debug.start-level"
 
 # --- Silver's laser/highlight for the Warp submenu (FRONTEND.BIN, disc_user) ---
-# Per-item phase/fade arrays moved into free frontend memory, sized for 55 items.
+# Per-item phase/fade arrays moved past the Start items (52-55, tp_title.c), into the free RAM after
+# FRONTEND.BIN, sized for 56 items. Must match tp_title.c's tt_fe_code (it checks these words).
 
 [[patch]]
 feature = "start-level"
 target = "disc_user"
 offset = 3160192   # FRONTEND.BIN +0x880 = 800D9624
 expected = "c8 3d 45 24"
-replace  = "74 3f 45 24"   # anim loop: phase array -> 0x800E3F74
+replace  = "90 3f 45 24"   # anim loop: phase array -> 0x800E3F90
 
 [[patch]]
 feature = "start-level"
 target = "disc_user"
 offset = 3160200   # FRONTEND.BIN +0x888 = 800D962C
 expected = "84 3c 64 24"
-replace  = "e2 3f 64 24"   # anim loop: fade array -> 0x800E3FE2
+replace  = "00 40 64 24"   # anim loop: fade array -> 0x800E4000
 
 [[patch]]
 feature = "start-level"
 target = "disc_user"
 offset = 3160320   # FRONTEND.BIN +0x900 = 800D96A4
 expected = "1a 00 c2 28"
-replace  = "37 00 c2 28"   # anim loop bound 26 -> 55 items
+replace  = "38 00 c2 28"   # anim loop bound 26 -> 56 items
 
 [[patch]]
 feature = "start-level"
 target = "disc_user"
 offset = 3168768   # FRONTEND.BIN +0x2A00 = 800DB7A4
 expected = "84 3c 42 24"
-replace  = "e2 3f 42 24"   # highlight: fade array -> 0x800E3FE2
+replace  = "00 40 42 24"   # highlight: fade array -> 0x800E4000
 
 [[patch]]
 feature = "start-level"
 target = "disc_user"
 offset = 3169540   # FRONTEND.BIN +0x2D04 = 800DBAA8
 expected = "84 3c 08 25"
-replace  = "e2 3f 08 25"   # item draw: fade array -> 0x800E3FE2
+replace  = "00 40 08 25"   # item draw: fade array -> 0x800E4000
 
 [[patch]]
 feature = "start-level"
 target = "disc_user"
 offset = 3169552   # FRONTEND.BIN +0x2D10 = 800DBAB4
 expected = "c8 3d 42 24"
-replace  = "74 3f 42 24"   # item draw: phase array -> 0x800E3F74
+replace  = "90 3f 42 24"   # item draw: phase array -> 0x800E3F90
 
 [[patch]]
 feature = "start-level"
 target = "disc_user"
 offset = 3177496   # FRONTEND.BIN +0x4C18 = 800DD9BC
 expected = "c8 3d 42 24"
-replace  = "74 3f 42 24"   # laser sweep: phase array -> 0x800E3F74
+replace  = "90 3f 42 24"   # laser sweep: phase array -> 0x800E3F90
 
 [[feature]]
 id = "instant-title"

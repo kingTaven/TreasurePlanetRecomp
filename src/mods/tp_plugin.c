@@ -1,7 +1,8 @@
 /* tp_plugin.c - where every feature is wired to the framework. Nothing else registers.
  *
  * STANDARD behaviour (always on, not on the Mods page): the widescreen setting, the
- * title-screen Quit to Desktop, custom levels and the larger render space (tp_render.c). Through the framework's game hooks (local patch).
+ * title-screen Quit to Desktop, custom levels, the larger render space (tp_render.c) and the crash
+ * reports (tp_report.c). Through the framework's game hooks (local patch).
  * The framework runs the standard vblanks first, in the order registered here, then the Mods
  * page's; the level tracker (tp_watch.c) comes first of all, so every report made as a level
  * is left still has its name (custom levels give their host slot back in tp_custom_frame).
@@ -31,6 +32,7 @@
 #include "tp_gamelog.h"
 #include "tp_levelsel.h"
 #include "tp_render.h"
+#include "tp_report.h"
 #include "tp_game.h"
 #include "tp_log.h"
 #include "tp_research.h"
@@ -58,8 +60,10 @@ static void tp_reg(int ok, const char *what) { if (!ok) tp_log(TPL_DEBUG, "regis
 
 #define PKG "treasureplanet.debug."
 PSX_MOD_CONSTRUCTOR(tp_register_plugins) {
+    tp_report_start();                                       /* first: the last run's crash report, this run's log */
     /* standard */
     REG(psx_game_register_vblank(tp_level_track));           /* first: level names (above) */
+    REG(psx_game_register_vblank(tp_report_frame));          /* the log's size, the kernel watch */
     REG(psx_game_register_activation(tp_widescreen_activate));
     REG(psx_game_register_vblank(tp_widescreen_frame));
     REG(psx_game_register_vblank(tp_title_frame));

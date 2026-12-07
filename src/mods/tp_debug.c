@@ -50,7 +50,7 @@ void tp_debug_overlay(void) {
         frames = 0; win_max = 0.0; win_start = now; tick_start = tick;
     }
 
-    char lvl[16], menu[16], who[48], mem[96], rnd[64], rq[64], buf[640];
+    char lvl[16], menu[16], who[48], mem[96], rnd[64], rq[96], buf[672];
     const uint32_t slot = tp_r32(TP_LEVEL_CUR), page = tp_r32(TP_MENU_PAGE);
     if (page) snprintf(menu, sizeof menu, "%08X", page); else snprintf(menu, sizeof menu, "closed");
     const tp_char_state *c = tp_char();

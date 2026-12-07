@@ -35,11 +35,45 @@ On the Mods page, under Debug & Practice (each one off until you tick it):
 ## Download (Windows)
 
 Get `treasureplanet-<version>-windows-x64.zip` from
-[Releases](https://github.com/kingTaven/TreasurePlanetRecomp/releases), unzip it anywhere
-and run `TreasurePlanet_Recompiled.exe`. On first launch it asks for your disc, generates
-the game's code from it and builds the game on your PC. That takes a few minutes, and the
-first time it downloads a free compiler pack. You need Python 3 installed. The download
-contains nothing from the game.
+[Releases](https://github.com/kingTaven/TreasurePlanetRecomp/releases), unzip it into a
+folder of its own and run `TreasurePlanet_Recompiled.exe` there. On first launch it asks for
+your disc: an image of the US release (SCUS-94647), the .cue with its .bin. It generates the
+game's code from it and builds the game on your PC. That takes a few minutes, and the first
+time it downloads a free compiler pack. You need Python 3 installed. The download contains
+nothing from the game.
+
+- Windows SmartScreen may stop the first start ("Windows protected your PC"): More info, then
+  Run anyway.
+- Keep the folder somewhere short and local, like `C:\Games\TreasurePlanet`, not in a
+  OneDrive folder.
+- The compiler pack (about 1.6 GB) goes to `%USERPROFILE%\.local\share\retcomm\toolchains`,
+  and its `bin` folder is added to your user PATH. Delete both to remove it.
+
+To update, unzip the new version over your game folder, replacing the files, and run
+`TreasurePlanet_Recompiled.exe` in the main folder: it sees the new version and builds the
+game again. Your saves and settings stay.
+
+## If the game crashes
+
+If the game crashes, freezes or closes by itself, it saves a report,
+`crash-reports\crash-<date>.zip` in the game folder, and asks whether you want to report it.
+Some crashes close the game at once, and a frozen game is one you close yourself: then the
+report comes the next time you start the game. The zip holds the game's logs and settings and
+your PC's specs (Windows, CPU, memory, graphics card): no saves, nothing of the game, and your
+Windows user and PC names are taken out.
+
+Please report crashes on the [issues page](https://github.com/kingTaven/TreasurePlanetRecomp/issues)
+(you need a free GitHub account):
+
+1. Press Yes in the crash message. The
+   [bug report form](https://github.com/kingTaven/TreasurePlanetRecomp/issues/new?template=crash_report.yml)
+   opens, and a folder with the zip selected. (Later: open the issues page, press New issue, then
+   "Crash, freeze or error"; the zips are in `crash-reports`, with these steps in `HOW TO REPORT.txt`.)
+2. Sign in, then say what you were doing when it happened.
+3. Drag the zip into the "Crash report" box, wait until it has uploaded, then submit the issue.
+
+No zip? `logs\last_run.log` in the game folder is the last run's log. If the setup fails,
+`logs\setup.log` has what it printed: drag that in instead.
 
 ## Building from source
 
@@ -59,7 +93,8 @@ cmake --build build-release --target psx-runtime
 
 The first configure applies `patches/psxrecomp-local.patch` (our changes to the
 framework) to the psxrecomp checkout. Run `build-release/TreasurePlanet_Recompiled.exe`.
-Box art for the launcher is optional: put your own at `launcher_assets/img/boxart.tga`.
+The launcher's box art is `launcher_assets/img/boxart.tga` (the USA cover, from
+[libretro-thumbnails](https://github.com/libretro-thumbnails/libretro-thumbnails)); put your own there to change it.
 The program icon is the game's memory-card skull, copied off your disc when the game is built
 (`scripts/game_icon.py`); your own `psxrecomp.ico` and `psxrecomp.png` in `launcher_assets/icon/` win.
 

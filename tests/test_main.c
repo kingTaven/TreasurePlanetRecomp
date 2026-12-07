@@ -41,6 +41,8 @@ int main(int argc, char **argv) {
     test_customlevels();
     test_crash();
     test_render();
+    test_report();
+    test_title();
     test_char();
     test_ride();
     test_hud();

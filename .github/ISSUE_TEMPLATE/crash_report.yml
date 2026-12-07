@@ -1,0 +1,48 @@
+name: Crash, freeze or error
+description: The game closed by itself, froze or showed an error, or the setup failed
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting it. After a crash the game saves a report: a `crash-<date>.zip` in the
+        `crash-reports` folder of your game folder (the message after the crash says where, and its
+        Yes button opens this page and that folder). Drag the zip into the "Crash report" box below.
+        The zip holds the game's logs and settings and your PC's specs. It has no saves and nothing of
+        the game itself, and your Windows user name and PC name are taken out.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What were you doing when it went wrong? Which level or menu, and what did you press?
+      placeholder: I quit to the main menu from Level 1, the picture flickered and the game froze.
+    validations:
+      required: true
+  - type: textarea
+    id: report
+    attributes:
+      label: Crash report
+      description: >-
+        Drag the crash-....zip here. No zip? Drag in logs\last_run.log from your game folder instead
+        (or logs\previous_run.log if you have started the game again since). If the setup failed and
+        the game never started, drag in logs\setup.log.
+    validations:
+      required: false
+  - type: input
+    id: version
+    attributes:
+      label: Game version
+      description: The number in the download's name, for example 0.1.2
+    validations:
+      required: true
+  - type: dropdown
+    id: again
+    attributes:
+      label: Does it happen again if you do the same thing?
+      options:
+        - Yes, every time
+        - Sometimes
+        - It happened once
+        - I haven't tried
+    validations:
+      required: true

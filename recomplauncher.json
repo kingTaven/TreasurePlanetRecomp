@@ -1,0 +1,200 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "Treasure Planet Recompiled",
+  "repo": "kingTaven/TreasurePlanetRecomp",
+  "inputs": [
+    {
+      "id": "game",
+      "label": "Your disc image of Disney's Treasure Planet, USA release (SCUS-94647): pick the .cue file, with its .bin beside it, or a .chd",
+      "help": "A Redump dump of your own disc. The PAL and Japanese releases don't work.",
+      "role": "game",
+      "formats": [{ "type": "file", "extensions": ["cue", "chd", "bin"] }],
+      "check": { "iso9660": "SCUS_946.47", "ids": ["SCUS-94647"] }
+    }
+  ],
+  "prepare": {
+    "program": ["TreasurePlanet_Recompiled.exe"],
+    "args": ["--prepare", "--disc={input:game}"],
+    "label": "Building the game from your disc. The first time this downloads about 1.6 GB of build tools.",
+    "done": [
+      "{install}/build-release/.recomplauncher-build",
+      "{install}/build-release/TreasurePlanet_Recompiled.exe",
+      "{install}/disc/Disney's Treasure Planet (USA).cue"
+    ]
+  },
+  "start": {
+    "program": ["TreasurePlanet_Recompiled.exe"],
+    "args": ["--no-launcher", "--disc", "{install}/disc/Disney's Treasure Planet (USA).cue"]
+  },
+  "config": [
+    {
+      "id": "main",
+      "format": "toml",
+      "file": [{ "path": "{install}/build-release/settings.toml" }],
+      "new": { "controller/p1_device": "\"auto\"" }
+    },
+    {
+      "id": "tp",
+      "format": "ini",
+      "file": [{ "path": "{install}/build-release/tp_settings.ini" }]
+    }
+  ],
+  "settings": [
+    {
+      "id": "widescreen",
+      "label": "Widescreen",
+      "help": "16:9 levels, menus and HUD. Off is the PlayStation's own 4:3. Also in the game's Options.",
+      "in": "tp",
+      "group": "Picture",
+      "choices": [
+        { "label": "Off (4:3)", "set": { "widescreen": "0" } },
+        { "label": "On (16:9)", "set": { "widescreen": "1" } }
+      ],
+      "defaults": { "widescreen": "0" }
+    },
+    {
+      "id": "renderer",
+      "label": "Renderer",
+      "help": "Software draws exactly like the PlayStation. OpenGL and Vulkan use your graphics card and can raise the resolution.",
+      "group": "Picture",
+      "choices": [
+        { "label": "Software", "set": { "video/renderer": "\"software\"" } },
+        { "label": "OpenGL", "set": { "video/renderer": "\"opengl\"" } },
+        { "label": "Vulkan", "set": { "video/renderer": "\"vulkan\"" } }
+      ],
+      "defaults": { "video/renderer": "\"software\"" }
+    },
+    {
+      "id": "resolution",
+      "label": "Internal resolution",
+      "help": "How many times the PlayStation's resolution the game draws at. Higher is sharper and needs a faster graphics card.",
+      "group": "Picture",
+      "choices": [
+        { "label": "1x (native)", "set": { "video/supersampling": "1" } },
+        { "label": "2x", "set": { "video/supersampling": "2" } },
+        { "label": "3x", "set": { "video/supersampling": "3" } },
+        { "label": "4x", "set": { "video/supersampling": "4" } }
+      ],
+      "defaults": { "video/supersampling": "1" }
+    },
+    {
+      "id": "window",
+      "label": "Window mode",
+      "group": "Picture",
+      "choices": [
+        { "label": "Window", "set": { "video/fullscreen": "0" } },
+        { "label": "Full screen (borderless)", "set": { "video/fullscreen": "1" } },
+        { "label": "Full screen (exclusive)", "set": { "video/fullscreen": "2" } }
+      ],
+      "defaults": { "video/fullscreen": "0" }
+    },
+    {
+      "id": "vsync",
+      "label": "V-Sync",
+      "help": "On stops tearing. Off has the least input lag. The game runs at the PlayStation's speed either way.",
+      "group": "Picture",
+      "choices": [
+        { "label": "On", "set": { "video/vsync": "\"on\"" } },
+        { "label": "Off", "set": { "video/vsync": "\"off\"" } },
+        { "label": "Adaptive", "set": { "video/vsync": "\"adaptive\"" } }
+      ],
+      "defaults": { "video/vsync": "\"on\"" }
+    },
+    {
+      "id": "aa",
+      "label": "Smooth edges",
+      "help": "Smooths the picture when it's scaled to your window.",
+      "group": "Picture",
+      "choices": [
+        { "label": "On", "set": { "video/antialiasing": "true" } },
+        { "label": "Off", "set": { "video/antialiasing": "false" } }
+      ],
+      "defaults": { "video/antialiasing": "true" }
+    },
+    {
+      "id": "textures",
+      "label": "Texture filtering",
+      "help": "Nearest keeps the PlayStation's sharp pixels. Bilinear smooths them.",
+      "group": "Picture",
+      "advanced": true,
+      "choices": [
+        { "label": "Nearest", "set": { "video/texture_filtering": "\"nearest\"" } },
+        { "label": "Bilinear", "set": { "video/texture_filtering": "\"bilinear\"" } }
+      ],
+      "defaults": { "video/texture_filtering": "\"nearest\"" }
+    },
+    {
+      "id": "fmv",
+      "label": "Video filtering",
+      "help": "How the cutscene videos are scaled.",
+      "group": "Picture",
+      "advanced": true,
+      "choices": [
+        { "label": "Nearest", "set": { "video/fmv_filter": "\"nearest\"" } },
+        { "label": "Bilinear", "set": { "video/fmv_filter": "\"bilinear\"" } }
+      ],
+      "defaults": { "video/fmv_filter": "\"nearest\"" }
+    },
+    {
+      "id": "screen",
+      "label": "Screen colours",
+      "help": "Raw is the exact colours. The others copy a TV's look.",
+      "group": "Picture",
+      "advanced": true,
+      "choices": [
+        { "label": "Raw", "set": { "video/crt_filter": "\"raw\"" } },
+        { "label": "CRT", "set": { "video/crt_filter": "\"crt\"" } },
+        { "label": "Composite", "set": { "video/crt_filter": "\"composite\"" } },
+        { "label": "Trinitron", "set": { "video/crt_filter": "\"trinitron\"" } }
+      ],
+      "defaults": { "video/crt_filter": "\"raw\"" }
+    },
+    {
+      "id": "scanlines",
+      "label": "Scanlines",
+      "group": "Picture",
+      "advanced": true,
+      "choices": [
+        { "label": "Off", "set": { "video/scanlines": "false" } },
+        { "label": "On", "set": { "video/scanlines": "true" } }
+      ],
+      "defaults": { "video/scanlines": "false" }
+    },
+    {
+      "id": "audio",
+      "label": "Audio quality",
+      "help": "High smooths the sound's resampling. Standard is the PlayStation's own.",
+      "group": "Sound",
+      "choices": [
+        { "label": "Standard", "set": { "audio/spu_hq": "false" } },
+        { "label": "High", "set": { "audio/spu_hq": "true" } }
+      ],
+      "defaults": { "audio/spu_hq": "false" }
+    },
+    {
+      "id": "controls",
+      "label": "Player 1 plays with",
+      "help": "Controller: the first one plugged in. Keyboard: the keys from the game's own settings.",
+      "group": "Controls",
+      "choices": [
+        { "label": "Controller", "set": { "controller/p1_device": "\"auto\"" } },
+        { "label": "Keyboard", "set": { "controller/p1_device": "\"keyboard\"" } }
+      ],
+      "defaults": { "controller/p1_device": "\"keyboard\"" }
+    }
+  ],
+  "saves": ["{install}/saves"],
+  "folders": {
+    "game": [{ "path": "{install}/build-release" }],
+    "logs": [{ "path": "{install}/logs" }],
+    "saves": [{ "path": "{install}/saves" }]
+  },
+  "actions": [
+    { "id": "saves", "label": "Open Saves Folder", "open": "saves" },
+    { "id": "logs", "label": "Open Logs Folder", "open": "logs" }
+  ],
+  "system": {
+    "windows": { "version": "10.0.17134" }
+  }
+}

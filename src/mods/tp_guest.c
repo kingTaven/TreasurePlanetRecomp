@@ -39,7 +39,7 @@ uint8_t *tp_read_exe_file(const char *name, long *size, char *path_out, unsigned
     snprintf(path, sizeof path, "%s%s", tp_exe_dir(), name);
     if (path_out && path_cap) snprintf(path_out, path_cap, "%s", path);
     *size = 0;
-    FILE *f = fopen(path, "rb");
+    FILE *f = tp_fopen(path, "rb");
     if (!f) return NULL;
     fseek(f, 0, SEEK_END);
     const long n = ftell(f);
@@ -53,7 +53,7 @@ uint8_t *tp_read_exe_file(const char *name, long *size, char *path_out, unsigned
 }
 
 int tp_dump_guest(const char *path, uint32_t from, uint32_t to) {
-    FILE *f = fopen(path, "wb");
+    FILE *f = tp_fopen(path, "wb");
     if (!f) return 0;
     for (uint32_t a = from; a < to; a += 4u) {
         const uint32_t w = tp_r32(a);

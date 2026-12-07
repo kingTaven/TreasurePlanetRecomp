@@ -11,6 +11,6 @@ void tp_render_activate(void);           /* standard activation: the two buffers
 void tp_render_frame(void);              /* standard vblank: buffers and limit kept, peak measured */
 int  tp_render_active(void);             /* both buffers and the limit are ours */
 void tp_render_summary(char *out, size_t cap);   /* "Render 36K of 1024K, peak 80K" */
-void tp_render_queues(char *out, size_t cap);    /* "Near 31/256 (peak 46)  Clip 34 (peak 40)" */
+void tp_render_queues(char *out, size_t cap);    /* "Near 31/256 (peak 46)  Clip 34 (peak 40)  Big 2" */
 
 #endif

@@ -74,6 +74,9 @@ psx_freeze_heartbeat.json
 .psxrecomp_last_generate
 .psxrecomp_write_probe
 starvation_dump.jsonl
+# The game's own run logs and crash reports (src/mods/tp_report.c), in the folder it runs in
+/logs/
+/crash-reports/
 
 # Diagnostic dumps (root-level) — keep catalog / probe trackable
 /*.json
@@ -81,6 +84,8 @@ starvation_dump.jsonl
 /*.png
 !/catalog_identity.json
 !/disc_probe.json
+# RecompLauncher (recomplauncher.com) reads it at the top of the release zip
+!/recomplauncher.json
 
 # local research dumps and logs (contain disc-derived data)
 research/*

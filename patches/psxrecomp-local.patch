@@ -1,3 +1,1344 @@
+diff --git a/host/psxrecomp_codegen_host.c b/host/psxrecomp_codegen_host.c
+index a58ac230..1375900e 100644
+--- a/host/psxrecomp_codegen_host.c
++++ b/host/psxrecomp_codegen_host.c
+@@ -30,14 +30,24 @@ static int mkdir_p(const char* path);
+ static int cmake_path_runs(const char* cmake_path);
+ static int toolchain_bin_is_healthy(const char* bin);
+ static void heal_broken_toolchain_pointers(void);
++static void dedupe_toolchain_latest_copy(void);
+ static void clear_project_toolchain_stamp(void);
+ static int host_paths_same_file(const char* a, const char* b);
+ static void prune_old_toolchain_tags(const char* keep_pack);
++static int path_is_under_dir(const char* child, const char* parent);
++static int host_launcher_managed(void);
+ #if defined(_WIN32)
+ static int junction_dir(const char* link_path, const char* target_path);
+ static int run_cmdline_wait(const char* cmdline, DWORD* out_code);
+ #endif
+ 
++/* --prepare (RecompLauncher's setup step): no window, children get no console
++ * window either, and a long silent wait (the toolchain download) calls
++ * g_wait_tick now and then so the step keeps printing. */
++static int g_prepare_mode;
++static void (*g_wait_tick)(void);
++static char g_tick_file[1400]; /* the download in progress, for its size */
++
+ static const PsxrecompCodegenHostConfig* g_cfg;
+ static char g_project_root[1024];
+ static char g_cli_path[1100];
+@@ -618,6 +628,77 @@ static int resolve_toolchain_cache_base(const char* base, char* out, size_t cap)
+     return resolve_toolchain_bin_under(base, out, cap);
+ }
+ 
++/* ---- RecompLauncher (recomplauncher.com) -----------------------------------
++ * RecompLauncher sets RECOMPLAUNCHER=1 for the game and for its setup step
++ * (--prepare). Its standard allows writes only inside the game's folder and its
++ * data folder (RECOMPLAUNCHER_DATA, else <project>/recompdata), no change to the
++ * user's PATH or registry, and no update check. So while it is set:
++ *   - the toolchain pack lives in <data>/cache/retcomm/toolchains/cmake-clang-v1
++ *     (an explicit RETCOMM_DATA_HOME or RETCOMM_TOOLCHAIN_CACHE still wins: a
++ *     developer's choice; ccache is off for player builds anyway);
++ *   - no other cache is searched (%LOCALAPPDATA%, ~/.local/share, Store Python
++ *     mirrors, legacy psxrecomp roots), and a RETCOMM_TOOLCHAIN_DIR-style
++ *     variable left by an earlier setup is dropped unless it points inside it;
++ *   - no junction, symlink or latest/ pointer is made, only the project stamp;
++ *   - GitHub is never asked for a newer pack.
++ * Python's toolchain_pack.py follows the same rules (launcher_managed()). */
++static int host_launcher_managed(void) {
++    const char* v = getenv("RECOMPLAUNCHER");
++    return v && v[0] && strcmp(v, "0") != 0;
++}
++
++static void host_setenv(const char* name, const char* value) {
++#if defined(_WIN32)
++    /* The CRT copy (getenv) and the process block (child processes). */
++    _putenv_s(name, value ? value : "");
++    SetEnvironmentVariableA(name, (value && value[0]) ? value : NULL);
++#else
++    if (value && value[0])
++        setenv(name, value, 1);
++    else
++        unsetenv(name);
++#endif
++}
++
++/* Once the project root is known. */
++static void host_apply_launcher_dirs(void) {
++    static int applied;
++    static const char* tc_keys[] = {"RETCOMM_TOOLCHAIN_DIR",
++                                    "PSXRECOMP_TOOLCHAIN_DIR", "TOOLCHAIN_DIR",
++                                    "BPE_TOOLCHAIN_DIR", NULL};
++    char data[1100], cache[1200], path[1400];
++    const char* d;
++    const char* tc_cache;
++    if (applied || !host_launcher_managed() || !g_project_root[0])
++        return;
++    applied = 1;
++    d = getenv("RECOMPLAUNCHER_DATA");
++    if (d && d[0])
++        snprintf(data, sizeof(data), "%s", d);
++    else if (!join_path(data, sizeof(data), g_project_root, "recompdata"))
++        return;
++    if (!join_path(cache, sizeof(cache), data, "cache"))
++        return;
++    if (!getenv("RETCOMM_DATA_HOME") || !getenv("RETCOMM_DATA_HOME")[0]) {
++        if (join_path(path, sizeof(path), cache, "retcomm"))
++            host_setenv("RETCOMM_DATA_HOME", path);
++    }
++    if (!getenv("RETCOMM_TOOLCHAIN_CACHE") ||
++        !getenv("RETCOMM_TOOLCHAIN_CACHE")[0]) {
++        const char* home = getenv("RETCOMM_DATA_HOME");
++        if (home && home[0] &&
++            join_path(path, sizeof(path), home, "toolchains/cmake-clang-v1"))
++            host_setenv("RETCOMM_TOOLCHAIN_CACHE", path);
++    }
++    host_setenv("RETCOMM_TOOLCHAIN_SKIP_UPDATE", "1");
++    tc_cache = getenv("RETCOMM_TOOLCHAIN_CACHE");
++    for (int i = 0; tc_keys[i]; ++i) {
++        const char* v = getenv(tc_keys[i]);
++        if (v && v[0] && !(tc_cache && path_is_under_dir(v, tc_cache)))
++            host_setenv(tc_keys[i], NULL);
++    }
++}
++
+ /* Collect …/cmake-clang-v1 cache roots (same order as toolchain_pack.py).
+  * Honors RETCOMM_TOOLCHAIN_CACHE / RETCOMM_DATA_HOME; searches both XDG and
+  * ~/.local/share so a pack installed by install.sh is always found. */
+@@ -632,6 +713,9 @@ static int collect_toolchain_cache_bases(char bases[][1400], int max_n) {
+         if (join_path(bases[n], 1400, data, "toolchains/cmake-clang-v1"))
+             ++n;
+     }
++    /* RecompLauncher: the two above (set by host_apply_launcher_dirs) only. */
++    if (host_launcher_managed())
++        return n;
+ #if defined(_WIN32)
+     const char* local = getenv("LOCALAPPDATA");
+     if (local && local[0]) {
+@@ -795,6 +879,15 @@ static int resolve_toolchain_bin(char* out, size_t cap) {
+ 
+ static void activate_toolchain_path(void) {
+     char pack_root[1400];
++    /* Player builds don't use ccache (the pack ships it and runtime.cmake turns
++     * it on when found): it keeps every compile in a cache outside the game
++     * folder (%LOCALAPPDATA%\ccache, up to 5 GB), and an update recompiles only
++     * what changed from the objects kept in the build folder anyway. */
++#if defined(_WIN32)
++    _putenv_s("CCACHE_DISABLE", "1");
++#else
++    setenv("CCACHE_DISABLE", "1", 1);
++#endif
+     g_toolchain_bin[0] = '\0';
+     if (!resolve_toolchain_bin(g_toolchain_bin, sizeof(g_toolchain_bin)))
+         return;
+@@ -1863,7 +1956,10 @@ static int run_cli_win(const char* cmdline,
+ 
+     char mutable_cmd[4096];
+     snprintf(mutable_cmd, sizeof(mutable_cmd), "%s", cmdline);
+-    if (!CreateProcessA(NULL, mutable_cmd, NULL, NULL, TRUE, 0, NULL,
++    /* --prepare runs windowless (this host is a GUI-subsystem exe, so a
++     * console child would open a console window of its own). */
++    if (!CreateProcessA(NULL, mutable_cmd, NULL, NULL, TRUE,
++                        g_prepare_mode ? CREATE_NO_WINDOW : 0, NULL,
+                         g_project_root, &si, &pi)) {
+         CloseHandle(rd);
+         CloseHandle(wr);
+@@ -2169,7 +2265,10 @@ static int run_cmdline_wait(const char* cmdline, DWORD* out_code) {
+     if (!CreateProcessA(NULL, mutable_cmd, NULL, NULL, TRUE, CREATE_NO_WINDOW,
+                         NULL, NULL, &si, &pi))
+         return 0;
+-    WaitForSingleObject(pi.hProcess, INFINITE);
++    /* --prepare: a long silent wait (curl fetching the pack) still prints. */
++    while (WaitForSingleObject(pi.hProcess, g_wait_tick ? 15000 : INFINITE) ==
++           WAIT_TIMEOUT)
++        g_wait_tick();
+     GetExitCodeProcess(pi.hProcess, &code);
+     CloseHandle(pi.hThread);
+     CloseHandle(pi.hProcess);
+@@ -2283,6 +2382,10 @@ static int set_toolchain_latest_pointer(const char* cache_root,
+     if (!unwrap_toolchain_pack_root(pack_root, resolved_pack,
+                                    sizeof(resolved_pack)))
+         return 0;
++    /* RecompLauncher: no pointer (a junction, or a 1.6 GB robocopy). The
++     * project stamp names the pack's own <tag>/bin. */
++    if (host_launcher_managed())
++        return 1;
+     if (!join_path(latest, sizeof(latest), cache_root, "latest"))
+         return 0;
+     /* Already points at a usable pack (symlink or real dir with bin/). */
+@@ -2460,6 +2563,8 @@ static int find_store_localcache_pack_root(char* out, size_t cap) {
+  * allow_copy=1: also junction/robocopy into real %LOCALAPPDATA% (ensure). */
+ static int harvest_store_python_toolchain(int allow_copy) {
+     char cache_root[1400], real_latest[1400], proj_tc[1200];
++    if (host_launcher_managed())
++        return 0; /* RecompLauncher: only the pack in its data folder */
+     if (!find_store_localcache_pack_root(cache_root, sizeof(cache_root)))
+         return 0;
+     if (!allow_copy)
+@@ -2650,6 +2755,12 @@ static int link_or_stamp_project_toolchain(const char* pack_root) {
+         return 0;
+     if (!join_path(bin, sizeof(bin), root, "bin"))
+         return 0;
++    if (host_launcher_managed()) {
++        /* RecompLauncher: no junction or symlink in the game folder (it
++         * backs up, moves and removes the folder); the stamp is enough. */
++        write_project_toolchain_stamp(bin);
++        return 1;
++    }
+ #if defined(_WIN32)
+     if (g_project_root[0] &&
+         join_path(proj_tc, sizeof(proj_tc), g_project_root, "toolchain")) {
+@@ -2935,10 +3046,13 @@ static int host_download_and_install_toolchain(
+     }
+     if (on_progress)
+         on_progress(progress_ctx, 0.1f, "Downloading portable cmake/clang…");
++    snprintf(g_tick_file, sizeof(g_tick_file), "%s", zip_path);
+     if (!host_download_url_to_file(url, zip_path, err_msg, err_cap)) {
++        g_tick_file[0] = '\0';
+         rmtree_path(tmp_dir);
+         return 0;
+     }
++    g_tick_file[0] = '\0';
+     if (!host_install_toolchain_from_zip(zip_path, on_progress, progress_ctx,
+                                          err_msg, err_cap)) {
+         rmtree_path(tmp_dir);
+@@ -2951,6 +3065,8 @@ static int host_download_and_install_toolchain(
+ /* Promote a usable legacy psxrecomp cache into the shared retcomm tree. */
+ static int migrate_legacy_psxrecomp_toolchain(void) {
+     char legacy[1400], dest[1400], parent[1400];
++    if (host_launcher_managed())
++        return 0; /* RecompLauncher: never reads or writes the shared caches */
+ #if defined(_WIN32)
+     const char* local = getenv("LOCALAPPDATA");
+     if (!local || !local[0])
+@@ -3221,6 +3337,82 @@ static void heal_broken_toolchain_pointers(void) {
+     }
+ }
+ 
++/* Earlier setups copied the whole compiler pack (about 800 MB) into latest/
++ * when Windows refused a symlink (toolchain_pack.py without Developer Mode), so
++ * it sat on disk twice. When a versioned sibling holds the same version and is
++ * healthy, the copy is moved aside (Windows refuses while anything inside is in
++ * use, and then nothing changes), latest/ becomes a junction to the sibling, and
++ * only then is the copy deleted. Runs at wizard open, before any Python from the
++ * pack starts and holds latest/ open. */
++static void dedupe_toolchain_latest_copy(void) {
++#if defined(_WIN32)
++    char bases[12][1400];
++    int n = collect_toolchain_cache_bases(bases, 12);
++    for (int i = 0; i < n; ++i) {
++        char latest[1400], latest_root[1400], have[64], pattern[1400];
++        WIN32_FIND_DATAA fd;
++        HANDLE h;
++        DWORD attrs;
++        /* A copy whose delete was cut short last time. */
++        snprintf(pattern, sizeof(pattern), "%s\\.latest-copy-*", bases[i]);
++        h = FindFirstFileA(pattern, &fd);
++        if (h != INVALID_HANDLE_VALUE) {
++            do {
++                char old[1400];
++                if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) &&
++                    join_path(old, sizeof(old), bases[i], fd.cFileName))
++                    rmtree_path(old);
++            } while (FindNextFileA(h, &fd));
++            FindClose(h);
++        }
++        if (!join_path(latest, sizeof(latest), bases[i], "latest"))
++            continue;
++        attrs = GetFileAttributesA(latest);
++        if (attrs == INVALID_FILE_ATTRIBUTES ||
++            !(attrs & FILE_ATTRIBUTE_DIRECTORY) ||
++            (attrs & FILE_ATTRIBUTE_REPARSE_POINT))
++            continue; /* missing, or already a pointer */
++        if (!unwrap_toolchain_pack_root(latest, latest_root, sizeof(latest_root)))
++            continue;
++        read_toolchain_pack_version(latest_root, have, sizeof(have));
++        if (!have[0])
++            continue;
++        snprintf(pattern, sizeof(pattern), "%s\\*", bases[i]);
++        h = FindFirstFileA(pattern, &fd);
++        if (h == INVALID_HANDLE_VALUE)
++            continue;
++        do {
++            char child[1400], root[1400], bin[1400], ver[64], aside[1500];
++            if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) ||
++                (fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT))
++                continue;
++            if (fd.cFileName[0] == '.' || _stricmp(fd.cFileName, "latest") == 0)
++                continue;
++            if (!join_path(child, sizeof(child), bases[i], fd.cFileName) ||
++                !unwrap_toolchain_pack_root(child, root, sizeof(root)))
++                continue;
++            read_toolchain_pack_version(root, ver, sizeof(ver));
++            if (strcmp(ver, have) != 0)
++                continue;
++            if (!join_path(bin, sizeof(bin), root, "bin") ||
++                !toolchain_bin_is_healthy(bin))
++                continue;
++            snprintf(aside, sizeof(aside), "%s\\.latest-copy-%lu", bases[i],
++                     (unsigned long)GetCurrentProcessId());
++            if (!MoveFileExA(latest, aside, 0))
++                break; /* in use: left for next time */
++            if (!junction_dir(latest, root)) {
++                MoveFileExA(aside, latest, 0);
++                break;
++            }
++            rmtree_path(aside);
++            break;
++        } while (FindNextFileA(h, &fd));
++        FindClose(h);
++    }
++#endif
++}
++
+ /* If the active resolution points at an unhealthy pack, drop stamp / latest
+  * (or quarantine a versioned <tag>/ so resolve cannot keep re-selecting it). */
+ static void discard_unhealthy_active_toolchain(void) {
+@@ -3295,6 +3487,7 @@ static int host_toolchain_is_ready(void) {
+     migrate_legacy_psxrecomp_toolchain();
+     /* Wizard open: drop broken latest/ before treating the pack as ready. */
+     heal_broken_toolchain_pointers();
++    dedupe_toolchain_latest_copy();
+     for (attempt = 0; attempt < 3; ++attempt) {
+         activate_toolchain_path();
+         if (host_portable_cmake_ready())
+@@ -3465,6 +3658,9 @@ static int host_toolchain_update_available(char* local_ver, size_t local_cap,
+         remote_ver[0] = '\0';
+     if (skip && skip[0] && skip[0] != '0')
+         return 0;
++    /* RecompLauncher installs every release itself: no update checks. */
++    if (host_launcher_managed())
++        return 0;
+     if (!g_project_root[0])
+         return 0;
+     migrate_legacy_psxrecomp_toolchain();
+@@ -3992,6 +4188,13 @@ static int write_windows_deferred_rebuild_helper(int force_pgo,
+     snprintf(pid_buf, sizeof(pid_buf), "%lu",
+              (unsigned long)GetCurrentProcessId());
+     fprintf(f, "@echo off\r\n");
++    /* The paths below are the ANSI code page's bytes (the *A APIs), but cmd
++     * reads a script in the console's OEM code page: an accented folder
++     * name (an e-acute in a user name: 1252 vs 437) was misread and nothing
++     * was found.
++     * cmd reads the script line by line, so the lines after this decode as
++     * ANSI. */
++    fprintf(f, "chcp %u >nul\r\n", (unsigned)GetACP());
+     fprintf(f, "setlocal EnableExtensions\r\n");
+     fprintf(f, "title %s - %s\r\n", g_display,
+             force_pgo ? "PGO optimize" : "rebuilding");
+@@ -4073,7 +4276,11 @@ static int write_windows_deferred_rebuild_helper(int force_pgo,
+             "if defined GEN_MARKER if not exist \"%%GEN_MARKER%%\" (\r\n"
+             "  echo.\r\n"
+             "  echo Build finished but the generated game code is missing:\r\n"
+-            "  echo   %%GEN_MARKER%%\r\n"
++            /* Paths are echoed in quotes: cmd reads a whole ( ) block before
++             * running it, and a ')' in an unquoted path (a folder named
++             * "Game (1)") ends the block there - a syntax error that stops
++             * every rebuild after a good build. */
++            "  echo   \"%%GEN_MARKER%%\"\r\n"
+             "  echo Launching now would reopen setup in a loop. Please report\r\n"
+             "  echo this to the port maintainer: the boot-EXE name in\r\n"
+             "  echo game.toml disagrees with GEN_MARKER in CMakeLists.txt.\r\n"
+@@ -4083,7 +4290,7 @@ static int write_windows_deferred_rebuild_helper(int force_pgo,
+             "if not exist \"%%EXE_FINAL%%\" (\r\n"
+             "  echo.\r\n"
+             "  echo Build finished but the game executable is missing:\r\n"
+-            "  echo   %%EXE_FINAL%%\r\n"
++            "  echo   \"%%EXE_FINAL%%\"\r\n"
+             "  pause\r\n"
+             "  exit /b 1\r\n"
+             ")\r\n"
+@@ -4131,6 +4338,10 @@ static int host_rebuild_game_ex(const char* disc_path, int force_pgo,
+     }
+ 
+ #if defined(_WIN32)
++    /* The wizard is the exe it may rebuild, so it hands the build to a helper
++     * console and exits. --prepare is the setup host at the project root and
++     * builds into build-<dir>/, so it builds here, in its own process. */
++    if (!g_prepare_mode) {
+     if (on_progress)
+         on_progress(progress_ctx, 0.4f,
+                     force_pgo ? "Scheduling Windows PGO optimize after exit…"
+@@ -4146,7 +4357,8 @@ static int host_rebuild_game_ex(const char* disc_path, int force_pgo,
+                         ? "Exiting so Windows can run PGO train + rebuild…"
+                         : "Exiting so Windows can rebuild safely…");
+     return 1;
+-#else
++    }
++#endif
+     if (on_progress)
+         on_progress(progress_ctx, 0.05f,
+                     force_pgo ? "Starting FMV PGO optimize…"
+@@ -4184,10 +4396,31 @@ static int host_rebuild_game_ex(const char* disc_path, int force_pgo,
+     argv[argc++] = "--json-progress";
+     argv[argc] = NULL;
+ 
++#if defined(_WIN32)
++    {
++        char cmdline[4096];
++        size_t pos = 0;
++        cmdline[0] = '\0';
++        for (int i = 0; i < argc; ++i) {
++            int n = snprintf(cmdline + pos, sizeof(cmdline) - pos,
++                             i ? " \"%s\"" : "\"%s\"", argv[i]);
++            if (n < 0 || (size_t)n >= sizeof(cmdline) - pos) {
++                snprintf(err_msg, err_cap, "Rebuild command line too long.");
++                return 0;
++            }
++            pos += (size_t)n;
++        }
++        if (!run_cli_win(cmdline, on_progress, progress_ctx, err_msg, err_cap,
++                         force_pgo ? "psxrecomp PGO optimize"
++                                   : "psxrecomp rebuild"))
++            return 0;
++    }
++#else
+     if (!run_cli_posix(argv, on_progress, progress_ctx, err_msg, err_cap,
+                        force_pgo ? "psxrecomp PGO optimize"
+                                  : "psxrecomp rebuild"))
+         return 0;
++#endif
+     if (!path_is_file(g_exe_path)) {
+         snprintf(err_msg, err_cap, "Build succeeded but binary missing: %s",
+                  g_exe_path);
+@@ -4198,7 +4431,6 @@ static int host_rebuild_game_ex(const char* disc_path, int force_pgo,
+         on_progress(progress_ctx, 1.0f,
+                     force_pgo ? "FMV optimize complete" : "Build complete");
+     return 1;
+-#endif
+ }
+ 
+ static int host_rebuild_game(const char* disc_path, char* out_exe_path,
+@@ -4393,6 +4625,347 @@ static void host_selfcheck_or_return(const PsxrecompCodegenHostConfig* cfg,
+     exit(missing ? 2 : 0);
+ }
+ 
++#if !defined(PSX_HAS_GAME_DISPATCH)
++/* ---- --prepare: RecompLauncher's setup step ---------------------------------
++ *   <setup exe> --prepare --disc=<cue|bin|chd> [--bios=<file>]
++ * The windowless, never-asking twin of the wizard's Generate & rebuild, per
++ * recomplauncher.com/sdk-files/guide.md ("prepare"):
++ *   - prints "progress <0..1> <text>" lines (UTF-8) as it goes, and a line now
++ *     and then on long silent work (the 1.6 GB toolchain download);
++ *   - an already-built game (the build stamp names this release's VERSION, the
++ *     exe and the generated sources are there) prints "progress 1 Already
++ *     built" and exits 0 at once;
++ *   - otherwise removes the stamp, installs the toolchain (managed dirs under
++ *     RECOMPLAUNCHER=1), generates if the sources are missing, rebuilds in this
++ *     process (no helper console), and writes the stamp last;
++ *   - a disc that fails verification prints "wrong-input game <reason>" and
++ *     exits 3; any other failure prints its reason last and exits 1.
++ * No BIOS argument means OpenBIOS (a retail BIOS beside the install is not
++ * adopted: the step uses only what it is given). */
++typedef struct {
++    float lo, hi, last;
++    char text[240];
++} HostPrepProgress;
++
++static HostPrepProgress* g_prep_progress;
++
++/* Progress text comes from our own messages and the CLI's JSON (ASCII, as
++ * json.dumps escapes the rest); keep the line printable and single. */
++static void prep_print(float p, const char* text) {
++    char clean[240];
++    size_t j = 0;
++    for (const char* s = text ? text : ""; *s && j + 1 < sizeof(clean); ++s)
++        clean[j++] = (*s == '\r' || *s == '\n' || *s == '\t') ? ' ' : *s;
++    clean[j] = '\0';
++    if (p < 0.0f) p = 0.0f;
++    if (p > 1.0f) p = 1.0f;
++    printf("progress %.3f %s\n", (double)p, clean);
++    fflush(stdout);
++}
++
++/* The CLI's stages (JSON "phase", with pct) become progress lines, their
++ * message the text under the step. Its log and error lines (compiler output,
++ * tracebacks) are printed as they are: the launcher's failure box shows the
++ * last plain lines and leaves progress lines out. */
++static void prep_on_progress(void* ctx, float pct, const char* message) {
++    HostPrepProgress* st = (HostPrepProgress*)ctx;
++    if (pct < 0.0f) {
++        if (message && message[0]) {
++            printf("%s\n", message);
++            fflush(stdout);
++        }
++        return;
++    }
++    {
++        float f = pct > 1.0f ? 1.0f : pct;
++        float v = st->lo + (st->hi - st->lo) * f;
++        if (v > st->last)
++            st->last = v;
++    }
++    if (message && message[0])
++        snprintf(st->text, sizeof(st->text), "%s", message);
++    prep_print(st->last, st->text);
++}
++
++static void prep_stage(HostPrepProgress* st, float lo, float hi,
++                       const char* text) {
++    st->lo = lo;
++    st->hi = hi;
++    if (lo > st->last)
++        st->last = lo;
++    snprintf(st->text, sizeof(st->text), "%s", text);
++    prep_print(st->last, st->text);
++}
++
++static void prep_wait_tick(void) {
++    char line[300];
++    if (!g_prep_progress)
++        return;
++    if (g_tick_file[0]) {
++#if defined(_WIN32)
++        WIN32_FILE_ATTRIBUTE_DATA fa;
++        if (GetFileAttributesExA(g_tick_file, GetFileExInfoStandard, &fa)) {
++            unsigned long long sz =
++                ((unsigned long long)fa.nFileSizeHigh << 32) | fa.nFileSizeLow;
++            snprintf(line, sizeof(line),
++                     "Downloading the build tools: %llu MB so far",
++                     sz / (1024ull * 1024ull));
++            prep_print(g_prep_progress->last, line);
++            return;
++        }
++#endif
++    }
++    snprintf(line, sizeof(line), "%s (still working)", g_prep_progress->text);
++    prep_print(g_prep_progress->last, line);
++}
++
++/* The build stamp: this release's VERSION, written once a build finished. */
++static int prep_stamp_path(char* out, size_t cap) {
++    return g_build_dir[0] &&
++           join_path(out, cap, g_build_dir, ".recomplauncher-build");
++}
++
++static void prep_release_version(char* out, size_t cap) {
++    char path[1200];
++    out[0] = '\0';
++    if (!join_path(path, sizeof(path), g_project_root, "VERSION") ||
++        !read_line_file(path, out, cap) || !out[0])
++        snprintf(out, cap, "unversioned");
++}
++
++/* A .cue names its data files (FILE "x.bin" BINARY), relative to its own
++ * folder. Copies the first one that is not there into missing and returns 1.
++ * A missing one used to reach generate's cue parser and come back as
++ * "ValueError: cue references missing bin" with exit 1, so the launcher kept
++ * the player on a failed step instead of back at the disc row (2026-12-06). */
++static int prep_cue_missing_file(const char* cue, char* missing, size_t cap) {
++    const size_t n = strlen(cue);
++    size_t dir_len = 0;
++    char line[1024], path[1024];
++    FILE* f;
++    if (n < 4 || ascii_strcasecmp(cue + n - 4, ".cue") != 0)
++        return 0;
++    for (size_t i = 0; i < n; ++i)
++        if (cue[i] == '/' || cue[i] == '\\') dir_len = i + 1;
++    f = fopen(cue, "r");
++    if (!f)
++        return 0;                 /* unreadable: the generate step says why */
++    while (fgets(line, sizeof(line), f)) {
++        const char* s = line;
++        const char* e;
++        char name[512];
++        size_t len;
++        while (*s == ' ' || *s == '\t') ++s;
++        if (!(strncmp(s, "FILE", 4) == 0 || strncmp(s, "file", 4) == 0) ||
++            (s[4] != ' ' && s[4] != '\t'))
++            continue;
++        s += 4;
++        while (*s == ' ' || *s == '\t') ++s;
++        if (*s == '"') {
++            e = strchr(++s, '"');
++            if (!e) continue;
++        } else {
++            e = s;
++            while (*e && *e != ' ' && *e != '\t' && *e != '\r' && *e != '\n') ++e;
++        }
++        len = (size_t)(e - s);
++        if (len == 0 || len >= sizeof(name)) continue;
++        memcpy(name, s, len);
++        name[len] = '\0';
++        if (name[0] == '/' || name[0] == '\\' || strchr(name, ':'))
++            snprintf(path, sizeof(path), "%s", name);
++        else
++            snprintf(path, sizeof(path), "%.*s%s", (int)dir_len, cue, name);
++        if (!path_is_file(path)) {
++            snprintf(missing, cap, "%s", name);
++            fclose(f);
++            return 1;
++        }
++    }
++    fclose(f);
++    return 0;
++}
++
++static int prep_fail(int code, const char* why) {
++    /* The launcher shows the last 10 lines: the reason goes last, once. */
++    printf("%s\n", why);
++    fflush(stdout);
++    return code;
++}
++
++static const char* prep_arg(int argc, char** argv, int* i, const char* name) {
++    size_t n = strlen(name);
++    if (strncmp(argv[*i], name, n) != 0)
++        return NULL;
++    if (argv[*i][n] == '=')
++        return argv[*i] + n + 1;
++    if (argv[*i][n] == '\0' && *i + 1 < argc)
++        return argv[++*i];
++    return NULL;
++}
++
++static int host_prepare_main(const PsxrecompCodegenHostConfig* cfg, int argc,
++                             char** argv) {
++    HostPrepProgress st;
++    char disc[1100], bios[1100], err[1024], exe_dir[1024], stamp[1200];
++    char version[128], built[128], out_path[1100], missing[512];
++    const char* v;
++    int need_generate;
++
++    disc[0] = bios[0] = err[0] = '\0';
++    for (int i = 1; i < argc; ++i) {
++        if (!argv[i])
++            continue;
++        if ((v = prep_arg(argc, argv, &i, "--disc")) ||
++            (v = prep_arg(argc, argv, &i, "--game")))
++            snprintf(disc, sizeof(disc), "%s", v);
++        else if ((v = prep_arg(argc, argv, &i, "--bios")))
++            snprintf(bios, sizeof(bios), "%s", v);
++    }
++
++#if defined(_WIN32)
++    /* A GUI-subsystem exe: the launcher pipes stdout; run by hand from a
++     * console, print there. */
++    {
++        HANDLE h = GetStdHandle(STD_OUTPUT_HANDLE);
++        if ((h == NULL || h == INVALID_HANDLE_VALUE) &&
++            AttachConsole(ATTACH_PARENT_PROCESS)) {
++            (void)freopen("CONOUT$", "w", stdout);
++            (void)freopen("CONOUT$", "w", stderr);
++        }
++    }
++#endif
++    /* main() made stderr fully buffered (_IOLBF is full buffering on
++     * Windows): unbuffered here, so its lines land in order with stdout's. */
++    setvbuf(stderr, NULL, _IONBF, 0);
++
++    memset(&st, 0, sizeof(st));
++    g_prep_progress = &st;
++    g_prepare_mode = 1;
++    g_wait_tick = prep_wait_tick;
++    g_cfg = cfg;
++    snprintf(g_display, sizeof(g_display), "%s",
++             cfg_or(cfg->display_name, "Game"));
++    snprintf(g_cmake_target, sizeof(g_cmake_target), "%s", cfg->cmake_target);
++    snprintf(g_exe_basename, sizeof(g_exe_basename), "%s", cfg->exe_basename);
++    prep_stage(&st, 0.0f, 0.01f, "Checking the game folder");
++
++    /* This exe's own folder first: the launcher's working folder is not
++     * guaranteed. */
++    if (!(resolve_host_exe_dir(exe_dir, sizeof(exe_dir)) &&
++          walk_up_for_project_root(exe_dir, g_project_root,
++                                   sizeof(g_project_root))) &&
++        !discover_project_root(g_project_root, sizeof(g_project_root)))
++        return prep_fail(1, "The game's files are missing next to this "
++                            "program (game.toml, psxrecomp). Reinstall it.");
++#if defined(_WIN32)
++    SetCurrentDirectoryA(g_project_root); /* relative sidecars land here */
++#else
++    if (chdir(g_project_root) != 0) { /* sidecars then land beside the exe */ }
++#endif
++    host_apply_launcher_dirs();
++    if (!resolve_cli_path(g_project_root, g_cli_path, sizeof(g_cli_path)) ||
++        !join_path(g_game_toml, sizeof(g_game_toml), g_project_root,
++                   cfg_or(cfg->game_toml_relpath, "game.toml")) ||
++        !path_is_file(g_game_toml))
++        return prep_fail(1, "The game's files are incomplete (psxrecomp or "
++                            "game.toml). Reinstall it.");
++    g_ready = 1;
++    if (!resolve_build_paths() || !g_exe_path[0])
++        return prep_fail(1, "Could not work out the build folder.");
++
++    prep_release_version(version, sizeof(version));
++    need_generate = psxrecomp_codegen_host_sources_missing(cfg);
++    if (prep_stamp_path(stamp, sizeof(stamp)) &&
++        read_line_file(stamp, built, sizeof(built)) &&
++        strcmp(built, version) == 0 && path_is_file(g_exe_path) &&
++        !need_generate) {
++        prep_print(1.0f, "Already built");
++        return 0;
++    }
++    if (!host_preflight_project_root(err, sizeof(err)))
++        return prep_fail(1, err);
++    if (need_generate && !disc[0])
++        return prep_fail(2, "No disc image was given (--disc=<your .cue>).");
++    if (disc[0] && !path_is_file(disc)) {
++        snprintf(err, sizeof(err), "wrong-input game The disc image is not "
++                 "there any more: %s", disc);
++        return prep_fail(3, err);
++    }
++    if (disc[0] && prep_cue_missing_file(disc, missing, sizeof(missing))) {
++        snprintf(err, sizeof(err), "wrong-input game The .cue file names a "
++                 "file that is not beside it: %s. Keep the .bin file(s) in "
++                 "the same folder as the .cue.", missing);
++        return prep_fail(3, err);
++    }
++    /* Not built (or built for another release): nothing may look finished
++     * until this run ends well. */
++    remove(stamp);
++
++    prep_stage(&st, 0.01f, 0.35f, "Getting the build tools");
++    if (!host_ensure_toolchain_with_progress(1, NULL, err, sizeof(err),
++                                             prep_on_progress, &st))
++        return prep_fail(1, err[0] ? err : "Could not install the build tools.");
++    activate_toolchain_path();
++    if (!find_python(g_python, sizeof(g_python)))
++        return prep_fail(1, "The build tools have no Python (python/ in the "
++                            "toolchain pack).");
++
++    /* OpenBIOS unless a BIOS file was given. */
++    g_wizard_bios_explicit = 1;
++    snprintf(g_wizard_bios, sizeof(g_wizard_bios), "%s", bios);
++    if (need_generate) {
++        prep_stage(&st, 0.35f, 0.55f, "Recompiling the game from your disc");
++        err[0] = '\0';
++        if (!host_prepare_generate(disc, out_path, sizeof(out_path), err,
++                                   sizeof(err), prep_on_progress, &st)) {
++            if (strncmp(err, "Disc verification failed", 24) == 0) {
++                /* The digests go to the full log; the player reads plain
++                 * words beside the disc they picked. */
++                printf("%s\n", err);
++                return prep_fail(3, "wrong-input game This disc image is not a "
++                                    "known good dump of this game (another "
++                                    "region, a changed copy or a bad read). "
++                                    "Pick a verified dump of your own disc: "
++                                    "the .cue with its .bin beside it, or a "
++                                    ".chd.");
++            }
++            return prep_fail(1, err[0] ? err : "Generate failed.");
++        }
++        if (psxrecomp_codegen_host_sources_missing(cfg))
++            return prep_fail(1, "Generate finished but the game's code is "
++                                "missing (generated/).");
++    } else if (disc[0]) {
++        host_persist_setup(NULL, disc, g_wizard_bios);
++    }
++
++    prep_stage(&st, 0.55f, 0.99f, "Building the game");
++    err[0] = '\0';
++    /* No --disc: the plain rebuild (as the Windows helper runs it) uses it
++     * only for PGO training. */
++    if (!host_rebuild_game_ex(NULL, 0, out_path, sizeof(out_path), err,
++                              sizeof(err), prep_on_progress, &st))
++        return prep_fail(1, err[0] ? err : "The build failed.");
++    if (!write_line_file(stamp, version))
++        return prep_fail(1, "Built, but could not write the build stamp in "
++                            "the build folder.");
++    g_wait_tick = NULL;
++    prep_print(1.0f, "Ready to play");
++    return 0;
++}
++
++static void host_prepare_or_return(const PsxrecompCodegenHostConfig* cfg,
++                                   int argc, char** argv) {
++    int i;
++    for (i = 1; i < argc; ++i)
++        if (argv[i] && strcmp(argv[i], "--prepare") == 0)
++            break;
++    if (i >= argc || !cfg || !cfg->cmake_target || !cfg->exe_basename)
++        return;
++    exit(host_prepare_main(cfg, argc, argv));
++}
++#endif /* !PSX_HAS_GAME_DISPATCH */
++
+ /* Setup-host zip-root exe → build-release product (bios/mods/assets/settings). */
+ void psxrecomp_codegen_host_forward_if_built(
+     const PsxrecompCodegenHostConfig* cfg, int argc, char** argv) {
+@@ -4405,6 +4978,7 @@ void psxrecomp_codegen_host_forward_if_built(
+     return;
+ #else
+     char self[1100];
++    host_prepare_or_return(cfg, argc, argv); /* --prepare: exits */
+     const char* no_fwd;
+     const char* force_env;
+     const char* force;
+@@ -4464,7 +5038,10 @@ void psxrecomp_codegen_host_forward_if_built(
+             int has_launcher = 0;
+             for (i = 1; i < argc && argv && argv[i]; ++i) {
+                 int n;
+-                if (strcmp(argv[i], "--launcher") == 0)
++                /* An explicit --no-launcher (RecompLauncher's start.args)
++                 * stands: --launcher would override it. */
++                if (strcmp(argv[i], "--launcher") == 0 ||
++                    strcmp(argv[i], "--no-launcher") == 0)
+                     has_launcher = 1;
+                 n = snprintf(cmd + pos, sizeof(cmd) - pos, " \"%s\"", argv[i]);
+                 if (n <= 0 || (size_t)n >= sizeof(cmd) - pos)
+@@ -4483,6 +5060,17 @@ void psxrecomp_codegen_host_forward_if_built(
+             return;
+         }
+         CloseHandle(pi.hThread);
++        if (host_launcher_managed()) {
++            /* RecompLauncher starts this exe: stay until the game closes and
++             * pass its exit code on, so play time, crash reports and
++             * exit_codes see the game, not a forwarder that left at once. */
++            DWORD code = 0;
++            WaitForSingleObject(pi.hProcess, INFINITE);
++            if (!GetExitCodeProcess(pi.hProcess, &code))
++                code = 1;
++            CloseHandle(pi.hProcess);
++            ExitProcess(code);
++        }
+         CloseHandle(pi.hProcess);
+         ExitProcess(0);
+     }
+@@ -4493,7 +5081,8 @@ void psxrecomp_codegen_host_forward_if_built(
+         int narg = (argc > 0) ? argc : 1;
+         int has_launcher = 0;
+         for (i = 1; i < argc && argv && argv[i]; ++i) {
+-            if (strcmp(argv[i], "--launcher") == 0) {
++            if (strcmp(argv[i], "--launcher") == 0 ||
++                strcmp(argv[i], "--no-launcher") == 0) {
+                 has_launcher = 1;
+                 break;
+             }
+@@ -4626,6 +5215,9 @@ void psxrecomp_codegen_host_apply(RecompLauncherCGameInfo* gi,
+         }
+         return;
+     }
++    /* Under RecompLauncher the wizard keeps to its folders too (Skip Easy
++     * Setup runs this exe alone, and the wizard does the setup). */
++    host_apply_launcher_dirs();
+     if (!resolve_cli_path(g_project_root, g_cli_path, sizeof(g_cli_path))) {
+         if (psxrecomp_codegen_host_sources_missing(cfg) || force_setup) {
+             gi->needs_setup = 1;
+diff --git a/psxrecomp_cli.py b/psxrecomp_cli.py
+index cfde5f36..7bad842f 100755
+--- a/psxrecomp_cli.py
++++ b/psxrecomp_cli.py
+@@ -15,6 +15,7 @@ Exit codes: 0 ok · 1 runtime · 2 usage · 3 disc verify fail
+ from __future__ import annotations
+ 
+ import argparse
++import contextlib
+ import hashlib
+ import os
+ import re
+@@ -32,6 +33,7 @@ from sdk_progress import ProgressReporter  # noqa: E402
+ from disc_companion import CompanionError, inspect_companion  # noqa: E402
+ import psx_chd  # noqa: E402
+ from toolchain_pack import (  # noqa: E402
++    apply_launcher_dirs as _apply_launcher_dirs,
+     ensure_toolchain as _ensure_toolchain_pack,
+     resolve_toolchain_bin,
+     toolchain_bin_runs,
+@@ -203,7 +205,12 @@ def clamp_future_mtimes(
+                 continue
+             if mtime > stamp:
+                 try:
+-                    os.utime(p, (stamp, stamp), follow_symlinks=False)
++                    # Windows' os.utime has no follow_symlinks=False: it raised NotImplementedError (not an
++                    # OSError), so the first future file stopped the whole rebuild there.
++                    if os.utime in os.supports_follow_symlinks:
++                        os.utime(p, (stamp, stamp), follow_symlinks=False)
++                    else:
++                        os.utime(p, (stamp, stamp))
+                     n += 1
+                 except OSError:
+                     pass
+@@ -706,7 +713,8 @@ def _build_recompiler_targets(
+     for target in targets:
+         build_cmd += ["--target", target]
+     progress.log(" ".join(build_cmd))
+-    proc = subprocess.run(build_cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
++    with _console_utf8():
++        proc = subprocess.run(build_cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
+     for stream in (proc.stdout, proc.stderr):
+         if stream:
+             for line in stream.splitlines():
+@@ -1037,6 +1045,9 @@ def run_prepare_disc(
+     env = dict(os.environ)
+     if chd_lib is not None:
+         env[psx_chd.LIB_ENV] = str(chd_lib)
++    # Read as UTF-8 below, so the child must write UTF-8: into a pipe Python writes the ANSI code page,
++    # and a project folder named with "é" came back as U+FFFD in RESULT_CUE (no such file: generate failed).
++    env["PYTHONIOENCODING"] = "utf-8"
+     proc = subprocess.run(
+         cmd, cwd=str(project_root), capture_output=True, text=True,
+         encoding="utf-8", errors="replace", env=env,
+@@ -1487,11 +1498,49 @@ def _resolve_runtime_exe(build_dir: Path, target: str, exe_basename: str):
+     )
+ 
+ 
++@contextlib.contextmanager
++def _console_utf8():
++    """Run a build with this console at UTF-8 (Windows), then put its code pages back.
++
++    CMake writes a long run of custom commands (the runtime's POST_BUILD staging) into a .bat file in UTF-8,
++    and cmd.exe reads a .bat in the console's code page (437, 850, ...): in a project folder named with an
++    accented letter ("José") its "cd /D" fails ("The system cannot find the path specified") and the build
++    stops after linking. The build's processes share this console. No console: nothing to change.
++    """
++    if sys.platform != "win32":
++        yield
++        return
++    import ctypes
++
++    k32 = ctypes.windll.kernel32
++    old_in, old_out = k32.GetConsoleCP(), k32.GetConsoleOutputCP()
++    if not old_out:
++        yield
++        return
++    k32.SetConsoleCP(65001)
++    k32.SetConsoleOutputCP(65001)
++    try:
++        yield
++    finally:
++        k32.SetConsoleCP(old_in)
++        k32.SetConsoleOutputCP(old_out)
++
++
++_NINJA_STEP = re.compile(r"^\[(\d+)/(\d+)\]")
++
++
+ def _cmake_build(
+     build_dir: Path,
+     target: str,
+     progress: ProgressReporter,
++    pct_range: Optional[tuple[float, float]] = None,
+ ) -> None:
++    """cmake --build, its lines passed on as they come.
++
++    A launcher shows them live (RecompLauncher takes a setup step that prints
++    nothing for an hour as stuck). With ``pct_range``, Ninja's ``[n/m]`` moves
++    the JSON progress across that range.
++    """
+     jobs = os.environ.get("CMAKE_BUILD_PARALLEL_LEVEL") or str(
+         os.cpu_count() or 4
+     )
+@@ -1505,17 +1554,35 @@ def _cmake_build(
+         target,
+     ]
+     progress.log(" ".join(cmd))
+-    proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
+-    for stream in (proc.stdout, proc.stderr):
+-        if stream:
+-            for line in stream.splitlines():
+-                if line.strip():
+-                    progress.log(line)
+-    if proc.returncode != 0:
+-        err = f"cmake --build failed (exit {proc.returncode})"
+-        combined = "\n".join(
+-            s for s in (proc.stdout or "", proc.stderr or "") if s
++    lines: list[str] = []
++    shown = -1
++    with _console_utf8():
++        proc = subprocess.Popen(
++            cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
++            text=True, encoding="utf-8", errors="replace", bufsize=1,
+         )
++        assert proc.stdout is not None
++        for raw in proc.stdout:
++            line = raw.rstrip("\r\n")
++            if not line.strip():
++                continue
++            lines.append(line)
++            progress.log(line)
++            m = _NINJA_STEP.match(line)
++            if pct_range and progress.json_progress and m and int(m.group(2)) > 0:
++                n, total = int(m.group(1)), int(m.group(2))
++                if n * 100 // total != shown:
++                    shown = n * 100 // total
++                    lo, hi = pct_range
++                    progress.phase(
++                        "build",
++                        pct=round(lo + (hi - lo) * n / total, 3),
++                        message=f"Compiling: step {n} of {total}",
++                    )
++        returncode = proc.wait()
++    if returncode != 0:
++        err = f"cmake --build failed (exit {returncode})"
++        combined = "\n".join(lines)
+         if "still dirty after" in combined:
+             err += (
+                 " — Ninja reconfigure loop (often release-zip mtimes ahead of "
+@@ -1829,7 +1896,7 @@ def cmd_rebuild(args: argparse.Namespace, progress: ProgressReporter) -> int:
+             _cmake_configure(
+                 project_root, build_dir, pgo="", extra=cmake_extra + ["-DPSX_DEBUG_TOOLS=OFF"], progress=progress
+             )
+-            _cmake_build(build_dir, target, progress)
++            _cmake_build(build_dir, target, progress, pct_range=(0.2, 0.9))
+         else:
+             # Framework defaults (60×2); game.toml / CLI may lengthen for hard titles.
+             train_secs = int(getattr(args, "train_secs", 0) or 0)
+@@ -2368,6 +2435,10 @@ def _configure_stdio() -> None:
+ def main() -> int:
+     _configure_stdio()
+     args = build_parser().parse_args()
++    # RecompLauncher (RECOMPLAUNCHER=1): toolchain + ccache in its data folder.
++    _root = getattr(args, "project_root", None)
++    _apply_launcher_dirs(Path(_root).expanduser() if _root
++                         else Path(__file__).resolve().parent.parent)
+     progress = ProgressReporter(json_progress=bool(getattr(args, "json_progress", False)))
+     try:
+         return int(args.handler(args, progress))
+diff --git a/recompiler/CMakeLists.txt b/recompiler/CMakeLists.txt
+index 179df0ae..97306ca2 100644
+--- a/recompiler/CMakeLists.txt
++++ b/recompiler/CMakeLists.txt
+@@ -533,6 +533,21 @@ if(BUILD_TESTING)
+     target_link_libraries(rewind_settings_test PRIVATE fmt)
+     add_test(NAME rewind_settings_test COMMAND rewind_settings_test)
+ 
++    # settings.toml's [memcard] paths follow a moved or renamed game folder.
++    add_executable(memcard_settings_test
++        tests/memcard_settings_test.cpp
++        src/config_loader.cpp
++        src/ps1_exe_parser.cpp
++    )
++    target_include_directories(memcard_settings_test PRIVATE
++        include
++        src
++        lib/fmt/include
++        lib/toml11
++    )
++    target_link_libraries(memcard_settings_test PRIVATE fmt)
++    add_test(NAME memcard_settings_test COMMAND memcard_settings_test)
++
+     # Needs bios/SCPH1001.toml — run from the framework root.
+     add_test(NAME bios_address_model_test
+              COMMAND bios_address_model_test
+diff --git a/recompiler/src/config_loader.cpp b/recompiler/src/config_loader.cpp
+index b4ee4147..231fd7b8 100644
+--- a/recompiler/src/config_loader.cpp
++++ b/recompiler/src/config_loader.cpp
+@@ -575,6 +575,14 @@ static RuntimeConfig parse_runtime_block(const toml::value& cfg, const fs::path&
+             }
+             rt.video_supersampling = static_cast<int>(n);
+         }
++        if (video.contains("software_max_supersampling")) {
++            const auto n = toml::find<int64_t>(video, "software_max_supersampling");
++            if (n < 0 || n > 4) {
++                throw std::runtime_error(fmt::format(
++                    "[video] software_max_supersampling out of range (0..4): {}", n));
++            }
++            rt.video_software_max_supersampling = static_cast<int>(n);
++        }
+         if (video.contains("window_width")) {
+             const auto n = toml::find<int64_t>(video, "window_width");
+             if (n < 640 || n > 7680) {
+@@ -611,6 +619,10 @@ static RuntimeConfig parse_runtime_block(const toml::value& cfg, const fs::path&
+         if (video.contains("offer_vulkan")) {
+             rt.video_offer_vulkan = toml::find<bool>(video, "offer_vulkan");
+         }
++        if (video.contains("offer_perspective_textures")) {
++            rt.video_offer_perspective_textures =
++                toml::find<bool>(video, "offer_perspective_textures");
++        }
+         if (video.contains("geometry_correction")) {
+             rt.video_geometry_correction =
+                 toml::find<bool>(video, "geometry_correction");
+@@ -1241,14 +1253,19 @@ GameConfig load_game_config(const fs::path& config_path_in) {
+                    ? auto_hdr.stack_base
+                    : 0x801FFFF0u);
+ 
+-    // Disc paths: accept either single `disc` or array `discs`.
++    // Disc paths: accept either single `disc` or array `discs`. An empty `disc`
++    // means "not set here" (a shipped game.toml leaves `disc = ""` for the
++    // player's own dump): resolved against root it became the game folder, and
++    // a run without --disc or a launcher warned "Disc Image Not Found" about
++    // that folder before it ever read disc.cfg (2026-12-06). `discs` entries
++    // stay as written: disc_serials and the netplay fingerprints pair by index.
+     std::vector<fs::path> discs;
+     if (game.contains("discs")) {
+         const auto& arr = toml::find<std::vector<std::string>>(game, "discs");
+         for (const auto& d : arr) discs.push_back(PSXRecompV4::host_resolve(root, d));
+     } else if (game.contains("disc")) {
+         const auto& d = toml::find<std::string>(game, "disc");
+-        discs.push_back(PSXRecompV4::host_resolve(root, d));
++        if (!d.empty()) discs.push_back(PSXRecompV4::host_resolve(root, d));
+     }
+     /* Per-disc serials, parallel to `discs`. Absent => no per-disc gate. */
+     std::vector<std::string> disc_serials;
+@@ -2279,6 +2296,34 @@ static bool valid_user_audio_freq(int n) {
+     return n == 32040 || n == 32000 || n == 44100 || n == 48000;
+ }
+ 
++static fs::path g_user_settings_root;   // set_user_settings_root (config_loader.h)
++
++void set_user_settings_root(const fs::path& root) {
++    g_user_settings_root = root.empty() ? fs::path() : PSXRecompV4::host_absolute(root).lexically_normal();
++}
++
++// settings.toml -> memory: a relative [memcard] path is anchored to the game's folder; an absolute
++// one whose folder is gone is dropped (false). is_dir: the path is the card folder itself.
++static bool user_settings_card_path_in(fs::path& p, bool is_dir) {
++    if (g_user_settings_root.empty() || p.empty()) return true;
++    if (!PSXRecompV4::host_path_is_absolute(p)) {
++        p = (g_user_settings_root / p).lexically_normal();
++        return true;
++    }
++    std::error_code ec;
++    if (fs::is_directory(is_dir ? p : p.parent_path(), ec)) return true;
++    p.clear();
++    return false;
++}
++
++// memory -> settings.toml: a [memcard] path inside the game's folder, relative to it.
++static fs::path user_settings_card_path_out(const fs::path& p) {
++    if (g_user_settings_root.empty() || p.empty() || !PSXRecompV4::host_path_is_absolute(p)) return p;
++    const fs::path rel = p.lexically_normal().lexically_relative(g_user_settings_root);
++    if (rel.empty() || rel == "." || PSXRecompV4::host_path_is_absolute(rel) || *rel.begin() == "..") return p;
++    return rel;
++}
++
+ UserSettings load_user_settings(const fs::path& path) {
+     UserSettings s;
+     std::error_code ec;
+@@ -2524,15 +2569,15 @@ UserSettings load_user_settings(const fs::path& path) {
+         const toml::value& m = toml::find(doc, "memcard");
+         if (m.contains("dir")) try_get([&]{
+             const auto p = toml::find<std::string>(m, "dir");
+-            if (!p.empty()) { s.memcard_dir = fs::path(p); s.has_memcard_dir = true; }
++            if (!p.empty()) { s.memcard_dir = fs::path(p); s.has_memcard_dir = user_settings_card_path_in(s.memcard_dir, true); }
+         });
+         if (m.contains("card1")) try_get([&]{
+             const auto p = toml::find<std::string>(m, "card1");
+-            if (!p.empty()) { s.memcard1_path = fs::path(p); s.has_memcard1_path = true; }
++            if (!p.empty()) { s.memcard1_path = fs::path(p); s.has_memcard1_path = user_settings_card_path_in(s.memcard1_path, false); }
+         });
+         if (m.contains("card2")) try_get([&]{
+             const auto p = toml::find<std::string>(m, "card2");
+-            if (!p.empty()) { s.memcard2_path = fs::path(p); s.has_memcard2_path = true; }
++            if (!p.empty()) { s.memcard2_path = fs::path(p); s.has_memcard2_path = user_settings_card_path_in(s.memcard2_path, false); }
+         });
+         if (m.contains("enable1")) try_get([&]{
+             s.memcard1_enabled = toml::find<bool>(m, "enable1"); s.has_memcard1_enabled = true;
+@@ -2761,11 +2806,11 @@ bool save_user_settings(const fs::path& path, const UserSettings& s) {
+         s.has_memcard1_enabled || s.has_memcard2_enabled) {
+         f << "\n[memcard]\n";
+         if (s.has_memcard_dir)
+-            f << "dir     = \"" << fwd(s.memcard_dir) << "\"\n";
++            f << "dir     = \"" << fwd(user_settings_card_path_out(s.memcard_dir)) << "\"\n";
+         if (s.has_memcard1_path)
+-            f << "card1   = \"" << fwd(s.memcard1_path) << "\"\n";
++            f << "card1   = \"" << fwd(user_settings_card_path_out(s.memcard1_path)) << "\"\n";
+         if (s.has_memcard2_path)
+-            f << "card2   = \"" << fwd(s.memcard2_path) << "\"\n";
++            f << "card2   = \"" << fwd(user_settings_card_path_out(s.memcard2_path)) << "\"\n";
+         if (s.has_memcard1_enabled)
+             f << "enable1 = " << (s.memcard1_enabled ? "true" : "false") << "\n";
+         if (s.has_memcard2_enabled)
+diff --git a/recompiler/src/config_loader.h b/recompiler/src/config_loader.h
+index 4dbde78b..725b01ea 100644
+--- a/recompiler/src/config_loader.h
++++ b/recompiler/src/config_loader.h
+@@ -375,6 +375,12 @@ struct RuntimeConfig {
+     // supersampling + edge anti-aliasing. Cost scales ~N^2 in fill rate.
+     int                   video_supersampling = 1;
+ 
++    // software_max_supersampling: the most the SOFTWARE renderer may draw at
++    // (0 = up to SW_MAX_INTERNAL_SCALE). One CPU core rasterizes every pixel, so
++    // a title whose scenes are too heavy at 3x/4x caps it; GPU renderers keep
++    // the full range. A higher choice is lowered to this and saved that way.
++    int                   video_software_max_supersampling = 0;
++
+     // Optional initial window width declared by the title profile. Zero keeps
+     // the historical fit-to-display behavior; player settings may override it.
+     int                   video_window_width = 0;
+@@ -466,6 +472,13 @@ struct RuntimeConfig {
+     // game once visuals are validated.
+     bool                  video_offer_vulkan = false;
+ 
++    // offer_perspective_textures: show the launcher's "Perspective textures"
++    // box. Default true. A game whose vertex packets the base-flavour PGXP
++    // tracker never follows (no depth reaches the GPU, so the box changes
++    // nothing) sets false: the row is hidden and a saved perspective_texturing
++    // = true is not applied. A mod (PGXP Precision) can still arm it.
++    bool                  video_offer_perspective_textures = true;
++
+     // low_latency_input: re-sample the pad after the wall-clock pacer (just
+     // before present) so the next CPU frame reads near-fresh input instead of
+     // input ~one frame stale. Default on. vsync: present/swap mode —
+@@ -1373,6 +1386,13 @@ UserSettings load_user_settings(const std::filesystem::path& path);
+ // Write settings.toml deterministically. Returns false on I/O failure.
+ bool save_user_settings(const std::filesystem::path& path, const UserSettings& s);
+ 
++// The game's folder (GameConfig::project_root), for settings.toml's [memcard] paths. A path inside
++// it is written relative to it and read back against it, so a moved or renamed game folder keeps
++// using its own cards. An absolute card path whose folder no longer exists (written before this, by
++// a folder since moved) is dropped on load: the game's default applies, where the runtime would
++// otherwise recreate the old folder and put a blank card in it. Unset (empty): paths as written.
++void set_user_settings_root(const std::filesystem::path& root);
++
+ // Surgical upsert of `key = true|false` under [controller] in game.toml.
+ // Preserves comments and unrelated keys. Creates [controller] if missing.
+ // Used to persist launcher multitap_analog into the title game config.
+diff --git a/recompiler/tests/memcard_settings_test.cpp b/recompiler/tests/memcard_settings_test.cpp
+new file mode 100644
+index 00000000..c61b0393
+--- /dev/null
++++ b/recompiler/tests/memcard_settings_test.cpp
+@@ -0,0 +1,125 @@
++/* memcard_settings_test - settings.toml's [memcard] paths and a moved game folder.
++ *
++ * The launcher saves the card paths it shows (absolute) when the player presses Play. Kept absolute,
++ * a game folder moved or renamed afterwards went on using the old folder: the runtime recreated it
++ * (memcard_ensure_dir) and made a blank card there, so the player's saves seemed gone. With the
++ * game's folder set (set_user_settings_root), this pins:
++ *
++ *   1. unset: paths round-trip exactly as before;
++ *   2. a path inside the game's folder is written relative to it, one outside stays absolute;
++ *   3. a relative path reads back against the game's folder, so a renamed folder finds its own cards;
++ *   4. an absolute path whose folder is gone (written before this, by a folder since moved) is
++ *      dropped, so the game's default applies; one whose folder exists is kept;
++ *   5. the game's folder itself as the card folder stays absolute (no "." in the file).
++ */
++#include "config_loader.h"
++
++#include <cstdio>
++#include <filesystem>
++#include <fstream>
++#include <sstream>
++#include <string>
++
++namespace fs = std::filesystem;
++
++static int failures = 0;
++
++static void check(bool cond, const char* what) {
++    if (!cond) {
++        std::fprintf(stderr, "FAIL: %s\n", what);
++        ++failures;
++    }
++}
++
++static std::string slurp(const fs::path& p) {
++    std::ifstream f(p, std::ios::binary);
++    std::stringstream ss;
++    ss << f.rdbuf();
++    return ss.str();
++}
++
++static void write_file(const fs::path& p, const std::string& body) {
++    std::ofstream f(p, std::ios::binary | std::ios::trunc);
++    f << body;
++}
++
++static std::string fwd(const fs::path& p) { return p.generic_string(); }
++
++int main() {
++    const fs::path base = fs::temp_directory_path() / "psxrecomp_memcard_settings_test";
++    std::error_code ec;
++    fs::remove_all(base, ec);
++    const fs::path game = base / "TP1", other = base / "elsewhere";
++    fs::create_directories(game / "saves");
++    fs::create_directories(other);
++    const fs::path settings = game / "build-release" / "settings.toml";
++
++    PSXRecompV4::UserSettings s;
++    s.memcard_dir = game / "saves";                s.has_memcard_dir = true;
++    s.memcard1_path = game / "saves" / "card1.mcd"; s.has_memcard1_path = true;
++    s.memcard2_path = other / "card2.mcd";          s.has_memcard2_path = true;
++    s.memcard1_enabled = true;                      s.has_memcard1_enabled = true;
++
++    /* 1. unset: as before */
++    PSXRecompV4::set_user_settings_root({});
++    check(PSXRecompV4::save_user_settings(settings, s), "settings saved (no game folder set)");
++    std::string text = slurp(settings);
++    check(text.find("dir     = \"" + fwd(game / "saves") + "\"") != std::string::npos,
++          "no game folder: the card folder stays absolute");
++    auto us = PSXRecompV4::load_user_settings(settings);
++    check(us.has_memcard_dir && us.memcard_dir == game / "saves", "no game folder: read back as written");
++
++    /* 2. inside the game's folder: relative; outside: absolute */
++    PSXRecompV4::set_user_settings_root(game);
++    check(PSXRecompV4::save_user_settings(settings, s), "settings saved (game folder set)");
++    text = slurp(settings);
++    check(text.find("dir     = \"saves\"") != std::string::npos, "the card folder is written relative");
++    check(text.find("card1   = \"saves/card1.mcd\"") != std::string::npos, "card 1 is written relative");
++    check(text.find("card2   = \"" + fwd(other / "card2.mcd") + "\"") != std::string::npos,
++          "a card outside the game's folder stays absolute");
++
++    /* 3. the folder renamed: the relative paths follow it */
++    const fs::path moved = base / "TP2";
++    fs::rename(game, moved, ec);
++    check(!ec, "the game folder renamed");
++    PSXRecompV4::set_user_settings_root(moved);
++    us = PSXRecompV4::load_user_settings(moved / "build-release" / "settings.toml");
++    check(us.has_memcard_dir && us.memcard_dir == (moved / "saves").lexically_normal(),
++          "renamed: the card folder is the new folder's saves");
++    check(us.has_memcard1_path && us.memcard1_path == (moved / "saves" / "card1.mcd").lexically_normal(),
++          "renamed: card 1 is the new folder's");
++    check(us.has_memcard2_path && us.memcard2_path == other / "card2.mcd", "the card outside is kept");
++    check(us.has_memcard1_enabled && us.memcard1_enabled, "enable1 still read");
++
++    /* 4. absolute paths from before, into the folder's old name (gone): dropped */
++    write_file(moved / "build-release" / "settings.toml",
++               "[memcard]\n"
++               "dir     = \"" + fwd(game / "saves") + "\"\n"
++               "card1   = \"" + fwd(game / "saves" / "card1.mcd") + "\"\n"
++               "card2   = \"" + fwd(other / "card2.mcd") + "\"\n"
++               "enable1 = true\n");
++    us = PSXRecompV4::load_user_settings(moved / "build-release" / "settings.toml");
++    check(!us.has_memcard_dir && us.memcard_dir.empty(), "an old card folder that is gone is dropped");
++    check(!us.has_memcard1_path && us.memcard1_path.empty(), "an old card 1 whose folder is gone is dropped");
++    check(us.has_memcard2_path && us.memcard2_path == other / "card2.mcd",
++          "an absolute card whose folder exists is kept");
++    check(!fs::exists(game), "loading recreated nothing at the old name");
++
++    /* 5. the game's folder itself as the card folder: absolute, not "." */
++    PSXRecompV4::UserSettings t;
++    t.memcard_dir = moved; t.has_memcard_dir = true;
++    check(PSXRecompV4::save_user_settings(moved / "build-release" / "settings.toml", t), "settings saved (root as dir)");
++    text = slurp(moved / "build-release" / "settings.toml");
++    check(text.find("dir     = \"" + fwd(moved.lexically_normal()) + "\"") != std::string::npos ||
++          text.find("dir     = \"" + fwd(moved) + "\"") != std::string::npos,
++          "the game's folder as card folder stays absolute");
++
++    PSXRecompV4::set_user_settings_root({});
++    fs::remove_all(base, ec);
++    if (failures) {
++        std::fprintf(stderr, "%d failure(s)\n", failures);
++        return 1;
++    }
++    std::printf("memcard_settings_test: OK\n");
++    return 0;
++}
+diff --git a/runtime/check_generated_sources.cmake b/runtime/check_generated_sources.cmake
+index 9a922e36..7868b8f9 100644
+--- a/runtime/check_generated_sources.cmake
++++ b/runtime/check_generated_sources.cmake
+@@ -24,7 +24,9 @@ if(DEFINED SOURCES_FILE AND SOURCES_FILE)
+             "check_generated_sources.cmake: SOURCES_FILE does not exist:\n"
+             "  ${SOURCES_FILE}")
+     endif()
+-    file(STRINGS "${SOURCES_FILE}" _sources)
++    # ENCODING UTF-8: without it file(STRINGS) keeps ASCII only and splits a line at any other byte, so a
++    # project folder named with an accented letter ("José") came back as two halves that don't exist.
++    file(STRINGS "${SOURCES_FILE}" _sources ENCODING UTF-8)
+ elseif(DEFINED SOURCES)
+     set(_sources ${SOURCES})
+ else()
+diff --git a/runtime/include/gpu_sw_renderer.h b/runtime/include/gpu_sw_renderer.h
+index b8cea0e3..57e09744 100644
+--- a/runtime/include/gpu_sw_renderer.h
++++ b/runtime/include/gpu_sw_renderer.h
+@@ -21,6 +21,11 @@ void sw_renderer_init(uint16_t* vram);
+  * Must be called once after sw_renderer_init, before drawing begins. */
+ void sw_renderer_set_scale(int scale);
+ int  sw_renderer_scale(void);
++/* The game's cap on the scale above (game.toml [video]
++ * software_max_supersampling; 0 = none): sw_renderer_set_scale lowers a larger
++ * request to it, and sw_renderer_scale() reports what it drew at. */
++void sw_renderer_set_scale_cap(int cap);
++int  sw_renderer_scale_cap(void);
+ 
+ /* Visual-only high-resolution vertex override for the next triangle. Values
+  * are signed 16.16 screen coordinates; native VRAM still uses the integer GP0
 diff --git a/runtime/include/mod_packages.h b/runtime/include/mod_packages.h
 index b4860c92..df8150cb 100644
 --- a/runtime/include/mod_packages.h
@@ -91,8 +1432,31 @@ index 30887ac5..e6226a35 100644
  /* Experimental retained-texture service (currently OpenGL only). IDs are
   * nonzero, stable game-owned identities, NOT GL names. Banks are immutable
   * 16-bit PS1 texels/indices with a caller-selected row pitch (width).
+diff --git a/runtime/src/debug_server.c b/runtime/src/debug_server.c
+index 12c86b3a..0a7162cf 100644
+--- a/runtime/src/debug_server.c
++++ b/runtime/src/debug_server.c
+@@ -14111,8 +14111,18 @@ void debug_server_init(int port)
+         return;
+     }
+ 
++    /* One game per port. On Windows SO_REUSEADDR lets a second process bind a
++     * port another one is listening on, and connections then reach either:
++     * two test harnesses drove each other's games (2026-12-06). Exclusive use
++     * refuses the second bind; a restart on the same port still binds while the
++     * last run's connections sit in TIME_WAIT (measured). POSIX SO_REUSEADDR only
++     * allows that restart and never a second listener. */
+     int yes = 1;
++#ifdef _WIN32
++    setsockopt(s_listen, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, (const char *)&yes, sizeof(yes));
++#else
+     setsockopt(s_listen, SOL_SOCKET, SO_REUSEADDR, (const char *)&yes, sizeof(yes));
++#endif
+ 
+     struct sockaddr_in addr;
+     memset(&addr, 0, sizeof(addr));
 diff --git a/runtime/src/gpu.c b/runtime/src/gpu.c
-index 3988c095..6760f447 100644
+index 3988c095..9d558e27 100644
 --- a/runtime/src/gpu.c
 +++ b/runtime/src/gpu.c
 @@ -4564,6 +4564,8 @@ static void gp0_exec_textured_16x16(void) {
@@ -104,7 +1468,28 @@ index 3988c095..6760f447 100644
  static void gp0_exec_nop(void) {
      /* 0x00 / 0x01 — nothing to do */
  }
-@@ -5604,6 +5606,11 @@ static void gp0_execute_command(void) {
+@@ -4929,10 +4931,18 @@ static int gp0_command_word_count(uint8_t opcode) {
+         case 0xE6: return 1;  /* mask bits */
+ 
+         default:
+-            /* 0x03-0x1E, 0xE7-0xEF, 0xFF: NOP (1 word) per DuckStation */
++            /* 0x03-0x1E, 0xE7-0xEF, 0xFF: NOP (1 word) per DuckStation.
++             * 0xF0-0xFE: no command either, one word and on to the next.
++             * Mednafen's table (src/psx/gpu.cpp, Commands_80_FF) has NULLCMD()
++             * for all of 0xF0-0xFF; DuckStation (src/core/gpu.cpp) sends
++             * them to HandleUnknownGP0Command, one word and a log line.
++             * Neither stops. A vertex word with a negative Y (0xFExxxxxx)
++             * reaching GP0 as a command is how they get here (Treasure
++             * Planet in a level, 2026-12-06; Tomba2 before 3c67a593): a halt
++             * ended the game where those two skip one word. */
+             if ((opcode >= 0x03 && opcode <= 0x1E) ||
+                 (opcode >= 0xE7 && opcode <= 0xEF) ||
+-                opcode == 0xFF) {
++                opcode >= 0xF0) {
+                 return 1;
+             }
+             return 0;  /* unknown */
+@@ -5604,6 +5614,11 @@ static void gp0_execute_command(void) {
              if (w == 0) w = 0x400;
              if (h == 0) h = 0x200;
              gr_copy_rect(src_x, src_y, dst_x, dst_y, w, h);
@@ -116,13 +1501,52 @@ index 3988c095..6760f447 100644
              break;
          }
  
-@@ -6225,3 +6232,4 @@ int gpu_snapshot_read(const uint8_t *p, uint32_t len) {
+@@ -5630,11 +5645,12 @@ static void gp0_execute_command(void) {
+             break;
+ 
+         default:
+-            /* NOP range: 0x03-0x1E, 0xE0, 0xE7-0xEF, 0xFF */
++            /* NOP range: 0x03-0x1E, 0xE0, 0xE7-0xEF, 0xF0-0xFF (see
++             * gp0_command_word_count for 0xF0-0xFE) */
+             if ((opcode >= 0x03 && opcode <= 0x1E) ||
+                 opcode == 0xE0 ||
+                 (opcode >= 0xE7 && opcode <= 0xEF) ||
+-                opcode == 0xFF) {
++                opcode >= 0xF0) {
+                 break;  /* NOP — silently consume */
+             }
+ 
+@@ -5834,6 +5850,23 @@ static void gpu_write_gp0_body(uint32_t val) {
+         psx_fatal_halt(reason);
+     }
+ 
++    if (opcode >= 0xF0 && opcode != 0xFF) {
++        /* No command (gp0_command_word_count): skipped, said once per opcode
++         * a run with where the word came from and the frame, for
++         * gpu_frame_dump. */
++        static uint16_t logged_f0;
++        const uint16_t bit = (uint16_t)(1u << (opcode - 0xF0));
++        if (!(logged_f0 & bit)) {
++            logged_f0 |= bit;
++            fprintf(stderr,
++                    "psxrecomp: GPU GP0 word 0x%08X (from 0x%08X, frame %llu) "
++                    "is no command: skipped as one word, as Mednafen and "
++                    "DuckStation do\n",
++                    val, gp0_next_source_addr,
++                    (unsigned long long)s_frame_count);
++        }
++    }
++
+     if (word_count < 0) {
+         /* Variable-length polyline command.
+          * Mono  (0x48-0x4F): [cmd+color] [v0] [v1] ... [terminator]
+@@ -6225,3 +6258,4 @@ int gpu_snapshot_read(const uint8_t *p, uint32_t len) {
  }
  uint16_t* gpu_get_vram_ptr(void){ return vram; }
  uint32_t  gpu_get_vram_bytes(void){ return (uint32_t)sizeof(vram); }
 +
 diff --git a/runtime/src/gpu_gl_renderer.c b/runtime/src/gpu_gl_renderer.c
-index 45f6c6ca..f37ba735 100644
+index 45f6c6ca..5204f927 100644
 --- a/runtime/src/gpu_gl_renderer.c
 +++ b/runtime/src/gpu_gl_renderer.c
 @@ -315,6 +315,7 @@ static int           s_req_scale = 1;      /* requested before context init */
@@ -173,7 +1597,21 @@ index 45f6c6ca..f37ba735 100644
  /* Clear only the two synthetic reveal strips, preserving the centred canonical
   * framebuffer. This is an opt-in transition cleanup driven by gpu.c. */
  static void glb_wide_clear_margins(int base_x, int y, int h, uint16_t color, int sides) {
-@@ -4199,6 +4226,13 @@ static void gl_draw_osd_image(const uint32_t *px, int ow, int oh,
+@@ -3667,10 +3694,12 @@ static int glb_render_wide_display(uint32_t *out, int pitch, int base_x,
+      * alpha = 0xFF (match SW). [An earlier reversal here made the frame
+      * upside-down.] */
+     int count = 0;
++    int cols = W;                     /* never past a row: the caller sized rows by pitch */
++    if (cols > pitch / (int)sizeof(uint32_t)) cols = pitch / (int)sizeof(uint32_t);
+     for (int row = 0; row < out_h; row++) {
+         const uint32_t *src = tmp + (size_t)row * W;
+         uint32_t *dst = (uint32_t *)((uint8_t *)out + (size_t)row * pitch);
+-        for (int col = 0; col < W; col++) { dst[col] = src[col] | 0xFF000000u; count++; }
++        for (int col = 0; col < cols; col++) { dst[col] = src[col] | 0xFF000000u; count++; }
+     }
+     free(tmp);
+     return count;
+@@ -4199,6 +4228,13 @@ static void gl_draw_osd_image(const uint32_t *px, int ow, int oh,
      if (p_glBlendEquationSeparate)
          p_glBlendEquationSeparate(PSXGL_FUNC_ADD, PSXGL_FUNC_ADD);
      /* GL viewport origin is bottom-left. */
@@ -187,7 +1625,7 @@ index 45f6c6ca..f37ba735 100644
      glViewport(vx, wh - vy - dh, dw, dh);
      p_glUseProgram(s_present_prog);
      p_glUniform1i(s_present_uTex, 0);
-@@ -4231,9 +4265,13 @@ static void gl_swap_with_osd(void) {
+@@ -4231,9 +4267,13 @@ static void gl_swap_with_osd(void) {
              if (ui < 1) ui = 1;
              if (ui > 8) ui = 8;
              margin = 8 * ui;
@@ -202,12 +1640,97 @@ index 45f6c6ca..f37ba735 100644
              if (host_osd_volume_image(&px, &ow, &oh) && px) {
                  const int dw = ow * ui, dh = oh * ui;
                  int vx = (ww > dw + margin) ? (ww - dw - margin) : margin;
-@@ -4648,3 +4686,5 @@ static const GpuRenderBackend GL_BACKEND = {
+@@ -4648,3 +4688,5 @@ static const GpuRenderBackend GL_BACKEND = {
  };
  
  const GpuRenderBackend *gl_backend_get(void) { return &GL_BACKEND; }
 +
 +
+diff --git a/runtime/src/gpu_sw_renderer.c b/runtime/src/gpu_sw_renderer.c
+index ff40acee..e5f4cd28 100644
+--- a/runtime/src/gpu_sw_renderer.c
++++ b/runtime/src/gpu_sw_renderer.c
+@@ -478,9 +478,17 @@ void sw_renderer_init(uint16_t *vram) {
+ /* Supersampling control                                              */
+ /* ------------------------------------------------------------------ */
+ 
++/* One core rasterizes every pixel, so scale N costs about N^2: Treasure
++ * Planet at 3x and 4x ran at 36-44 vblanks a second on a 28-thread PC
++ * (2026-12-06, drawing 62% of the main thread), and its game.toml caps it. */
++static int g_scale_cap = 0;
++void sw_renderer_set_scale_cap(int cap) { g_scale_cap = cap > 0 ? cap : 0; }
++int  sw_renderer_scale_cap(void) { return g_scale_cap; }
++
+ void sw_renderer_set_scale(int scale) {
+     if (scale < 1) scale = 1;
+     if (scale > SW_MAX_INTERNAL_SCALE) scale = SW_MAX_INTERNAL_SCALE;
++    if (g_scale_cap > 0 && scale > g_scale_cap) scale = g_scale_cap;
+ 
+     if (g_hr) { free(g_hr); g_hr = NULL; }
+     /* Wide compositor surfaces are scale-sized; drop them so they re-allocate
+@@ -1821,6 +1829,31 @@ void sw_wide_clear_margins(int base_x, int y, int h, uint16_t color, int sides)
+     }
+ }
+ 
++/* Authoritative centre, as the GL backend's wide_blit_center: copy the canonical
++ * framebuffer at base_x into the wide surface's centre columns [g_wide_off,
++ * g_wide_off + native_w) over native rows [y0, y1). The per-primitive mirror only
++ * carries primitives, so CPU->VRAM uploads, VRAM->VRAM copies, fills and lines
++ * into the framebuffer never reached the surface: a loading screen whose picture
++ * is uploaded showed only its drawn progress bar, on black (2026-12-06, Treasure
++ * Planet at 16:9 on this backend; GL showed the picture). The source is what the
++ * 4:3 present reads (the hi-res mirror when supersampling). Margins stay the
++ * mirror's, so the GL and software wide pictures now match. */
++static void wide_copy_center(uint16_t *surf, int base_x, int y0, int y1) {
++    int native_w = g_wide_w - 2 * g_wide_off;
++    if (native_w <= 0 || g_wide_off < 0 || base_x < 0 || base_x >= VRAM_WIDTH) return;
++    if (native_w > VRAM_WIDTH - base_x) native_w = VRAM_WIDTH - base_x;
++    if (y0 < 0) y0 = 0;
++    if (y1 > VRAM_HEIGHT) y1 = VRAM_HEIGHT;
++    int s = g_scale;
++    const uint16_t *src = g_hr ? g_hr : g_vram;   /* g_hr exists iff g_scale > 1 */
++    int src_stride = g_hr_w;                       /* VRAM_WIDTH * g_scale */
++    int W = g_wide_w * s;
++    size_t bytes = (size_t)native_w * s * sizeof(uint16_t);
++    for (int row = y0 * s; row < y1 * s; row++)
++        memcpy(surf + (size_t)row * W + (size_t)g_wide_off * s,
++               src + (size_t)row * src_stride + (size_t)base_x * s, bytes);
++}
++
+ /* Present source: convert the wide surface for the displayed buffer (base_x) to
+  * ARGB. Output is (g_wide_w*scale) wide × (disp_h*scale) tall. Returns 0 if no
+  * surface exists for base_x (caller falls back to the canonical present). */
+@@ -1830,10 +1863,13 @@ int sw_render_wide_display(uint32_t *out_pixels, int out_pitch, int base_x,
+     for (int i = 0; i < WIDE_MAX_SURF; i++)
+         if (g_wide_surf[i] && g_wide_base[i] == base_x) { surf = g_wide_surf[i]; break; }
+     if (!surf || g_wide_w <= 0) return 0;
++    wide_copy_center(surf, base_x, disp_y, disp_y + disp_h);
+     int s = g_scale;
+     int W = g_wide_w * s;
+     int H = VRAM_HEIGHT * s;
+     int out_h = disp_h * s;
++    int cols = W;                     /* never past a row: the caller sized rows by pitch */
++    if (cols > out_pitch / (int)sizeof(uint32_t)) cols = out_pitch / (int)sizeof(uint32_t);
+     int count = 0;
+     for (int row = 0; row < out_h; row++) {
+         int vy = disp_y * s + row;
+@@ -1841,7 +1877,7 @@ int sw_render_wide_display(uint32_t *out_pixels, int out_pitch, int base_x,
+         if (vy >= H) vy = H - 1;
+         const uint16_t *src = surf + (size_t)vy * W;
+         uint32_t *dst = (uint32_t *)((uint8_t *)out_pixels + row * out_pitch);
+-        for (int col = 0; col < W; col++) { dst[col] = rgb555_to_argb(src[col]); count++; }
++        for (int col = 0; col < cols; col++) { dst[col] = rgb555_to_argb(src[col]); count++; }
+     }
+     return count;
+ }
+@@ -1861,6 +1897,7 @@ int sw_wide_dump_full(uint32_t *out, int cap_pixels, int *ow, int *oh, int base_
+     int s = g_scale;
+     int W = g_wide_w * s, H = VRAM_HEIGHT * s;
+     if ((long long)W * H > cap_pixels) return 0;
++    wide_copy_center(surf, base_x, 0, VRAM_HEIGHT);   /* what present shows, every band */
+     for (int i = 0; i < W * H; i++) out[i] = rgb555_to_argb(surf[i]);
+     if (ow) *ow = W;
+     if (oh) *oh = H;
 diff --git a/runtime/src/host_keymap.c b/runtime/src/host_keymap.c
 index b23a8386..212575f1 100644
 --- a/runtime/src/host_keymap.c
@@ -369,6 +1892,360 @@ index 62c387d0..93852c73 100644
      }
      if (pixels) *pixels = s_img;
      if (w) *w = s_img_w;
+diff --git a/runtime/src/main.cpp b/runtime/src/main.cpp
+index f8b352fe..f7a6fa16 100644
+--- a/runtime/src/main.cpp
++++ b/runtime/src/main.cpp
+@@ -404,6 +404,15 @@ static void apply_offline_pad_count(int game_players, bool multitap_enabled)
+ /* ARGB8888 staging buffer. The 576-row maximum preserves the full interlaced
+  * PAL active canvas. Allocated once the supersampling scale is known. */
+ static uint32_t*     sdl_pixel_buf = nullptr;
++/* Its capacity in pixels, and the software present texture's width. Both start
++ * at the 640-column canvas; a native-wide frame is wider (Treasure Planet 16:9:
++ * 512 + 170 = 682 columns), which the texture cropped to its first 640 and
++ * stretched — the right-hand HUD shifted and cut (2026-12-06) — and which a
++ * 640x480 mode would overrun the staging buffer with. present_reserve() grows
++ * them. s_sw_tex_nearest: the scale mode last set on that texture (-1: none). */
++static size_t        sdl_pixel_buf_px = 0;
++static int           sdl_texture_w = 0;
++static int           s_sw_tex_nearest = -1;
+ 
+ typedef void (*ModFrameHook)(void);
+ 
+@@ -1161,6 +1170,18 @@ extern "C" EMSCRIPTEN_KEEPALIVE void psx_web_set_smooth_60fps(int enabled) {
+ 
+ /* [video] options, resolved from the game config (defaults: native + AA). */
+ static int           g_video_scale = 1;     /* internal-resolution SSAA factor */
++/* game.toml [video] software_max_supersampling: a launcher choice above it with
++ * the software renderer is lowered before it is used or saved, so the launcher
++ * shows what the game draws at (the renderer clamps too). 0 = no cap. */
++static int           g_video_sw_max_scale = 0;
++static int video_scale_for(int renderer, int scale) {
++    return (renderer == 0 && g_video_sw_max_scale > 0 && scale > g_video_sw_max_scale)
++               ? g_video_sw_max_scale : scale;
++}
++/* game.toml [video] offer_perspective_textures: false hides the launcher's
++ * "Perspective textures" row and ignores a saved perspective_texturing (the
++ * PGXP mod can still arm it). */
++static bool          g_offer_perspective_textures = true;
+ static bool          g_video_aa    = true;  /* linear present filtering */
+ /* FMV present reconstruction (VIDEO_FMV_FILTER_*), pushed to the GL renderer
+  * once the config is resolved. Only consulted while g_video_aa is on. */
+@@ -1936,23 +1957,55 @@ static int ensure_sw_sdl_present(void) {
+                          SDL_GetError());
+             return -1;
+         }
++        sdl_texture_w = 640 * tex_scale;
+         SDL_SetTextureScaleMode(sdl_texture,
+                                 g_video_aa ? SDL_ScaleModeLinear : SDL_ScaleModeNearest);
++        s_sw_tex_nearest = g_video_aa ? 0 : 1;
+     }
+     if (!sdl_pixel_buf) {
+         const int tex_scale = netplay_cpu_auth_gpu() ? 1 : g_video_scale;
+-        sdl_pixel_buf = (uint32_t*)std::malloc(
+-            (size_t)640 * tex_scale * PSX_DISPLAY_PRESENT_MAX_HEIGHT *
+-            tex_scale * sizeof(uint32_t));
++        const size_t px = (size_t)640 * tex_scale * PSX_DISPLAY_PRESENT_MAX_HEIGHT * tex_scale;
++        sdl_pixel_buf = (uint32_t*)std::malloc(px * sizeof(uint32_t));
+         if (!sdl_pixel_buf) {
+             std::fprintf(stderr, "psxrecomp: netplay SW present: staging alloc failed\n");
+             return -1;
+         }
++        sdl_pixel_buf_px = px;
+     }
+     return 0;
+ }
+ #endif
+ 
++/* Room for a w_px x h_px present (pixels at the present's scale): the staging
++ * buffer always, and the software texture when it is the present target.
++ * False if the staging buffer cannot hold it (the caller presents the canonical
++ * frame instead). A texture that cannot grow keeps its size (cropped, as before). */
++static bool present_reserve(int w_px, int h_px) {
++    if (w_px <= 0 || h_px <= 0) return true;
++    const size_t need = (size_t)w_px * (size_t)h_px;
++    if (need > sdl_pixel_buf_px) {
++        uint32_t* p = (uint32_t*)std::realloc(sdl_pixel_buf, need * sizeof(uint32_t));
++        if (!p) return false;
++        sdl_pixel_buf = p;
++        sdl_pixel_buf_px = need;
++    }
++#ifndef PSX_SDL_NO_RENDER
++    if (sdl_renderer && sdl_texture && !g_gl_active && !g_vk_active && w_px > sdl_texture_w) {
++        const int tex_scale = netplay_cpu_auth_gpu() ? 1 : g_video_scale;   /* as created */
++        const int th = (int)PSX_DISPLAY_PRESENT_MAX_HEIGHT * tex_scale;
++        SDL_Texture* t = SDL_CreateTexture(sdl_renderer, SDL_PIXELFORMAT_ARGB8888,
++                                           SDL_TEXTUREACCESS_STREAMING, w_px, th);
++        if (t) {
++            SDL_DestroyTexture(sdl_texture);
++            sdl_texture = t;
++            sdl_texture_w = w_px;
++            s_sw_tex_nearest = -1;   /* the present sets the scale mode again */
++        }
++    }
++#endif
++    return true;
++}
++
+ /* Rollback/delay netplay: guest VRAM must be CPU-authoritative. Prefer
+  * dual-raster OpenGL: SW@1× writes snaps/digests/GPUREAD; GL@settings-scale
+  * hr FBO is present-only (g_gl_fbo_present=1, never glReadPixels). Fallback
+@@ -2219,18 +2272,27 @@ static void write_cached_path(const char* argv0, const char* filename,
+     if (f.is_open()) f << path.string() << "\n";
+ }
+ 
++/* PSX_NO_DIALOGS=1: a windowed run that never pops a modal or a file picker.
++ * Headless does that too but also drops the window, and screenshot-driven tests
++ * need the presented frame. Set by the test tools (TPR tools/sanity/tp_guard.py):
++ * on 2026-12-06 three test games sat on "Disc Image Not Found" boxes, each
++ * waiting for a click nobody would make. */
++static int g_no_dialogs = 0;
++
+ static void launcher_warning(const char* title, const std::string& msg) {
+     std::fprintf(stderr, "%s: %s\n", title, msg.c_str());
+-    // Headless (--headless / PSX_HEADLESS): NEVER pop a blocking modal — it would
+-    // hang an unattended/CI/scripted run forever waiting for a click.
++    // Headless (--headless / PSX_HEADLESS) or PSX_NO_DIALOGS: NEVER pop a blocking
++    // modal — it would hang an unattended/CI/scripted run forever waiting for a click.
+     // SDL_ShowSimpleMessageBox is cross-platform; the Win32-only MessageBoxA left
+     // macOS and Linux users with a silent exit (v0.4.0 macOS report, 2026-09-15).
+-    if (!g_headless) SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_WARNING, title, msg.c_str(), NULL);
++    if (!g_headless && !g_no_dialogs)
++        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_WARNING, title, msg.c_str(), NULL);
+ }
+ 
+ static void launcher_info(const char* title, const std::string& msg) {
+     std::fprintf(stderr, "%s: %s\n", title, msg.c_str());
+-    if (!g_headless) SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_INFORMATION, title, msg.c_str(), NULL);
++    if (!g_headless && !g_no_dialogs)
++        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_INFORMATION, title, msg.c_str(), NULL);
+ }
+ 
+ /* Game display name for picker dialogs ("Tomba!"); set after the game
+@@ -2239,11 +2301,12 @@ static std::string s_picker_game_name = "PSXRecomp";
+ 
+ static bool pick_runtime_file(const char* title, const char* filter,
+                               std::filesystem::path& out, const char* cli_flag) {
+-    // Headless: never open an interactive file dialog (it blocks). Fail the
+-    // resolve so boot aborts cleanly with the stderr message the caller printed.
+-    if (g_headless) {
++    // Headless or PSX_NO_DIALOGS: never open an interactive file dialog (it
++    // blocks). Fail the resolve so boot aborts cleanly with the stderr message
++    // the caller printed.
++    if (g_headless || g_no_dialogs) {
+         std::fprintf(stderr,
+-            "psxrecomp: headless — cannot prompt for '%s'.\n"
++            "psxrecomp: no dialogs (headless or PSX_NO_DIALOGS) — cannot prompt for '%s'.\n"
+             "  Supply it on the command line:  %s <path>   (or set it in game.toml).\n",
+             title, cli_flag);
+         return false;
+@@ -3125,9 +3188,12 @@ static void teardown_game_session_keep_lobby(void) {
+         g_gl_active = false;
+     }
+     if (sdl_texture) { SDL_DestroyTexture(sdl_texture); sdl_texture = nullptr; }
++    sdl_texture_w = 0;
++    s_sw_tex_nearest = -1;
+     if (sdl_renderer) { SDL_DestroyRenderer(sdl_renderer); sdl_renderer = nullptr; }
+     if (sdl_window) { SDL_DestroyWindow(sdl_window); sdl_window = nullptr; }
+     if (sdl_pixel_buf) { std::free(sdl_pixel_buf); sdl_pixel_buf = nullptr; }
++    sdl_pixel_buf_px = 0;
+     /* Rematch must re-run force_sw (and prefer CPU-auth GL present again). */
+     s_netplay_sw_gpu_locked = 0;
+     s_netplay_gl_present = 0;
+@@ -7367,8 +7433,10 @@ static NetplayVblankEpilogue sdl_vblank_present_body(void) {
+             int base_x = local_viewport_wide
+                 ? gpu_ws_netplay_local_viewport_base_x()
+                 : (int)di.display_x;
+-            int n = gr_render_wide_display(sdl_pixel_buf, (int)(sw * sizeof(uint32_t)),
+-                                           base_x, (int)di.display_y, (int)h);
++            int n = present_reserve(sw, (int)h * s)
++                ? gr_render_wide_display(sdl_pixel_buf, (int)(sw * sizeof(uint32_t)),
++                                         base_x, (int)di.display_y, (int)h)
++                : 0;
+             if (n > 0) {
+                 active_scale = s;
+             } else {
+@@ -7497,9 +7565,12 @@ static NetplayVblankEpilogue sdl_vblank_present_body(void) {
+         return ep;
+     if (!sdl_renderer || !sdl_texture)
+         return ep;
++    present_reserve(src_w, src_h);   /* a native-wide frame is wider than 640 */
++    const int src_pitch_w = src_w;   /* the staging buffer's row length */
++    if (src_w > sdl_texture_w) src_w = sdl_texture_w;   /* could not grow: crop */
+     SDL_Rect src = { 0, 0, src_w, src_h };
+     SDL_UpdateTexture(sdl_texture, &src, sdl_pixel_buf,
+-                      (int)(src_w * sizeof(uint32_t)));
++                      (int)(src_pitch_w * sizeof(uint32_t)));
+     /* Short FMV bands only update [0..src_h). Linear sampling at the bottom
+      * edge blends with uninitialized texels below (X11 SDL backends often
+      * show that as a thin white strip; Wayland may not). Pad one black row
+@@ -7534,13 +7605,12 @@ static NetplayVblankEpilogue sdl_vblank_present_body(void) {
+     /* Match GL depth24 nearest present — linear AA fringes short FMV bands
+      * into the pad/unwritten row. Restore AA scale mode for 15-bit frames. */
+     {
+-        static int s_sw_scale_nearest = -1;
+         const int want_nearest = depth24_frame || !g_video_aa;
+-        if (s_sw_scale_nearest != want_nearest) {
++        if (s_sw_tex_nearest != want_nearest) {   /* -1 after the texture is made */
+             SDL_SetTextureScaleMode(sdl_texture,
+                                     want_nearest ? SDL_ScaleModeNearest
+                                                  : SDL_ScaleModeLinear);
+-            s_sw_scale_nearest = want_nearest;
++            s_sw_tex_nearest = want_nearest;
+         }
+     }
+     /* Always clear black: hot-path RenderClear used to inherit the backend
+@@ -12284,7 +12354,7 @@ namespace {
+         gi->assist_binding_count = PSX_ASSIST_BIND_COUNT;
+         gi->has_skip_fmv = skip_fmv_offered_b ? 1 : 0;
+         gi->has_turbo_loads = turbo_loads_offered_b ? 1 : 0;
+-        gi->has_geometry_precision = 1;
++        gi->has_geometry_precision = g_offer_perspective_textures ? 1 : 0;
+         gi->has_rewind_depth = 1;
+         if (language_labels && num_languages > 0) {
+             gi->language_labels = language_labels;
+@@ -12560,6 +12630,8 @@ int main(int argc, char** argv) {
+             force_no_launcher = true;
+         }
+     }
++    if (const char *e = std::getenv("PSX_NO_DIALOGS"))
++        g_no_dialogs = (e[0] && e[0] != '0') ? 1 : 0;
+ 
+     std::string default_game_config_storage;
+     if (!game_config_path) {
+@@ -12683,6 +12755,9 @@ int main(int argc, char** argv) {
+     if (game_config_path) {
+         try {
+             const auto gc = PSXRecompV4::load_game_config(game_config_path);
++            /* settings.toml's card paths are kept relative to the game's folder from here on
++             * (a moved folder keeps its cards): set before any load_user_settings below. */
++            PSXRecompV4::set_user_settings_root(gc.project_root);
+             game_name = gc.name;
+             game_id   = gc.id;
+             game_region = gc.region;
+@@ -12778,6 +12853,9 @@ int main(int argc, char** argv) {
+             for (uint32_t site : gc.vsync_event_horizon_extra_sites)
+                 psx_vsync_query_hle_add_extra_event_horizon_site(site);
+             g_video_scale      = gc.runtime.video_supersampling;
++            g_video_sw_max_scale = gc.runtime.video_software_max_supersampling;
++            sw_renderer_set_scale_cap(g_video_sw_max_scale);
++            g_offer_perspective_textures = gc.runtime.video_offer_perspective_textures;
+             if (gc.runtime.video_window_width > 0) {
+                 g_video_win_w = gc.runtime.video_window_width;
+             }
+@@ -14219,7 +14297,8 @@ int main(int argc, char** argv) {
+                  * fields above), all gated on by the "psx" launcher_profile caps. */
+                 seed.window_width          = ls.window_width;          seed.has_window_width          = true;
+                 seed.renderer              = ls.renderer;              seed.has_renderer              = true;
+-                seed.supersampling         = ls.supersampling;         seed.has_supersampling         = true;
++                seed.supersampling         = video_scale_for(ls.renderer, ls.supersampling);
++                seed.has_supersampling     = true;
+                 seed.antialiasing          = ls.antialiasing != 0;     seed.has_antialiasing          = true;
+                 seed.geometry_correction   = ls.geometry_correction != 0;
+                 seed.has_geometry_correction = true;
+@@ -14819,6 +14898,11 @@ session_reboot:
+      * hold the effective factor at this point. */
+     const int requested_scale = g_video_scale;
+     g_video_scale = gr_scale(); /* reflect any clamp / alloc fallback */
++    if (g_video_renderer == 0 && g_video_sw_max_scale > 0 && requested_scale > g_video_sw_max_scale)
++        std::fprintf(stdout,
++                     "psxrecomp: supersampling %dx lowered to %dx: the software renderer draws at most %dx "
++                     "for this game (game.toml [video] software_max_supersampling); OpenGL draws up to 4x\n",
++                     requested_scale, g_video_scale, g_video_sw_max_scale);
+     gr_set_texture_filter(g_video_texfilter);
+     /* Sub-pixel vertex precision + perspective-correct UVs. Both default off;
+      * with both off every setter below leaves the tracking caches disabled and
+@@ -14827,15 +14911,24 @@ session_reboot:
+      * corrections from process start so free-running (headless) boots can be
+      * measured from the first projected vertex — a TCP toggle always arrives
+      * after the interesting window. '0' = off, anything else = on. */
++    /* A game that doesn't offer perspective textures ignores a saved choice
++     * (its launcher row is hidden, so the player could not untick it). */
++    if (!g_offer_perspective_textures) g_video_perspective_texturing = 0;
+     if (const char* e = std::getenv("PSX_GEOMETRY_CORRECTION"))
+         g_video_geometry_correction = (*e && *e != '0') ? 1 : 0;
+     if (const char* e = std::getenv("PSX_PERSPECTIVE_TEXTURING"))
+         g_video_perspective_texturing = (*e && *e != '0') ? 1 : 0;
+     if (const char* e = std::getenv("PSX_PGXP_CPU_MODE"))
+         g_video_pgxp_cpu_mode = (*e && *e != '0') ? 1 : 0;
+-    gte_geometry_correction_set(g_video_geometry_correction);
+-    gpu_texture_correction_set(g_video_perspective_texturing);
+-    pgxp_set_cpu_mode(g_video_pgxp_cpu_mode);
++    /* The [video] settings turn the corrections ON; they never turn off what an
++     * enabled mod armed in mod_runtime_activate_plugins() above (PGXP Precision,
++     * psx.enhancement.pgxp, arms both and its cpu_mode). Until 2026-12-06 these
++     * setters ran after the activation with the settings' default 0 and switched
++     * the mod straight back off: enabling it changed nothing (geom_correction
++     * reported pgxp.enabled 0). */
++    gte_geometry_correction_set(g_video_geometry_correction || gte_geometry_correction_enabled());
++    gpu_texture_correction_set(g_video_perspective_texturing || gpu_texture_correction_enabled());
++    pgxp_set_cpu_mode(g_video_pgxp_cpu_mode || pgxp_cpu_mode());
+     pgxp_set_tolerance(g_video_pgxp_tolerance);
+     /* Scanlines: env override wins over config, same as the corrections above,
+      * so a headless/free-run boot can be captured with the effect armed from the
+@@ -14849,12 +14942,12 @@ session_reboot:
+     }
+     gl_renderer_set_scanlines(g_video_scanlines ? 1 : 0,
+                               g_video_scanline_strength);
+-    if (g_video_geometry_correction || g_video_perspective_texturing) {
++    if (gte_geometry_correction_enabled() || gpu_texture_correction_enabled()) {
+         std::fprintf(stdout,
+                      "psxrecomp: geometry correction %s, perspective texturing %s%s\n",
+-                     g_video_geometry_correction ? "on" : "off",
+-                     g_video_perspective_texturing ? "on" : "off",
+-                     (g_video_geometry_correction && requested_scale < 2)
++                     gte_geometry_correction_enabled() ? "on" : "off",
++                     gpu_texture_correction_enabled() ? "on" : "off",
++                     (gte_geometry_correction_enabled() && requested_scale < 2)
+                          ? " (needs [video] supersampling >= 2 to be visible)" : "");
+     }
+     /* Display aspect. Identity at the default 4:3. The present letterbox uses
+@@ -15372,13 +15465,13 @@ session_reboot:
+      * canvas, times the supersampling factor. Netplay: 1×. */
+     {
+         const int tex_scale = netplay_cpu_auth_gpu() ? 1 : g_video_scale;
+-        sdl_pixel_buf = (uint32_t*)std::malloc(
+-            (size_t)640 * tex_scale * PSX_DISPLAY_PRESENT_MAX_HEIGHT *
+-            tex_scale * sizeof(uint32_t));
++        const size_t px = (size_t)640 * tex_scale * PSX_DISPLAY_PRESENT_MAX_HEIGHT * tex_scale;
++        sdl_pixel_buf = (uint32_t*)std::malloc(px * sizeof(uint32_t));
+         if (!sdl_pixel_buf) {
+             std::fprintf(stderr, "failed to allocate %dx staging buffer\n", tex_scale);
+             return 1;
+         }
++        sdl_pixel_buf_px = px;
+     }
+ 
+   if (!g_gl_active && !g_vk_active) {
+@@ -15394,8 +15487,10 @@ session_reboot:
+         std::fprintf(stderr, "SDL_CreateTexture failed: %s\n", SDL_GetError());
+         return 1;
+     }
++    sdl_texture_w = 640 * tex_scale;
+     SDL_SetTextureScaleMode(sdl_texture,
+                             g_video_aa ? SDL_ScaleModeLinear : SDL_ScaleModeNearest);
++    s_sw_tex_nearest = g_video_aa ? 0 : 1;
+   }
+     log_present_cadence();
+   }
+@@ -16313,7 +16408,7 @@ soft_return_lobby:
+                 }
+                 us.renderer = ls.renderer;
+                 us.has_renderer = true;
+-                us.supersampling = ls.supersampling;
++                us.supersampling = video_scale_for(ls.renderer, ls.supersampling);
+                 us.has_supersampling = true;
+                 us.antialiasing = ls.antialiasing != 0;
+                 us.has_antialiasing = true;
+@@ -16390,7 +16485,7 @@ soft_return_lobby:
+                 (void)PSXRecompV4::save_user_settings(settings_path, us);
+             }
+             g_video_renderer = ls.renderer;
+-            g_video_scale = ls.supersampling;
++            g_video_scale = video_scale_for(ls.renderer, ls.supersampling);
+             g_video_aa = ls.antialiasing;
+             g_video_texfilter = ls.texture_filter;
+             g_video_fmv_filter = launcher_fmv_filter_to_cfg(ls.fmv_filter);
 diff --git a/runtime/src/mod_packages.cpp b/runtime/src/mod_packages.cpp
 index 150a5a3d..feece0f7 100644
 --- a/runtime/src/mod_packages.cpp
@@ -887,3 +2764,848 @@ index 92e4ee97..ecbb6537 100644
          mod_runtime_patch_disc_sector(lba, 0, bytes + 24, 2048);
  }
 +
+diff --git a/tools/prepare_disc.py b/tools/prepare_disc.py
+index 92a321ca..99fb73a5 100644
+--- a/tools/prepare_disc.py
++++ b/tools/prepare_disc.py
+@@ -11,7 +11,8 @@ Accepted inputs:
+   * Cooked 2048-byte/sector ``.iso`` (RomM-style libraries)
+   * 2448-byte/sector raw dumps (legacy MotK ISO conversion): trim to 2352
+ 
+-Writes working ``.bin`` + ``.cue`` (or copies a multi-track Redump set),
++Writes working ``.bin`` + ``.cue`` (a source already in MODE2/2352 is hard-linked
++when it can be, so it is not stored twice; a multi-track Redump set the same way),
+ extracts ``SYSTEM.CNF`` + boot EXE, and prints ``RESULT_CUE=<abs path>``
+ for the first-run wizard / Retro.
+ 
+@@ -24,6 +25,7 @@ from __future__ import annotations
+ import argparse
+ import hashlib
+ import json
++import os
+ import re
+ import shutil
+ import struct
+@@ -256,6 +258,41 @@ def load_config(project_root: Path, config_path: Path | None, out_dir_cli: str |
+     )
+ 
+ 
++def clear_destination(dest: Path) -> None:
++    """Remove *dest* before writing a new one in its place.
++
++    Never write into an old output: it may be a hard link to the player's own
++    dump (place_track), and writing through it would change their file.
++    """
++    if dest.is_file() or dest.is_symlink():
++        dest.unlink()
++
++
++def place_track(src: Path, dest: Path) -> str:
++    """Put an unchanged track at *dest* without storing it twice where possible.
++
++    A hard link costs no disk space and keeps working if the player later moves
++    or deletes their own copy; the game only reads it. It needs the same drive
++    (and NTFS, ext4, APFS...), and a read-only source is copied instead: its
++    read-only flag would be shared and stop the next setup from replacing the
++    link. Returns "linked", "copied" or "kept" (already the same file).
++    """
++    try:
++        if dest.exists() and os.path.samefile(src, dest):
++            return "kept"
++    except OSError:
++        pass
++    clear_destination(dest)
++    if os.access(src, os.W_OK):
++        try:
++            os.link(src, dest)
++            return "linked"
++        except OSError:
++            pass
++    shutil.copy2(src, dest)
++    return "copied"
++
++
+ def list_cue_bins(cue_path: Path) -> list[Path]:
+     """Return every BINARY FILE referenced by a cue, in order."""
+     text = cue_path.read_text(encoding="utf-8", errors="replace")
+@@ -283,15 +320,15 @@ def resolve_cue_bin(cue_path: Path) -> Path:
+ def stage_multitrack_cue(
+     cue_src: Path, bins: list[Path], out_dir: Path, cue_name: str
+ ) -> Path:
+-    """Copy a multi-track Redump cue + all bin files into out_dir unchanged."""
++    """Link (else copy) a multi-track Redump cue's bin files into out_dir unchanged."""
+     out_dir.mkdir(parents=True, exist_ok=True)
+     for bin_src in bins:
+         dest = out_dir / bin_src.name
+         if dest.resolve() == bin_src.resolve():
+             print(f"source already at {dest}")
+             continue
+-        print(f"copying {bin_src.name} -> {dest}")
+-        shutil.copy2(bin_src, dest)
++        how = place_track(bin_src, dest)
++        print(f"{how} {bin_src.name} -> {dest}")
+     cue_dest = out_dir / cue_name
+     if cue_dest.resolve() != cue_src.resolve():
+         # Rewrite FILE lines to basenames so the cue stays portable if the
+@@ -725,8 +762,13 @@ def main() -> int:
+     bin_path = cfg.out_dir / cfg.bin_name
+     if src.resolve() == bin_path.resolve() and kind == "bin2352":
+         print(f"source already at {bin_path}")
++    elif kind == "bin2352":
++        # Already the working format: the same bytes, so no second copy.
++        how = place_track(src, bin_path)
++        print(f"{how} {src} -> {bin_path}")
+     else:
+         print(f"writing {bin_path}")
++        clear_destination(bin_path)
+         bin_path.write_bytes(bin_data)
+ 
+     cue_path = cfg.out_dir / cfg.cue_name
+diff --git a/tools/psx_chd.py b/tools/psx_chd.py
+index dcea945a..7ed31243 100644
+--- a/tools/psx_chd.py
++++ b/tools/psx_chd.py
+@@ -637,6 +637,7 @@ def extract(
+ 
+     if layout == "single":
+         target = out_dir / (bin_name or f"{stem}.bin")
++        target.unlink(missing_ok=True)  # never write through a hard link (prepare_disc.place_track)
+         with open(target, "wb") as fh:
+             for t in disc.tracks:
+                 pump(fh, t)
+@@ -645,6 +646,7 @@ def extract(
+         single_track = len(disc.tracks) == 1 and bin_name
+         for t in disc.tracks:
+             name = bin_name if single_track else track_bin_name(stem, t, len(disc.tracks))
++            (out_dir / name).unlink(missing_ok=True)  # never write through a hard link
+             with open(out_dir / name, "wb") as fh:
+                 pump(fh, t)
+         cue_text = render_cue(
+diff --git a/tools/sdk_progress.py b/tools/sdk_progress.py
+index ef19930b..8586accb 100644
+--- a/tools/sdk_progress.py
++++ b/tools/sdk_progress.py
+@@ -3,10 +3,57 @@
+ from __future__ import annotations
+ 
+ import json
++import os
++import re
+ import sys
+ import time
+ from typing import Any, Mapping, Optional, TextIO
+ 
++# PSXRECOMP_PROGRESS_LOG=<file>: every message also goes to this file (a setup host
++# sets it, so a failed generate or build leaves something a player can send). The
++# Windows user and PC names are replaced (<user>, <pc>): such a file ends up on
++# public issue pages. Started afresh once it passes 4 MB.
++_LOG_CAP = 4 << 20
++
++
++def _open_progress_log() -> Optional[TextIO]:
++    path = os.environ.get("PSXRECOMP_PROGRESS_LOG", "")
++    if not path:
++        return None
++    try:
++        os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
++        mode = "w" if os.path.isfile(path) and os.path.getsize(path) > _LOG_CAP else "a"
++        f = open(path, mode, encoding="utf-8", errors="replace")
++        f.write("--- %s %s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"),
++                                 " ".join(a for a in sys.argv[1:2])))
++        f.flush()
++        return f
++    except OSError:
++        return None
++
++
++# Whatever folder follows \Users\ (a renamed account keeps its old folder name),
++# except Windows' own shared ones; it ends at a separator, a quote or bracket, or a
++# character no file name has.
++_USERS_DIR = re.compile(r'(?i)([\\/]users[\\/]+)(?!(?:public|default|default user|all users)(?=[\\/"<>|*?:;,()\[\]{}=\x00-\x1f]|$))'
++                        r'([^\\/"<>|*?:;,()\[\]{}=\x00-\x1f ][^\\/"<>|*?:;,()\[\]{}=\x00-\x1f]{0,79})')
++
++
++def _scrub_names(text: str) -> str:
++    text = _USERS_DIR.sub(lambda m: m.group(1) + "<user>", text)
++    names = [("USERNAME", "<user>"), ("USER", "<user>"), ("COMPUTERNAME", "<pc>")]
++    profile = os.path.basename(os.environ.get("USERPROFILE", "").rstrip("\\/"))
++    for var, mark in names + [("", "<user>")]:
++        name = os.environ.get(var, "") if var else profile
++        if not name:
++            continue
++        # A folder of that name anywhere; the name anywhere only when it is long
++        # enough not to be part of ordinary words.
++        text = re.sub(r"(?<=[\\/])" + re.escape(name) + r"(?=[\\/]|$)", mark, text, flags=re.IGNORECASE)
++        if len(name) >= 4:
++            text = re.sub(re.escape(name), mark, text, flags=re.IGNORECASE)
++    return text
++
+ 
+ class ProgressReporter:
+     """Emit coarse phase events for UIs and launchers.
+@@ -29,6 +76,16 @@ class ProgressReporter:
+         self.log_stream = log_stream if log_stream is not None else sys.stderr
+         self.mirror_logs = bool(mirror_logs)
+         self._started = time.perf_counter()
++        self._log_file = _open_progress_log()
++
++    def _to_file(self, message: str) -> None:
++        if self._log_file is None:
++            return
++        try:
++            self._log_file.write(_scrub_names(message) + "\n")
++            self._log_file.flush()
++        except (OSError, ValueError):
++            self._log_file = None
+ 
+     def _emit(self, payload: Mapping[str, Any]) -> None:
+         if not self.json_progress:
+@@ -56,10 +113,13 @@ class ProgressReporter:
+         **fields: Any,
+     ) -> None:
+         self.event("phase", phase=name, pct=pct, message=message, **fields)
++        if message:
++            self._to_file(message)
+         if message and not self.json_progress:
+             print(message, file=self.log_stream, flush=True)
+ 
+     def log(self, message: str, *, level: str = "info") -> None:
++        self._to_file(message if level == "info" else "%s: %s" % (level, message))
+         if self.json_progress:
+             self.event("log", level=level, message=message)
+             if self.mirror_logs:
+@@ -71,6 +131,7 @@ class ProgressReporter:
+         self.event("result", **fields)
+ 
+     def error(self, message: str, *, code: int = 1, **fields: Any) -> None:
++        self._to_file("error (code %d): %s" % (code, message))
+         self.event("error", message=message, code=code, **fields)
+         if not self.json_progress:
+             print(message, file=self.log_stream, flush=True)
+diff --git a/tools/tests/test_prepare_disc_link.py b/tools/tests/test_prepare_disc_link.py
+new file mode 100644
+index 00000000..f945f936
+--- /dev/null
++++ b/tools/tests/test_prepare_disc_link.py
+@@ -0,0 +1,93 @@
++"""prepare_disc stores a MODE2/2352 dump once: a hard link, never a second copy.
++
++Source-owned fixture discs only (test_disc_companion.cooked_disc).
++"""
++import contextlib
++import io
++import os
++from pathlib import Path
++import stat
++import sys
++import tempfile
++import unittest
++from unittest.mock import patch
++
++ROOT = Path(__file__).resolve().parents[2]
++sys.path[:0] = [str(ROOT), str(ROOT / "tools"), str(Path(__file__).resolve().parent)]
++import prepare_disc as prepare
++from test_disc_companion import BOOT, cooked_disc
++
++
++class PrepareLinkTests(unittest.TestCase):
++    def setUp(self):
++        temp = tempfile.TemporaryDirectory()
++        self.addCleanup(temp.cleanup)
++        self.root = Path(temp.name)
++        self.dump = self.root / "player" / "My Game (USA).bin"
++        self.dump.parent.mkdir()
++        self.dump.write_bytes(prepare.iso_to_bin(cooked_disc()))
++        self.before = self.dump.read_bytes()
++        self.config = self.root / "game.toml"
++        self.config.write_text(f'[game]\nid = "TEST-00000"\n[prepare_disc]\nboot_exe = "{BOOT}"\n'
++                               'bin_name = "game.bin"\ncue_name = "game.cue"\n', encoding="utf-8")
++        self.out = self.root / "disc"
++
++    def prepare(self, source):
++        output = io.StringIO()
++        args = ["prepare_disc.py", str(source), "--config", str(self.config), "--out-dir", str(self.out)]
++        with patch.object(sys, "argv", args), contextlib.redirect_stdout(output), \
++                contextlib.redirect_stderr(output), patch.object(prepare, "_configure_stdio"):
++            code = prepare.main()
++        self.assertEqual(code, 0, output.getvalue())
++        return output.getvalue()
++
++    def test_bin_is_linked_not_copied_and_kept_on_repeat(self):
++        log = self.prepare(self.dump)
++        self.assertIn("linked", log)
++        self.assertTrue(os.path.samefile(self.dump, self.out / "game.bin"))
++        self.assertIn("kept", self.prepare(self.dump))
++        self.assertTrue(os.path.samefile(self.dump, self.out / "game.bin"))
++        self.assertEqual(self.dump.read_bytes(), self.before)
++
++    def test_cue_source_links_its_track(self):
++        cue = self.dump.with_suffix(".cue")
++        cue.write_text(f'FILE "{self.dump.name}" BINARY\n  TRACK 01 MODE2/2352\n    INDEX 01 00:00:00\n')
++        self.prepare(cue)
++        self.assertTrue(os.path.samefile(self.dump, self.out / "game.bin"))
++
++    def test_converting_later_never_writes_into_the_players_file(self):
++        self.prepare(self.dump)
++        iso = self.root / "player" / "other.iso"
++        iso.write_bytes(cooked_disc())
++        self.assertIn("writing", self.prepare(iso))
++        self.assertEqual(self.dump.read_bytes(), self.before)
++        self.assertFalse(os.path.samefile(self.dump, self.out / "game.bin"))
++
++    def test_another_drive_copies(self):
++        def cross_device(*_args, **_kwargs):
++            raise OSError(18, "Invalid cross-device link")
++
++        with patch.object(os, "link", cross_device):
++            self.assertIn("copied", self.prepare(self.dump))
++        self.assertFalse(os.path.samefile(self.dump, self.out / "game.bin"))
++        self.assertEqual((self.out / "game.bin").read_bytes(), self.before)
++
++    def test_read_only_dump_is_copied(self):
++        os.chmod(self.dump, stat.S_IREAD)
++        self.addCleanup(os.chmod, self.dump, stat.S_IREAD | stat.S_IWRITE)
++        self.assertIn("copied", self.prepare(self.dump))
++        self.assertFalse(os.path.samefile(self.dump, self.out / "game.bin"))
++
++    def test_multitrack_tracks_are_linked(self):
++        audio = self.dump.parent / "My Game (USA) (Track 2).bin"
++        audio.write_bytes(bytes([42]) * 2352)
++        cue = self.dump.with_suffix(".cue")
++        cue.write_text(f'FILE "{self.dump.name}" BINARY\n  TRACK 01 MODE2/2352\n    INDEX 01 00:00:00\n'
++                       f'FILE "{audio.name}" BINARY\n  TRACK 02 AUDIO\n    INDEX 01 00:00:00\n')
++        self.prepare(cue)
++        self.assertTrue(os.path.samefile(self.dump, self.out / self.dump.name))
++        self.assertTrue(os.path.samefile(audio, self.out / audio.name))
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/tools/tests/test_toolchain_latest.py b/tools/tests/test_toolchain_latest.py
+new file mode 100644
+index 00000000..fabf5fd4
+--- /dev/null
++++ b/tools/tests/test_toolchain_latest.py
+@@ -0,0 +1,113 @@
++"""latest/ is a pointer to the versioned pack, never a second ~800 MB copy.
++
++Fake packs only: a bin/cmake file and retcomm-toolchain.json. Nothing runs.
++"""
++import json
++import os
++from pathlib import Path
++import sys
++import tempfile
++import unittest
++from unittest.mock import patch
++
++ROOT = Path(__file__).resolve().parents[2]
++sys.path[:0] = [str(ROOT / "tools")]
++import toolchain_pack as tp
++
++
++def make_pack(root: Path, version: str) -> Path:
++    (root / "bin").mkdir(parents=True)
++    (root / "bin" / tp.cmake_name()).write_bytes(b"fake cmake")
++    (root / "retcomm-toolchain.json").write_text(json.dumps({"version": version}), encoding="utf-8")
++    return root
++
++
++def no_symlinks(*_args, **_kwargs):
++    raise OSError("symlinks need Developer Mode")
++
++
++class LatestPointerTests(unittest.TestCase):
++    def setUp(self):
++        temp = tempfile.TemporaryDirectory()
++        self.addCleanup(temp.cleanup)
++        self.cache = Path(temp.name) / "cmake-clang-v1"
++        self.pack = make_pack(self.cache / "1.0.14", "1.0.14")
++        runs = patch.object(tp, "toolchain_bin_runs", lambda bin_dir, log=None: tp.bin_looks_usable(bin_dir))
++        runs.start()
++        self.addCleanup(runs.stop)
++
++    def assert_points_at_pack(self, latest: Path):
++        self.assertTrue(tp._is_dir_pointer(latest), "latest/ should be a pointer, not a copy")
++        self.assertEqual(tp.read_pack_version(latest), "1.0.14")
++        self.assertTrue((self.pack / "bin" / tp.cmake_name()).is_file(), "the pack itself must stay")
++
++    @unittest.skipUnless(sys.platform == "win32", "junctions are Windows-only")
++    def test_junction_not_copy_without_symlink_rights(self):
++        with patch.object(Path, "symlink_to", no_symlinks):
++            latest = tp._set_latest_pointer(self.cache, self.pack)
++        self.assertEqual(latest, self.cache / "latest")
++        self.assert_points_at_pack(latest)
++        # A second refresh leaves the pointer alone.
++        with patch.object(Path, "symlink_to", no_symlinks):
++            tp._set_latest_pointer(self.cache, self.pack)
++        self.assert_points_at_pack(latest)
++
++    @unittest.skipUnless(sys.platform == "win32", "junctions are Windows-only")
++    def test_new_version_replaces_the_pointer_and_keeps_both_packs(self):
++        with patch.object(Path, "symlink_to", no_symlinks):
++            tp._set_latest_pointer(self.cache, self.pack)
++            newer = make_pack(self.cache / "1.0.15", "1.0.15")
++            latest = tp._set_latest_pointer(self.cache, newer)
++        self.assertTrue(tp._is_dir_pointer(latest))
++        self.assertEqual(tp.read_pack_version(latest), "1.0.15")
++        self.assertTrue((self.pack / "bin" / tp.cmake_name()).is_file(), "removing the old pointer kept its target")
++
++    @unittest.skipUnless(sys.platform == "win32", "junctions are Windows-only")
++    def test_existing_copy_becomes_a_pointer(self):
++        latest = make_pack(self.cache / "latest", "1.0.14")
++        (latest / "bin" / "only-in-copy.txt").write_text("x")
++        self.assertTrue(tp.dedupe_latest_copy(self.cache))
++        self.assert_points_at_pack(latest)
++        self.assertFalse((latest / "bin" / "only-in-copy.txt").exists())
++        self.assertEqual([p.name for p in self.cache.iterdir() if p.name.startswith(".")], [])
++        self.assertFalse(tp.dedupe_latest_copy(self.cache), "nothing left to do the second time")
++
++    def test_copy_of_another_version_is_kept(self):
++        latest = make_pack(self.cache / "latest", "1.0.13")
++        self.assertFalse(tp.dedupe_latest_copy(self.cache))
++        self.assertFalse(tp._is_dir_pointer(latest))
++        self.assertEqual(tp.read_pack_version(latest), "1.0.13")
++
++    def test_copy_in_use_is_left_alone(self):
++        latest = make_pack(self.cache / "latest", "1.0.14")
++
++        def busy(*_args, **_kwargs):
++            raise PermissionError("a file inside is open")
++
++        with patch.object(Path, "rename", busy):
++            self.assertFalse(tp.dedupe_latest_copy(self.cache))
++        self.assertFalse(tp._is_dir_pointer(latest))
++        self.assertTrue((latest / "bin" / tp.cmake_name()).is_file())
++
++    @unittest.skipUnless(sys.platform == "win32", "junctions are Windows-only")
++    def test_removing_a_pointer_never_empties_its_target(self):
++        link = self.cache / "latest"
++        self.assertEqual(tp._make_dir_pointer(link, self.pack, allow_copy=False) in ("symlink", "junction"), True)
++        tp._remove_pointer_or_tree(link)
++        self.assertFalse(os.path.lexists(link))
++        self.assertTrue((self.pack / "bin" / tp.cmake_name()).is_file())
++
++    @unittest.skipUnless(sys.platform == "win32", "junctions are Windows-only")
++    def test_broken_pointer_is_healed_without_touching_packs(self):
++        link = self.cache / "latest"
++        with patch.object(Path, "symlink_to", no_symlinks):
++            tp._make_dir_pointer(link, self.pack, allow_copy=False)
++        with patch.object(tp, "shared_cache_roots", lambda: [self.cache]), \
++                patch.object(tp, "toolchain_bin_runs", lambda bin_dir, log=None: False):
++            tp.heal_broken_toolchain_pointers()
++        self.assertFalse(os.path.lexists(link), "a broken pointer is removed (rmtree used to refuse a junction)")
++        self.assertTrue((self.pack / "bin" / tp.cmake_name()).is_file())
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/tools/tests/test_toolchain_launcher.py b/tools/tests/test_toolchain_launcher.py
+new file mode 100644
+index 00000000..58a24645
+--- /dev/null
++++ b/tools/tests/test_toolchain_launcher.py
+@@ -0,0 +1,91 @@
++"""Under RecompLauncher (RECOMPLAUNCHER=1) the compiler pack stays in the game's data folder.
++
++The launcher's rules (recomplauncher.com/sdk-files/guide.md): write only under {install} and {data},
++caches in {data}/cache, never update yourself. Fake packs only: nothing runs, no user PATH is touched
++(the functions that would are replaced with ones that fail the test).
++"""
++import json
++import os
++from pathlib import Path
++import sys
++import tempfile
++import unittest
++from unittest.mock import patch
++
++ROOT = Path(__file__).resolve().parents[2]
++sys.path[:0] = [str(ROOT / "tools")]
++import toolchain_pack as tp
++
++
++def make_pack(root: Path, version: str) -> Path:
++    (root / "bin").mkdir(parents=True)
++    (root / "bin" / tp.cmake_name()).write_bytes(b"fake cmake")
++    (root / "retcomm-toolchain.json").write_text(json.dumps({"version": version}), encoding="utf-8")
++    return root
++
++
++def must_not_run(*_args, **_kwargs):
++    raise AssertionError("writes outside the launcher's folders")
++
++
++class LauncherDirsTests(unittest.TestCase):
++    def setUp(self):
++        temp = tempfile.TemporaryDirectory()
++        self.addCleanup(temp.cleanup)
++        self.tmp = Path(temp.name)
++        self.data = self.tmp / "install" / "recompdata"
++        env = {k: v for k, v in os.environ.items()
++               if not k.upper().startswith(("RETCOMM_", "RECOMPLAUNCHER"))
++               and k.upper() not in ("PSXRECOMP_TOOLCHAIN_DIR", "TOOLCHAIN_DIR", "BPE_TOOLCHAIN_DIR")}
++        env.update(RECOMPLAUNCHER="1", RECOMPLAUNCHER_DATA=str(self.data),
++                   RETCOMM_TOOLCHAIN_DIR=str(self.tmp / "elsewhere"))
++        envpatch = patch.dict(os.environ, env, clear=True)
++        envpatch.start()
++        self.addCleanup(envpatch.stop)
++
++    def test_caches_go_in_the_data_folder(self):
++        tp.apply_launcher_dirs()
++        cache = self.data / "cache"
++        self.assertEqual(Path(os.environ["RETCOMM_DATA_HOME"]), cache / "retcomm")
++        self.assertEqual(Path(os.environ["RETCOMM_TOOLCHAIN_CACHE"]),
++                         cache / "retcomm" / "toolchains" / tp.PACK_ID)
++        self.assertEqual(os.environ.get("RETCOMM_TOOLCHAIN_SKIP_UPDATE"), "1")
++        self.assertNotIn("RETCOMM_TOOLCHAIN_DIR", os.environ, "a pack outside the data folder is ignored")
++        for root in tp.shared_cache_roots():
++            self.assertTrue(Path(root).is_relative_to(cache), f"{root} is outside {cache}")
++        self.assertEqual(tp.retcomm_data_homes(), [cache / "retcomm"])
++
++    def test_install_folder_without_data_variable(self):
++        del os.environ["RECOMPLAUNCHER_DATA"]
++        tp.apply_launcher_dirs(self.tmp / "install")
++        self.assertEqual(Path(os.environ["RETCOMM_DATA_HOME"]), self.data / "cache" / "retcomm")
++
++    def test_an_explicit_cache_still_wins(self):
++        os.environ["RETCOMM_DATA_HOME"] = str(self.tmp / "mine")
++        tp.apply_launcher_dirs()
++        self.assertEqual(Path(os.environ["RETCOMM_DATA_HOME"]), self.tmp / "mine")
++        self.assertEqual(Path(os.environ["RETCOMM_TOOLCHAIN_CACHE"]),
++                         self.tmp / "mine" / "toolchains" / tp.PACK_ID)
++
++    def test_register_touches_no_user_path_and_makes_no_pointer(self):
++        tp.apply_launcher_dirs()
++        cache = Path(os.environ["RETCOMM_TOOLCHAIN_CACHE"])
++        pack = make_pack(cache / "1.0.14", "1.0.14")
++        with patch.object(tp, "_set_latest_pointer", must_not_run), \
++             patch.object(tp, "dedupe_latest_copy", must_not_run), \
++             patch.object(tp, "_register_user_path_windows", must_not_run), \
++             patch.object(tp, "_register_user_path_unix", must_not_run):
++            got = tp.register_toolchain_user_env(pack)
++        self.assertEqual(got, pack)
++        self.assertFalse((cache / "latest").exists(), "no latest/ pointer under the launcher")
++        self.assertIn(str(pack / "bin"), os.environ["PATH"].split(os.pathsep), "this run's PATH only")
++
++    def test_off_without_the_launcher(self):
++        del os.environ["RECOMPLAUNCHER"]
++        tp.apply_launcher_dirs(self.tmp / "install")
++        self.assertNotIn("RETCOMM_DATA_HOME", os.environ)
++        self.assertFalse(tp.launcher_managed())
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/tools/toolchain_pack.py b/tools/toolchain_pack.py
+index c2938cab..e8525a88 100644
+--- a/tools/toolchain_pack.py
++++ b/tools/toolchain_pack.py
+@@ -8,6 +8,9 @@ Shared cache matches Retro / retcomm-toolchains install.sh:
+ 
+ Overrides: RETCOMM_TOOLCHAIN_CACHE, RETCOMM_DATA_HOME, RETCOMM_TOOLCHAIN_DIR.
+ Legacy …/psxrecomp/toolchains/… is still searched and migrated on ensure.
++
++Under RecompLauncher (RECOMPLAUNCHER=1) everything stays in the game's data
++folder: see launcher_managed() / apply_launcher_dirs().
+ """
+ 
+ from __future__ import annotations
+@@ -17,6 +20,7 @@ import os
+ import platform
+ import re
+ import shutil
++import stat
+ import subprocess
+ import sys
+ import tempfile
+@@ -133,10 +137,7 @@ def prune_old_toolchain_tags(keep_pack: Path, log=None) -> int:
+         if log:
+             log(f"Removing old toolchain install: {child}")
+         try:
+-            if child.is_symlink() or child.is_file():
+-                child.unlink(missing_ok=True)
+-            else:
+-                shutil.rmtree(child, ignore_errors=True)
++            _remove_pointer_or_tree(child)
+             removed += 1
+         except OSError as exc:
+             if log:
+@@ -165,12 +166,7 @@ def heal_broken_toolchain_pointers(log=None) -> None:
+         if log:
+             log(f"Removing broken toolchain pointer: {latest}")
+         try:
+-            if latest.is_symlink() or latest.is_file():
+-                latest.unlink(missing_ok=True)
+-            elif latest.is_dir():
+-                shutil.rmtree(latest, ignore_errors=True)
+-            else:
+-                latest.unlink(missing_ok=True)
++            _remove_pointer_or_tree(latest)
+         except OSError as exc:
+             if log:
+                 log(f"Could not remove broken toolchain pointer: {exc}")
+@@ -211,13 +207,70 @@ def resolve_embedded_bin(project_root: Path) -> Optional[Path]:
+     return None
+ 
+ 
++# ---- RecompLauncher (recomplauncher.com) ------------------------------------
++# RecompLauncher sets RECOMPLAUNCHER=1 for the game and its setup step. Its
++# standard allows writes only inside the game's folder and its data folder
++# (RECOMPLAUNCHER_DATA, else <project>/recompdata), no change to the user's
++# PATH, registry or shell profiles, and no update checks. So while it is set
++# (same rules as host/psxrecomp_codegen_host.c):
++#   - the pack lives in <data>/cache/retcomm/toolchains/cmake-clang-v1 (an
++#     explicit RETCOMM_DATA_HOME or RETCOMM_TOOLCHAIN_CACHE still wins);
++#   - no other cache is searched or migrated, and a RETCOMM_TOOLCHAIN_DIR-style
++#     variable from an earlier setup counts only if it points inside it;
++#   - no latest/ pointer and no user PATH / profile registration.
++_TOOLCHAIN_DIR_KEYS = ("RETCOMM_TOOLCHAIN_DIR", "PSXRECOMP_TOOLCHAIN_DIR",
++                       "TOOLCHAIN_DIR", "BPE_TOOLCHAIN_DIR")
++
++
++def launcher_managed() -> bool:
++    v = (os.environ.get("RECOMPLAUNCHER") or "").strip()
++    return bool(v) and v != "0"
++
++
++def apply_launcher_dirs(project_root: Optional[Path] = None) -> None:
++    """Point the caches into RecompLauncher's data folder (no-op otherwise)."""
++    if not launcher_managed():
++        return
++    data_raw = (os.environ.get("RECOMPLAUNCHER_DATA") or "").strip()
++    if data_raw:
++        data = Path(data_raw)
++    elif project_root is not None:
++        data = Path(project_root) / "recompdata"
++    else:
++        return
++    cache = data / "cache"
++    if not (os.environ.get("RETCOMM_DATA_HOME") or "").strip():
++        os.environ["RETCOMM_DATA_HOME"] = str(cache / "retcomm")
++    if not (os.environ.get("RETCOMM_TOOLCHAIN_CACHE") or "").strip():
++        os.environ["RETCOMM_TOOLCHAIN_CACHE"] = str(
++            Path(os.environ["RETCOMM_DATA_HOME"]) / "toolchains" / PACK_ID)
++    os.environ["RETCOMM_TOOLCHAIN_SKIP_UPDATE"] = "1"
++    for key in _TOOLCHAIN_DIR_KEYS:
++        raw = os.environ.get(key)
++        if raw and not _inside_launcher_cache(Path(raw)):
++            os.environ.pop(key, None)
++
++
++def _inside_launcher_cache(path: Path) -> bool:
++    cache = (os.environ.get("RETCOMM_TOOLCHAIN_CACHE") or "").strip()
++    if not cache:
++        return False
++    try:
++        path.expanduser().resolve().relative_to(Path(cache).expanduser().resolve())
++        return True
++    except (OSError, ValueError):
++        return False
++
++
+ def env_toolchain_roots() -> list[Path]:
+     out: list[Path] = []
+-    for key in ("RETCOMM_TOOLCHAIN_DIR", "PSXRECOMP_TOOLCHAIN_DIR", "TOOLCHAIN_DIR",
+-                "BPE_TOOLCHAIN_DIR"):
++    for key in _TOOLCHAIN_DIR_KEYS:
+         raw = os.environ.get(key)
+         if raw:
+-            out.append(Path(raw).expanduser())
++            p = Path(raw).expanduser()
++            if launcher_managed() and not _inside_launcher_cache(p):
++                continue
++            out.append(p)
+     return out
+ 
+ 
+@@ -241,6 +294,8 @@ def retcomm_data_homes() -> list[Path]:
+     env = (os.environ.get("RETCOMM_DATA_HOME") or "").strip()
+     if env:
+         homes.append(Path(env).expanduser())
++    if launcher_managed():
++        return homes  # RecompLauncher: the data folder's cache only
+     xdg = (os.environ.get("XDG_DATA_HOME") or "").strip()
+     if xdg:
+         homes.append(Path(xdg).expanduser() / "retcomm")
+@@ -269,6 +324,8 @@ def shared_cache_roots() -> list[Path]:
+         roots.append(Path(cache).expanduser())
+     for data in retcomm_data_homes():
+         roots.append(data / "toolchains" / PACK_ID)
++    if launcher_managed():
++        return _dedupe_paths(roots)  # RecompLauncher: no legacy roots
+     # Legacy psxrecomp mirrors beside each retcomm root's parent share.
+     for data in retcomm_data_homes():
+         parent = data.parent  # …/share or LOCALAPPDATA
+@@ -397,6 +454,8 @@ def _best_pack_under(base: Path, min_version: str = "") -> Optional[Path]:
+ 
+ def migrate_legacy_psxrecomp_cache(log=None) -> None:
+     """Copy legacy psxrecomp cache into retcomm when retcomm has no usable pack."""
++    if launcher_managed():
++        return  # RecompLauncher: never touches the shared caches
+     retcomm = next((r for r in shared_cache_roots() if "retcomm" in r.parts), None)
+     legacy = next((r for r in shared_cache_roots() if "psxrecomp" in r.parts), None)
+     if retcomm is None or legacy is None or not legacy.is_dir():
+@@ -652,8 +711,121 @@ def _is_under(child: Path, parent: Path) -> bool:
+         return c == p or c.startswith(p + sep)
+ 
+ 
++def _is_dir_pointer(path: Path) -> bool:
++    """True for a symlink or a Windows directory junction: a pointer, not a tree.
++
++    Path.is_symlink() is False for a junction, and shutil.rmtree() refuses one,
++    so code that removes ``latest`` has to tell the two apart itself.
++    """
++    try:
++        if path.is_symlink():
++            return True
++        st = os.lstat(path)
++    except OSError:
++        return False
++    reparse = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
++    mount_point = getattr(stat, "IO_REPARSE_TAG_MOUNT_POINT", 0xA0000003)
++    return bool(getattr(st, "st_file_attributes", 0) & reparse) and (
++        getattr(st, "st_reparse_tag", 0) == mount_point
++    )
++
++
++def _remove_pointer_or_tree(path: Path) -> None:
++    """Remove *path*. A pointer is removed as a pointer, never what it points at."""
++    if _is_dir_pointer(path):
++        try:
++            os.rmdir(path)  # a junction or directory symlink: only the link goes
++        except OSError:
++            os.unlink(path)
++    elif path.is_dir():
++        shutil.rmtree(path, ignore_errors=True)
++    elif path.exists():
++        path.unlink(missing_ok=True)
++
++
++def _make_dir_pointer(link: Path, target: Path, *, allow_copy: bool = True) -> str:
++    """Point *link* at the directory *target*. Returns how: symlink, junction or copy.
++
++    A symlink needs Developer Mode or admin rights on Windows, which most
++    players don't have; a directory junction needs neither. Copying is the
++    last resort: it stores the whole pack (about 800 MB) a second time.
++    """
++    try:
++        link.symlink_to(target, target_is_directory=True)
++        return "symlink"
++    except OSError:
++        pass
++    if sys_platform_is_windows():
++        try:
++            import _winapi
++
++            _winapi.CreateJunction(str(Path(target).resolve()), str(link))
++            if (link / "bin").is_dir():
++                return "junction"
++            _remove_pointer_or_tree(link)
++        except (ImportError, AttributeError, OSError):
++            pass
++    if not allow_copy:
++        raise OSError(f"cannot point {link} at {target} without copying it")
++    shutil.copytree(target, link)
++    return "copy"
++
++
++def dedupe_latest_copy(cache_root: Path, log=None) -> bool:
++    """Turn a ``latest/`` that is a full copy of a versioned pack into a pointer.
++
++    Earlier setups copied the pack into ``latest/`` when a symlink was not
++    allowed, so the same pack sat on disk twice. When a versioned sibling holds
++    the same version and runs, ``latest/`` is moved aside first (Windows refuses
++    while anything inside is in use, and then nothing changes), the pointer is
++    made, and only then is the copy deleted. Returns True if the copy went.
++    """
++    latest = cache_root / "latest"
++    try:
++        for old in cache_root.glob(".latest-copy-*"):
++            shutil.rmtree(old, ignore_errors=True)
++    except OSError:
++        pass
++    if not latest.is_dir() or _is_dir_pointer(latest):
++        return False
++    have = read_pack_version(unwrap_pack_root(latest))
++    if not have:
++        return False
++    try:
++        children = sorted(cache_root.iterdir())
++    except OSError:
++        return False
++    for child in children:
++        if child.name.startswith(".") or child.name == "latest":
++            continue
++        if _is_dir_pointer(child) or not child.is_dir():
++            continue
++        root = unwrap_pack_root(child)
++        if read_pack_version(root) != have or not pack_root_looks_usable(root):
++            continue
++        if not toolchain_bin_runs(root / "bin"):
++            continue
++        aside = cache_root / f".latest-copy-{os.getpid()}"
++        try:
++            latest.rename(aside)
++        except OSError as exc:
++            if log:
++                log(f"Toolchain copy in use, left for next time: {exc}")
++            return False
++        try:
++            how = _make_dir_pointer(latest, root, allow_copy=False)
++        except OSError:
++            aside.rename(latest)
++            return False
++        shutil.rmtree(aside, ignore_errors=True)
++        if log:
++            log(f"Replaced the toolchain copy in {latest} with a {how} to {root}")
++        return True
++    return False
++
++
+ def _set_latest_pointer(cache_root: Path, pack_root: Path) -> Path:
+-    """Ensure cache_root/latest points at *pack_root* (symlink, else copy).
++    """Ensure cache_root/latest points at *pack_root* (symlink, junction, else copy).
+ 
+     The C setup host unpacks cmake-clang-v1 *into* ``…/latest`` as a real
+     directory. Do not delete that tree to create a self-pointer (WinError 3).
+@@ -670,15 +842,9 @@ def _set_latest_pointer(cache_root: Path, pack_root: Path) -> Path:
+             unwrap_pack_root(latest)
+         ) else root
+ 
+-    if latest.exists() or latest.is_symlink():
+-        if latest.is_dir() and not latest.is_symlink():
+-            shutil.rmtree(latest, ignore_errors=True)
+-        else:
+-            latest.unlink(missing_ok=True)
+-    try:
+-        latest.symlink_to(root, target_is_directory=True)
+-    except OSError:
+-        shutil.copytree(root, latest)
++    if latest.exists() or _is_dir_pointer(latest):
++        _remove_pointer_or_tree(latest)
++    _make_dir_pointer(latest, root)
+     return latest
+ 
+ 
+@@ -782,8 +948,20 @@ def register_toolchain_user_env(pack_root: Path, log=None) -> Path:
+     root = unwrap_pack_root(pack_root)
+     if not pack_root_looks_usable(root):
+         raise RuntimeError(f"toolchain pack unusable for PATH register: {pack_root}")
++    if launcher_managed():
++        # RecompLauncher: this session only -- no latest/ pointer (a full copy
++        # where symlinks need admin), no user PATH, registry or shell profile.
++        activate_toolchain_bin(root / "bin", log=None)
++        if log:
++            log(f"Using toolchain {root / 'bin'} (RecompLauncher: PATH left alone)")
++        return root
+     cache_root = preferred_install_root()
+     cache_root.mkdir(parents=True, exist_ok=True)
++    try:
++        dedupe_latest_copy(cache_root, log=log)
++    except OSError as exc:
++        if log:
++            log(f"Could not replace the toolchain copy: {exc}")
+     try:
+         latest = _set_latest_pointer(cache_root, root)
+     except OSError as exc:

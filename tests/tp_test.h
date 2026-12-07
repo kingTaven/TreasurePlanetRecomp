@@ -38,6 +38,12 @@ void fake_shift(int down);
 void fake_set_exe_dir(const char *dir);                 /* where the blobs are (with a trailing separator) */
 void fake_disc(unsigned events);                        /* CD-ROM interrupts for the next tp_disc_events() */
 void fake_advance(double seconds);                      /* move the clock on */
+void fake_report_wanted(int on);                        /* crash reports on (they are off in the tests) */
+void fake_fatal(const char *reason);                    /* the framework's fatal stop (NULL: none) */
+void fake_alive_pid(unsigned pid);                      /* a process id that is still running */
+int  fake_report_asks(const char **text);               /* crash messages shown so far, and the last one's text */
+int  fake_quit_requests(void);                         /* times the game was asked to stop (tp_request_quit) */
+const char *fake_test_crash(void);                      /* the TP_TEST_CRASH kind asked for so far ("" = none) */
 
 /* helpers */
 int  tt_file_exists(const char *relpath);
@@ -57,5 +63,7 @@ void test_levelsel(void);
 void test_customlevels(void);
 void test_crash(void);
 void test_render(void);
+void test_report(void);
+void test_title(void);
 
 #endif

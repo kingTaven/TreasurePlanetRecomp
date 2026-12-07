@@ -27,6 +27,7 @@ typedef enum {
     TPL_WATCH,     /* tpwatch level changes and load times, game state, regions, disc */
     TPL_CONSOLE,   /* tpcon   the console itself */
     TPL_LEVELSEL,  /* tplvl   Level Select in the pause menu */
+    TPL_REPORT,    /* tprep   crash reports: the run's log, the last run's end, the kernel watch */
     TPL_COUNT
 } tp_log_cat;
 
