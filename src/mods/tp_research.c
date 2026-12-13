@@ -17,12 +17,17 @@ static int rs_on = 0;
 int tp_research_on(void) { return rs_on; }
 void tp_research_activate(void) { rs_on = 1; tp_log(TPL_RESEARCH, "research tools on (F5 RAM snapshot, F8 VRAM dump)"); }
 
+/* research/disc/ in the working folder (the game folder; the project folder in a dev build), where every snapshot
+ * goes: made when it isn't there. A release has no such folder, so every snapshot failed there. */
+static void rs_make_dir(void) { if (tp_make_dir("research")) tp_make_dir("research/disc"); }
+
 /* ------------------------------------------------------------ F5: RAM snapshot --
  * Numbered on from the snapshots already there, so a new session never overwrites them. */
 static void tp_rs_ram_snapshot(void) {
     static tp_edge f5;
     static int n = -1;
     if (!tp_key_pressed(TP_KEY_F5, &f5)) return;
+    rs_make_dir();
     char path[64], label[48];
     if (n < 0)
         for (n = 0;; ++n) {
@@ -32,7 +37,7 @@ static void tp_rs_ram_snapshot(void) {
             fclose(f);
         }
     snprintf(path, sizeof path, "research/disc/ram_%02d.bin", n);
-    if (!tp_dump_guest(path, 0x80000000u, 0x80200000u)) { tp_note(3000, "RAM snapshot failed (run from the project folder)"); return; }
+    if (!tp_dump_guest(path, 0x80000000u, 0x80200000u)) { tp_note(3000, "RAM snapshot failed: could not write %s", path); return; }
     const uint32_t slot = tp_r32(TP_LEVEL_CUR);
     tp_log(TPL_RESEARCH, "RAM snapshot %s (%s, slot %d)", path, tp_level_label(slot, label, sizeof label), (int)(int32_t)slot);
     tp_note(3000, "RAM snapshot %02d saved: %s", n, label);
@@ -49,9 +54,10 @@ void tp_research_hook(void) {
     rs_vram_req = 0;
     static int n = 0;
     char path[64];
+    rs_make_dir();
     snprintf(path, sizeof path, "research/disc/vram_%02d.bin", n++);
     FILE *f = tp_fopen(path, "wb");
-    if (!f) { tp_note(2000, "VRAM dump failed (run from the project folder)"); return; }
+    if (!f) { tp_note(2000, "VRAM dump failed: could not write %s", path); return; }
     tp_w32(TP_GPU_GP0, TP_GP0_COPY_FROM_VRAM);
     tp_w32(TP_GPU_GP0, 0u);                                     /* from x 0, y 0 */
     tp_w32(TP_GPU_GP0, (512u << 16) | 1024u);                   /* 1024 x 512 */
@@ -166,6 +172,7 @@ static void tp_rs_level_report(void) {
     const tp_char_state *c = tp_char();
     if (pend_model && model == pend_model && !c->on && tp_r32(TP_GAME_STATE) == TP_STATE_PLAY) {
         char path[80];
+        rs_make_dir();
         snprintf(path, sizeof path, "research/disc/player_L%02u_%08X.bin", level, model);
         FILE *f = tp_fopen(path, "rb");
         if (f) fclose(f);

@@ -43,7 +43,8 @@ static unsigned logged(const char *text) {      /* how many of the last few log 
 /* game.toml's bigpoly-* patches: each lui and the addiu after it on the same register load the list's
  * address. Paired by register, not by place: the split pass has a load between its two. Each pair
  * must have loaded the game's own list (expected) and now load ours. The Spaceport Race garbage came
- * from having none while the widescreen culling patches let far more big polygons through. */
+ * from having none while the old widescreen patches (no side culling) let far more big polygons
+ * through; the game now culls at the live edges (test_cull.c), and 16:9 still draws more than 4:3. */
 static uint32_t base_of(uint32_t lui, uint32_t addiu) {
     return ((lui & 0xFFFFu) << 16) + (uint32_t)(int32_t)(int16_t)(addiu & 0xFFFFu);
 }
@@ -58,11 +59,11 @@ static void test_bigpoly_patches(void) {
     FILE *f = fopen(path, "r");
     if (!f) { tt_skip("game.toml"); return; }
     struct { uint32_t addr, expected, replacement; int used; } p[16];
-    int n = 0, widescreen = 0, is_big = 0;
+    int n = 0, is_big = 0;
     while (fgets(line, sizeof line, f)) {
         if (line[0] == '[') { is_big = 0; continue; }
         char v[64];
-        if (sscanf(line, " id = \"%63[^\"]\"", v) == 1) { is_big = strncmp(v, "bigpoly-", 8) == 0; widescreen += strncmp(v, "ws-", 3) == 0; }
+        if (sscanf(line, " id = \"%63[^\"]\"", v) == 1) is_big = strncmp(v, "bigpoly-", 8) == 0;
         if (!is_big || n >= 16) continue;
         if (sscanf(line, " address = \"%63[^\"]\"", v) == 1) p[n].addr = (uint32_t)strtoul(v, NULL, 16);
         else if (sscanf(line, " expected = \"%63[^\"]\"", v) == 1) p[n].expected = (uint32_t)strtoul(v, NULL, 16);
@@ -86,8 +87,8 @@ static void test_bigpoly_patches(void) {
               "%08X/%08X: the list goes to %08X, not %08X", p[i].addr, p[j].addr, TP_BIGPOLY_LIST, now);
     }
     for (int i = 0; i < n; ++i) CHECK(p[i].used, "%08X: a bigpoly-* patch in no lui/addiu pair", p[i].addr);
-    CHECK(pairs == 4 || !widescreen, "the %d widescreen culling patches let more big polygons through than the game's list holds: "
-          "all 4 of its references must move (found %d)", widescreen, pairs);
+    CHECK(pairs == 4, "all 4 of the list's references move (found %d): 16:9 draws more than 4:3, and the game's 256 "
+          "entries have no bounds check", pairs);
 }
 
 void test_render(void) {

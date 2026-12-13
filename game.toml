@@ -28,6 +28,18 @@ known_sha1 = [
 known_crc32 = [
   "89d392e1",
 ]
+# The game's other discs (Redump names), so the setup can say which one a player picked.
+# Only the USA disc above works for now.
+other_releases = [
+  "SCES-03937 = Disney's Treasure Planet (Europe)",
+  "SCES-03938 = Disney La Planete au Tresor (France)",
+  "SCES-03939 = Disneys Der Schatzplanet (Germany)",
+  "SCES-03940 = Disney Il Pianeta del Tesoro (Italy)",
+  "SCES-03941 = Disney El Planeta del Tesoro (Spain)",
+  "SCES-03942 = Disney's Piratenplaneet - De Schat van Kapitein Flint (Netherlands)",
+  "SCES-03943 = Disneys Skattkammarplaneten (Sweden)",
+  "SCES-03944 = Disneys Skatteplaneten (Denmark)",
+]
 
 [recompiler]
 seeds = "seeds/ghidra_funcs.txt"
@@ -57,6 +69,9 @@ auto_ui_squash  = true
 
 [widescreen.cull]
 auto_screen_x = true
+vxrange_sites = ["0x80062CBC",   # world_polys_draw's far-vertex x test (see the margin sites below)
+                 "0x80066968", "0x80066994", "0x800669C0",   # FUN_80066844's vertex x tests
+                 "0x80066DD4", "0x80066E00", "0x80066E2C"]   # FUN_80066CA4's vertex x tests
 
 [controller]
 default_mode = "digital"
@@ -69,168 +84,284 @@ require_cue = true
 required_tracks = 1
 required_disc_fp = "db6d6e6eb9d6dcb8b107cf8a91edc15bf30003a7a8f3f77fb9e24756764a1545"
 
-# --- Widescreen: build-time patches (outcode left/right bits off; 2x object/sector cone) ---
+# --- Widescreen: the game culls at the live screen edges (4:3 or 16:9) ---
+# The renderer's outcode tests (hand-written assembly) branch on the sign of a screen x
+# shifted left 16: `sll at,sxy,16; bgtz at` is the left edge (x <= 0) and `sub at,at,t9;
+# bltz at`, t9 = 512 << 16, the right one (x >= 512). Each margin site below runs its
+# instruction as the game wrote it and then adds k * m, m being the live widescreen margin
+# (psx_ws_x_margin: 0 at 4:3, 85 at 16:9): +65536 moves the left edge to -m, -131072 the
+# right edge to 512 + m. At 4:3 the game's own culling runs unchanged, and the edges follow
+# the Widescreen option while the game runs. Up to 0.1.2, 23 ws-* patches nopped the side
+# bits instead, so the game never culled at the sides, at 4:3 too: slower races and a
+# flooded big-polygon list (up to 298 entries in the Spaceport Race). tests/test_cull.c runs
+# every site's code from the EXE at margins 0 and 85.
+
+# world_polys_draw, near-camera vertices (one per vertex)
+[[widescreen.cull.margin]]
+address  = "0x80062C68"
+expected = "0x00120C00"
+add      = 65536
+note     = "sll at,s2,16: left edge -m"
+
+[[widescreen.cull.margin]]
+address  = "0x80062C74"
+expected = "0x00390822"
+add      = -131072
+note     = "sub at,at,t9: right edge 512+m"
+
+# world_polys_draw, far vertices (SZ > 512): `andi at,s2,0xFE00; beqz at` (x in 0..511) becomes
+# `sltiu at,s2,0x200; bnez at`, the same test, which vxrange_sites (0x80062CBC, [widescreen.cull]
+# above) widens to -m .. 511+m; an outside vertex keeps both side bits, as in the game.
+[[recompiler.patch]]
+id          = "wscull-80062cbc"
+address     = "0x80062CBC"
+expected    = "0x3241FE00"
+replacement = "0x2E410200"
+note        = "Widescreen culling: andi at,s2,0xFE00 -> sltiu at,s2,0x200 (a vxrange site: x in -m..511+m)"
 
 [[recompiler.patch]]
-id          = "ws-80062c78"
-address     = "0x80062C78"
-expected    = "0x35EF0004"
-replacement = "0x00000000"
-note        = "Widescreen: stop 4:3 horizontal culling (draw-only)"
+id          = "wscull-80062cc4"
+address     = "0x80062CC4"
+expected    = "0x10200002"
+replacement = "0x14200002"
+note        = "Widescreen culling: beqz at -> bnez at (at is now 1 inside)"
+
+# world_polys_draw, the clip queue's four vertex loops (t4 = 512 << 16)
+[[widescreen.cull.margin]]
+address  = "0x80063914"
+expected = "0x000D0C00"
+add      = 65536
+note     = "sll at,t5,16: left edge -m"
+
+[[widescreen.cull.margin]]
+address  = "0x80063920"
+expected = "0x002C0822"
+add      = -131072
+note     = "sub at,at,t4: right edge 512+m"
+
+[[widescreen.cull.margin]]
+address  = "0x800642BC"
+expected = "0x000D0C00"
+add      = 65536
+note     = "sll at,t5,16: left edge -m"
+
+[[widescreen.cull.margin]]
+address  = "0x800642C8"
+expected = "0x002C0822"
+add      = -131072
+note     = "sub at,at,t4: right edge 512+m"
+
+[[widescreen.cull.margin]]
+address  = "0x80064E10"
+expected = "0x000D0C00"
+add      = 65536
+note     = "sll at,t5,16: left edge -m"
+
+[[widescreen.cull.margin]]
+address  = "0x80064E1C"
+expected = "0x002C0822"
+add      = -131072
+note     = "sub at,at,t4: right edge 512+m"
+
+[[widescreen.cull.margin]]
+address  = "0x80065E40"
+expected = "0x000D0C00"
+add      = 65536
+note     = "sll at,t5,16: left edge -m"
+
+[[widescreen.cull.margin]]
+address  = "0x80065E4C"
+expected = "0x002C0822"
+add      = -131072
+note     = "sub at,at,t4: right edge 512+m"
+
+# world_polys_draw, the split pass's two vertex loops (s4 = 512 << 16; s2 is reloaded each vertex)
+[[widescreen.cull.margin]]
+address  = "0x80066474"
+expected = "0x00129400"
+add      = 65536
+note     = "sll s2,s2,16: left edge -m"
+
+[[widescreen.cull.margin]]
+address  = "0x80066480"
+expected = "0x02540822"
+add      = -131072
+note     = "sub at,s2,s4: right edge 512+m"
+
+[[widescreen.cull.margin]]
+address  = "0x800667C0"
+expected = "0x00129400"
+add      = 65536
+note     = "sll s2,s2,16: left edge -m"
+
+[[widescreen.cull.margin]]
+address  = "0x800667CC"
+expected = "0x02540822"
+add      = -131072
+note     = "sub at,s2,s4: right edge 512+m"
+
+# 0x8009398C, vertex triples (t9 = 512 << 16)
+[[widescreen.cull.margin]]
+address  = "0x80093A7C"
+expected = "0x00110C00"
+add      = 65536
+note     = "sll at,s1,16: left edge -m"
+
+[[widescreen.cull.margin]]
+address  = "0x80093A88"
+expected = "0x00390822"
+add      = -131072
+note     = "sub at,at,t9: right edge 512+m"
+
+[[widescreen.cull.margin]]
+address  = "0x80093ABC"
+expected = "0x00120C00"
+add      = 65536
+note     = "sll at,s2,16: left edge -m"
+
+[[widescreen.cull.margin]]
+address  = "0x80093AC8"
+expected = "0x00390822"
+add      = -131072
+note     = "sub at,at,t9: right edge 512+m"
+
+[[widescreen.cull.margin]]
+address  = "0x80093AFC"
+expected = "0x00130C00"
+add      = 65536
+note     = "sll at,s3,16: left edge -m"
+
+[[widescreen.cull.margin]]
+address  = "0x80093B08"
+expected = "0x00390822"
+add      = -131072
+note     = "sub at,at,t9: right edge 512+m"
+
+# 0x8001A384, the sector cone (|x| - r > z + r culls a sector group or a sector): |x| becomes
+# |x| * 256 / (256 + m), so the cone widens with the screen (half-width 256 at 4:3, 341 at 16:9).
+# A sector fully inside it is drawn without outcode tests, as the game does inside its own cone.
+[[widescreen.cull.margin]]
+address    = "0x8001A580"
+expected   = "0x00021403"
+half_width = 256
+note       = "sra v0,v0,16: a sector group's |x|"
+
+[[widescreen.cull.margin]]
+address    = "0x8001A724"
+expected   = "0x00023C03"
+half_width = 256
+note       = "sra a3,v0,16: a sector's |x|, also its fully-inside test"
+
+# The same 45-degree cone in the three object lists drawn after the level's polygons (0x8001AEC4
+# and draw_step): 0x8001A7EC (drawn by FUN_80066844) and 0x8001AA5C (drawn by FUN_80066CA4), whose
+# |x| also decides "fully inside, no outcodes", and 0x80093740 (drawn by FUN_8009398C, whose
+# outcode tests are the margin sites above). The old ws-* patches never widened these.
+[[widescreen.cull.margin]]
+address    = "0x8001A9A4"
+expected   = "0x00031C03"
+half_width = 256
+note       = "sra v1,v1,16: an object's |x| (list 0x800C0658), also its fully-inside test"
+
+[[widescreen.cull.margin]]
+address    = "0x8001AC18"
+expected   = "0x00031C03"
+half_width = 256
+note       = "sra v1,v1,16: an object's |x| (list 0x800C0698), also its fully-inside test"
+
+[[widescreen.cull.margin]]
+address    = "0x8009381C"
+expected   = "0x00021403"
+half_width = 256
+note       = "sra v0,v0,16: an object's |x| (list 0x800CDFB8)"
+
+# FUN_80066844 and FUN_80066CA4 give a vertex of an object that is not fully inside its outcode
+# with `andi at,sN,0xFE00; beqz at; ori v1,v1,2` (bit 2: x outside 0..511, either side; a polygon
+# whose three vertices all have it is skipped). As at 0x80062CBC: sltiu at,sN,0x200 (vxrange_sites
+# above, -m .. 511+m) and bnez. The andi is the delay slot of the y test's branch.
 
 [[recompiler.patch]]
-id          = "ws-80062c84"
-address     = "0x80062C84"
-expected    = "0x35EF0008"
-replacement = "0x00000000"
-note        = "Widescreen: stop 4:3 horizontal culling (draw-only)"
+id          = "wscull-80066968"
+address     = "0x80066968"
+expected    = "0x3221FE00"
+replacement = "0x2E210200"
+note        = "Widescreen culling: andi at,s1,0xFE00 -> sltiu at,s1,0x200 (a vxrange site: x in -m..511+m)"
 
 [[recompiler.patch]]
-id          = "ws-80062ccc"
-address     = "0x80062CCC"
-expected    = "0x35EF000C"
-replacement = "0x00000000"
-note        = "Widescreen: stop 4:3 horizontal culling (draw-only)"
+id          = "wscull-80066970"
+address     = "0x80066970"
+expected    = "0x10200002"
+replacement = "0x14200002"
+note        = "Widescreen culling: beqz at -> bnez at (at is now 1 inside)"
 
 [[recompiler.patch]]
-id          = "ws-80063924"
-address     = "0x80063924"
-expected    = "0x35CE0004"
-replacement = "0x00000000"
-note        = "Widescreen: stop 4:3 horizontal culling (draw-only)"
+id          = "wscull-80066994"
+address     = "0x80066994"
+expected    = "0x3241FE00"
+replacement = "0x2E410200"
+note        = "Widescreen culling: andi at,s2,0xFE00 -> sltiu at,s2,0x200 (a vxrange site: x in -m..511+m)"
 
 [[recompiler.patch]]
-id          = "ws-80063930"
-address     = "0x80063930"
-expected    = "0x35CE0008"
-replacement = "0x00000000"
-note        = "Widescreen: stop 4:3 horizontal culling (draw-only)"
+id          = "wscull-8006699c"
+address     = "0x8006699C"
+expected    = "0x10200002"
+replacement = "0x14200002"
+note        = "Widescreen culling: beqz at -> bnez at (at is now 1 inside)"
 
 [[recompiler.patch]]
-id          = "ws-800642cc"
-address     = "0x800642CC"
-expected    = "0x35CE0004"
-replacement = "0x00000000"
-note        = "Widescreen: stop 4:3 horizontal culling (draw-only)"
+id          = "wscull-800669c0"
+address     = "0x800669C0"
+expected    = "0x3261FE00"
+replacement = "0x2E610200"
+note        = "Widescreen culling: andi at,s3,0xFE00 -> sltiu at,s3,0x200 (a vxrange site: x in -m..511+m)"
 
 [[recompiler.patch]]
-id          = "ws-800642d8"
-address     = "0x800642D8"
-expected    = "0x35CE0008"
-replacement = "0x00000000"
-note        = "Widescreen: stop 4:3 horizontal culling (draw-only)"
+id          = "wscull-800669c8"
+address     = "0x800669C8"
+expected    = "0x10200002"
+replacement = "0x14200002"
+note        = "Widescreen culling: beqz at -> bnez at (at is now 1 inside)"
 
 [[recompiler.patch]]
-id          = "ws-80064e20"
-address     = "0x80064E20"
-expected    = "0x35CE0004"
-replacement = "0x00000000"
-note        = "Widescreen: stop 4:3 horizontal culling (draw-only)"
+id          = "wscull-80066dd4"
+address     = "0x80066DD4"
+expected    = "0x3221FE00"
+replacement = "0x2E210200"
+note        = "Widescreen culling: andi at,s1,0xFE00 -> sltiu at,s1,0x200 (a vxrange site: x in -m..511+m)"
 
 [[recompiler.patch]]
-id          = "ws-80064e2c"
-address     = "0x80064E2C"
-expected    = "0x35CE0008"
-replacement = "0x00000000"
-note        = "Widescreen: stop 4:3 horizontal culling (draw-only)"
+id          = "wscull-80066ddc"
+address     = "0x80066DDC"
+expected    = "0x10200002"
+replacement = "0x14200002"
+note        = "Widescreen culling: beqz at -> bnez at (at is now 1 inside)"
 
 [[recompiler.patch]]
-id          = "ws-80065e50"
-address     = "0x80065E50"
-expected    = "0x35CE0004"
-replacement = "0x00000000"
-note        = "Widescreen: stop 4:3 horizontal culling (draw-only)"
+id          = "wscull-80066e00"
+address     = "0x80066E00"
+expected    = "0x3241FE00"
+replacement = "0x2E410200"
+note        = "Widescreen culling: andi at,s2,0xFE00 -> sltiu at,s2,0x200 (a vxrange site: x in -m..511+m)"
 
 [[recompiler.patch]]
-id          = "ws-80065e5c"
-address     = "0x80065E5C"
-expected    = "0x35CE0008"
-replacement = "0x00000000"
-note        = "Widescreen: stop 4:3 horizontal culling (draw-only)"
+id          = "wscull-80066e08"
+address     = "0x80066E08"
+expected    = "0x10200002"
+replacement = "0x14200002"
+note        = "Widescreen culling: beqz at -> bnez at (at is now 1 inside)"
 
 [[recompiler.patch]]
-id          = "ws-80066484"
-address     = "0x80066484"
-expected    = "0x356B0004"
-replacement = "0x00000000"
-note        = "Widescreen: stop 4:3 horizontal culling (draw-only)"
+id          = "wscull-80066e2c"
+address     = "0x80066E2C"
+expected    = "0x3261FE00"
+replacement = "0x2E610200"
+note        = "Widescreen culling: andi at,s3,0xFE00 -> sltiu at,s3,0x200 (a vxrange site: x in -m..511+m)"
 
 [[recompiler.patch]]
-id          = "ws-80066490"
-address     = "0x80066490"
-expected    = "0x356B0008"
-replacement = "0x00000000"
-note        = "Widescreen: stop 4:3 horizontal culling (draw-only)"
-
-[[recompiler.patch]]
-id          = "ws-800667d0"
-address     = "0x800667D0"
-expected    = "0x356B0004"
-replacement = "0x00000000"
-note        = "Widescreen: stop 4:3 horizontal culling (draw-only)"
-
-[[recompiler.patch]]
-id          = "ws-800667dc"
-address     = "0x800667DC"
-expected    = "0x356B0008"
-replacement = "0x00000000"
-note        = "Widescreen: stop 4:3 horizontal culling (draw-only)"
-
-[[recompiler.patch]]
-id          = "ws-80093a8c"
-address     = "0x80093A8C"
-expected    = "0x36940004"
-replacement = "0x00000000"
-note        = "Widescreen: stop 4:3 horizontal culling (draw-only)"
-
-[[recompiler.patch]]
-id          = "ws-80093a98"
-address     = "0x80093A98"
-expected    = "0x36940008"
-replacement = "0x00000000"
-note        = "Widescreen: stop 4:3 horizontal culling (draw-only)"
-
-[[recompiler.patch]]
-id          = "ws-80093acc"
-address     = "0x80093ACC"
-expected    = "0x36B50004"
-replacement = "0x00000000"
-note        = "Widescreen: stop 4:3 horizontal culling (draw-only)"
-
-[[recompiler.patch]]
-id          = "ws-80093ad8"
-address     = "0x80093AD8"
-expected    = "0x36B50008"
-replacement = "0x00000000"
-note        = "Widescreen: stop 4:3 horizontal culling (draw-only)"
-
-[[recompiler.patch]]
-id          = "ws-80093b0c"
-address     = "0x80093B0C"
-expected    = "0x36D60004"
-replacement = "0x00000000"
-note        = "Widescreen: stop 4:3 horizontal culling (draw-only)"
-
-[[recompiler.patch]]
-id          = "ws-80093b18"
-address     = "0x80093B18"
-expected    = "0x36D60008"
-replacement = "0x00000000"
-note        = "Widescreen: stop 4:3 horizontal culling (draw-only)"
-
-[[recompiler.patch]]
-id          = "ws-8001a584"
-address     = "0x8001A584"
-expected    = "0x00451023"
-replacement = "0x00021043"
-note        = "Widescreen: stop 4:3 horizontal culling (draw-only)"
-
-[[recompiler.patch]]
-id          = "ws-8001a728"
-address     = "0x8001A728"
-expected    = "0x00E51823"
-replacement = "0x00071843"
-note        = "Widescreen: stop 4:3 horizontal culling (draw-only)"
+id          = "wscull-80066e34"
+address     = "0x80066E34"
+expected    = "0x10200002"
+replacement = "0x14200002"
+note        = "Widescreen culling: beqz at -> bnez at (at is now 1 inside)"
 
 # --- Widescreen: cutscene letterbox bars span -224..736 (clipped to 0..512 at 4:3) ---
 

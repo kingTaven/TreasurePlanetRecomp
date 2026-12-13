@@ -2,8 +2,9 @@
 
 A native PC version of Disney's Treasure Planet for the PlayStation (USA, SCUS-94647),
 built by static recompilation with [psxrecomp](https://github.com/mstan/psxrecomp).
-The game's code is translated to C from your own disc when you build it. Nothing from
-the game is in this repository: you need your own copy.
+The game's code is translated to C from your own disc when you build it. None of the
+game's code, sound or pictures is in this repository (the one exception is the launcher's
+box art, the US cover): you need your own copy.
 
 ## What's added
 
@@ -15,7 +16,7 @@ Always on:
 - A larger render space, so busy scenes no longer stop the game with its render-overflow
   error.
 
-On the Mods page, under Debug & Practice (each one off until you tick it):
+On the Mods page (each one off until you tick it), under Debug & Practice:
 
 - **Level Select** in the pause menu: every level, boss, race and attract demo, grouped by
   world, plus Restart this level.
@@ -23,14 +24,18 @@ On the Mods page, under Debug & Practice (each one off until you tick it):
 - **Start Level**: a Warp to... entry on the title screen.
 - **FlyCam** (L3 + R3): the developers' free camera.
 - **Instant Title**: boots straight to the title menu.
-- The developers' own options: Unlock All Levels, Invulnerability, Ammo, No Clock on Race
-  Levels.
+- The developers' own options: Unlock All Levels, Invulnerability, Ammo (the game's published
+  infinite musket ammunition cheat), No Clock on Race Levels.
 - **Console** (`` ` `` key): the game's own debug messages and error reports, load times,
   the level and game state, free memory and disc activity. If the game stops itself on an
   error, it says where and why.
+- **Research Tools**: RAM and VRAM snapshots (F5, F8, into `research\disc`) and logs, for
+  reverse engineering.
+
+Under Characters:
+
 - **Crash Bandicoot** (F11): play as Crash on foot and on the race vehicles; Triangle spins.
   His files are built from your own Crash Bandicoot disc, see below.
-- **Research Tools**: RAM and VRAM snapshots (F5, F8) and logs, for reverse engineering.
 
 ## Download (Windows)
 
@@ -39,19 +44,52 @@ Get `treasureplanet-<version>-windows-x64.zip` from
 folder of its own and run `TreasurePlanet_Recompiled.exe` there. On first launch it asks for
 your disc: an image of the US release (SCUS-94647), the .cue with its .bin. It generates the
 game's code from it and builds the game on your PC. That takes a few minutes, and the first
-time it downloads a free compiler pack. You need Python 3 installed. The download contains
-nothing from the game.
+time it downloads a free compiler pack, which brings its own Python: nothing else to install.
+The download holds none of the game's code, sound or pictures, only the launcher's box art.
 
 - Windows SmartScreen may stop the first start ("Windows protected your PC"): More info, then
   Run anyway.
 - Keep the folder somewhere short and local, like `C:\Games\TreasurePlanet`, not in a
   OneDrive folder.
-- The compiler pack (about 1.6 GB) goes to `%USERPROFILE%\.local\share\retcomm\toolchains`,
-  and its `bin` folder is added to your user PATH. Delete both to remove it.
+- The compiler pack (a 210 MB download, 0.8 GB unpacked) goes to
+  `%LOCALAPPDATA%\retcomm\toolchains`, and its `bin` folder is added to your user PATH.
+  Delete both to remove it.
 
 To update, unzip the new version over your game folder, replacing the files, and run
 `TreasurePlanet_Recompiled.exe` in the main folder: it sees the new version and builds the
 game again. Your saves and settings stay.
+
+## Download (Linux, test build)
+
+The Linux build is new in 0.1.3 and still a test build: so far it is tested only on Ubuntu 24.04
+running inside Windows (WSL), not yet on a Linux PC. If it crashes or won't start, please report
+it (see below).
+
+Get `treasureplanet-<version>-linux-x64.AppImage` from
+[Releases](https://github.com/kingTaven/TreasurePlanetRecomp/releases), make it executable
+(its Properties, Permissions, "Allow executing file as program", or
+`chmod +x treasureplanet-*-linux-x64.AppImage`) and double-click it. It runs on 64-bit Linux
+with glibc 2.35 or newer: Ubuntu 22.04 and newer, Debian 12+, Fedora 36+, Arch, Mint 21+,
+SteamOS 3 in desktop mode and Bazzite, on Wayland or X11. Nothing to install: it uses `curl`,
+`python3` and your OpenGL driver, which desktop Linux has.
+
+- The first start copies the game into `~/.local/share/TreasurePlanetRecompiled` (start it
+  with `TPR_HOME=<folder>` for another place), asks for your disc and builds the game there.
+  The first time it downloads a compiler pack (830 MB, 2.6 GB unpacked) into
+  `~/.local/share/retcomm/toolchains` (`$XDG_DATA_HOME/retcomm/toolchains` if you set that):
+  delete that folder to remove it.
+- Your saves, settings, logs and crash reports are in that folder. Keep it on a Linux drive
+  (your home folder is one): on an exFAT drive, as many USB sticks are, the game builds but
+  runs slower.
+- If the AppImage doesn't open (no FUSE on the system), start it with
+  `--appimage-extract-and-run`.
+- Vulkan isn't in the Linux build yet: choosing it uses OpenGL.
+
+Or the `.tar.xz`: unpack it into a folder in your home and run `./AppRun` inside
+`TreasurePlanetRecompiled`. Everything then stays in that folder.
+
+To update, double-click the new AppImage (or unpack the new `.tar.xz` over the old folder): it
+updates the files and builds the game again. Your saves and settings stay.
 
 ## If the game crashes
 
@@ -59,8 +97,10 @@ If the game crashes, freezes or closes by itself, it saves a report,
 `crash-reports\crash-<date>.zip` in the game folder, and asks whether you want to report it.
 Some crashes close the game at once, and a frozen game is one you close yourself: then the
 report comes the next time you start the game. The zip holds the game's logs and settings and
-your PC's specs (Windows, CPU, memory, graphics card): no saves, nothing of the game, and your
-Windows user and PC names are taken out.
+your PC's specs (Windows or Linux, CPU, memory, graphics card), and for a crash or freeze the
+emulated CPU's registers with small pieces of the game's memory from that moment (its 1 KB scratch
+memory and a few hundred bytes around where it stopped). No saves and none of the game's files,
+and your user and PC names are taken out.
 
 Please report crashes on the [issues page](https://github.com/kingTaven/TreasurePlanetRecomp/issues)
 (you need a free GitHub account):

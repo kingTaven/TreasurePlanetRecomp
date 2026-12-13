@@ -11,9 +11,11 @@
  * At the next start, a session.txt still there means that run did not end normally. If the framework
  * recorded why - a crash report newer than the run's start, a fatal stop in the freeze watch's file, a
  * freeze dump - everything about it goes into one zip, crash-reports/crash-<when>.zip: how it ended,
- * the version, Windows, CPU, memory, graphics card, the settings and mods, the run's log, the
- * framework's crash and freeze files. No saves and nothing of the game's (no memory, no code), and the
- * Windows user and PC names are taken out of everything. A message says where the zip is, gives the
+ * the version, the system (Windows or Linux), CPU, memory, graphics card, the settings and mods, the run's log, the
+ * framework's crash and freeze files. No saves and none of the game's files; the framework's files hold the
+ * emulated CPU's registers and small pieces of the game's memory (the 1 KB scratchpad and a few hundred bytes
+ * around where it stopped, freeze_heartbeat.c and crash_trace.c), not the whole RAM (crash_ram.bin stays out). The
+ * user and PC names are taken out of everything (C:\Users\<name>, /home/<name>). A message says where the zip is, gives the
  * issues page's address and three steps to report it and, if the player wants, opens the report form
  * and the folder. "HOW TO REPORT.txt" beside the zips has the same steps, for a player who finds the
  * folder later. A run that ended without a word and without a
@@ -39,6 +41,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#ifndef _WIN32
+#include <unistd.h>
+#endif
 #include <time.h>
 
 #define RP_LOG_CAP   (4LL << 20)            /* bytes a log file holds */
@@ -95,16 +100,41 @@ static const char *rp_last_part(const char *path) {         /* C:\Users\name -> 
 /* The user's name as Windows has it (USERNAME) and as their profile folder is called (USERPROFILE: a renamed
  * account keeps its old folder), each in UTF-8 (SDL's and the mods' paths) and in the ANSI code page (the C
  * library's getenv, the framework's ANSI calls): a name like José is a different byte string in each. */
+static char *rp_read(const char *path, size_t *n, long cap);
+
+#ifndef _WIN32
+static void rp_add_linux_name(const char *n) {
+    /* Every Steam Deck's account is "deck": no one's name, and taking it out turned the summary's "Steam Deck"
+     * into "Steam <user>". Its home folder still goes (the /home/ rule takes out any folder there). */
+    if (strcmp(n, "deck") != 0) tp_report_add_name(n);
+}
+#endif
+
 static void rp_names(void) {
     if (rp_names_set) return;
     char v[512];
     const char *a;
     rp_nuser = 0;
+#ifdef _WIN32
     if (tp_env_utf8("USERNAME", v, sizeof v)) tp_report_add_name(v);
     if ((a = getenv("USERNAME")) != NULL) tp_report_add_name(a);
     if (tp_env_utf8("USERPROFILE", v, sizeof v)) tp_report_add_name(rp_last_part(v));
     if ((a = getenv("USERPROFILE")) != NULL) tp_report_add_name(rp_last_part(a));
     if (!tp_env_utf8("COMPUTERNAME", v, sizeof v)) snprintf(v, sizeof v, "%s", (a = getenv("COMPUTERNAME")) != NULL ? a : "");
+#else
+    /* Linux: the login name and the home folder's (/home/<name>, /var/home/<name> on Fedora Atomic and Bazzite;
+     * the scrub takes out any folder under /home/ anyway), and the machine's name. */
+    if ((a = getenv("USER")) != NULL) rp_add_linux_name(a);
+    if ((a = getenv("LOGNAME")) != NULL) rp_add_linux_name(a);
+    if ((a = getenv("HOME")) != NULL) rp_add_linux_name(rp_last_part(a));
+    /* The machine's name from gethostname(), not /proc/sys/kernel/hostname: a /proc file says its size is 0,
+     * so reading it by its size gave "" and the PC's name was never taken out of a report. */
+    v[0] = '\0';
+    if (gethostname(v, sizeof v - 1u) != 0) v[0] = '\0';
+    v[sizeof v - 1u] = '\0';
+    if (!v[0] && (a = getenv("HOSTNAME")) != NULL) snprintf(v, sizeof v, "%s", a);
+    v[strcspn(v, "\r\n")] = '\0';
+#endif
     snprintf(rp_pc, sizeof rp_pc, "%s", v);
     rp_names_set = 1;
 }
@@ -180,7 +210,9 @@ char *tp_report_scrub(const char *t, size_t len, const char *user, const char *p
         size_t skip = 0, keep = 0;
         const int edge = i == 0 || !rp_word(t[i - 1]);
         int m;
-        if ((t[i] == '\\' || t[i] == '/') && (m = rp_match(t + i + 1, len - i - 1, "users")) > 0) {
+        if (((t[i] == '\\' || t[i] == '/') && (m = rp_match(t + i + 1, len - i - 1, "users")) > 0) ||
+            (t[i] == '/' && ((m = rp_match(t + i + 1, len - i - 1, "home")) > 0 ||       /* Linux: /home/<name>, */
+                             (m = rp_match(t + i + 1, len - i - 1, "media")) > 0))) {   /* /media/<name>, /run/media/<name> */
             size_t k = i + 1 + (size_t)m;                  /* \Users then separators, then the folder's name: */
             while (k < len && (t[k] == '\\' || t[k] == '/')) ++k;
             size_t e = k;                                  /* all of it, whoever's it is and however written */
@@ -361,6 +393,22 @@ static void rp_dump_seen(const char *name, void *ctx) {
     if (n > 5u && strcmp(name + n - 5u, ".json") == 0 && rp_mtime(rp_path(name, path, sizeof path)) >= d->since) ++d->newer;
 }
 
+/* The framework's reason for a stop, in words (starting lower case): "seh" is a Windows exception, "signal_<n>"
+ * a Linux signal (crash_trace.c; "signal_<n>_stack_overflow" when the fault was in a stack's guard), anything
+ * else its own fatal message. */
+static void rp_crash_words(const char *reason, char *out, size_t cap) {
+    if (strcmp(reason, "seh") == 0) { snprintf(out, cap, "the game crashed (a Windows exception in the program)"); return; }
+    if (strncmp(reason, "signal_", 7) == 0) {
+        const int sig = atoi(reason + 7);
+        const char *what = strstr(reason, "_stack_overflow") ? "a stack overflow"
+                         : sig == 11 ? "a memory access fault" : sig == 7 ? "a bus error" : sig == 4 ? "an illegal instruction"
+                         : sig == 8 ? "an arithmetic fault" : sig == 6 ? "an abort" : "a fatal signal";
+        snprintf(out, cap, "the game crashed (%s in the program: signal %d)", what, sig);
+        return;
+    }
+    snprintf(out, cap, "the game stopped on an error: %s", reason);
+}
+
 /* How the run that started at `start` ended, from the framework's files: 1 and a sentence if something went
  * wrong in it, 0 if nothing shows. */
 static int rp_why(long long start, char *what, size_t cap) {
@@ -371,8 +419,7 @@ static int rp_why(long long start, char *what, size_t cap) {
     if (rp_mtime(rp_path("psx_last_run_report.json", path, sizeof path)) >= start && (t = rp_read(path, &n, RP_FILE_CAP))) {
         if (rp_json_str(t, "reason", reason, sizeof reason) && strcmp(reason, "atexit") != 0) {
             rp_squeeze(reason);
-            if (strcmp(reason, "seh") == 0) snprintf(what, cap, "the game crashed (a Windows exception in the program)");
-            else snprintf(what, cap, "the game stopped on an error: %s", reason);
+            rp_crash_words(reason, what, cap);
             found = 1;
         }
         free(t);
@@ -474,8 +521,9 @@ static void rp_write_howto(void) {
     if (!f) return;
     fputs("Treasure Planet Recompiled: how to report a crash\r\n\r\n"
           "Each crash-<date>.zip in this folder is a report of one crash, freeze or unexpected exit. It holds\r\n"
-          "the game's logs and settings and your PC's specs (Windows, CPU, memory, graphics card): no saves,\r\n"
-          "nothing of the game itself, and your Windows user and PC names are taken out.\r\n\r\n"
+          "the game's logs and settings, your PC's specs (system, CPU, memory, graphics card) and, for a\r\n"
+          "crash or freeze, a few small pieces of the game's memory from that moment: no saves, none of the\r\n"
+          "game's files, and your user and PC names are taken out.\r\n\r\n"
           "To report one (you need a free GitHub account):\r\n"
           "1. Open " RP_PAGE "\r\n"
           "   and press New issue, then \"Crash, freeze or error\".\r\n"
@@ -528,8 +576,10 @@ static int rp_make_zip(const char *why, long long since, char *zip_path, size_t 
             "The run started %s; this report was made %s (the PC's local time).\n"
             "Game version: %s\n\n%s\n"
             "Files in this report:\n%s%s%s\n"
-            "Nothing in here is the game's own (no game memory, no game code) and there are no saves. The Windows\n"
-            "user name and the PC's name are replaced by <user> and <pc>.\n",
+            "No saves and none of the game's files are in here. The framework's crash and freeze files hold the\n"
+            "emulated CPU's registers and small pieces of the game's memory from that moment (its 1 KB scratch\n"
+            "memory and a few hundred bytes around where it stopped). Your user name and the PC's name are\n"
+            "replaced by <user> and <pc>.\n",
             why, started, made, version, system, b->files, b->left[0] ? "Left out:\n" : "", b->left);
         size_t sn;
         char *s = rp_scrub(about, strlen(about), &sn);
@@ -564,8 +614,8 @@ static void rp_ask(const char *lead, const char *why_full, const char *zip) {
     snprintf(text, sizeof text,
         "%s\n%s.\n\n"
         "A crash report was saved:\n%s\n\n"
-        "It holds the game's logs and settings and your PC's specs: no saves, nothing of the game itself, and your "
-        "Windows user name is taken out.\n\n"
+        "It holds the game's logs and settings, your PC's specs and, for a crash or freeze, a few small pieces of "
+        "the game's memory from that moment: no saves, none of the game's files, and your user name is taken out.\n\n"
         "Please report it on GitHub (you need a free account):\n"
         "1. Press Yes. The report page opens in your browser, and a folder with the zip selected.\n"
         "2. Sign in, then say what you were doing when it happened.\n"
@@ -596,6 +646,30 @@ static int rp_ended_by_itself(void) {
     return yes;
 }
 
+/* A frozen game closed by a signal (Linux: Steam's Stop, Ctrl+C, kill; a console's close on Windows) runs the
+ * normal exit, so the next start would see a clean end and say nothing. On Windows a frozen game is ended from
+ * Task Manager, which runs no exit and is reported at the next start. So: closed that way after the freeze
+ * watch dumped a freeze this run, it is reported now, as a freeze. (Not "no frame for a while": the rewind
+ * filmstrip and the frame pacer stop frames on purpose; the watch is told about those, a timer isn't.) */
+static int rp_closed_while_frozen(void) {
+    char path[600], origin[64];
+    size_t n;
+    char *t;
+    if (rp_ran < 120u) return 0;
+    if (rp_mtime(rp_path("psx_last_run_report.json", path, sizeof path)) < rp_start) return 0;
+    if (!(t = rp_read(path, &n, RP_FILE_CAP))) return 0;
+    const int by_signal = rp_json_str(t, "exit_origin", origin, sizeof origin) &&
+                          (strncmp(origin, "signal_", 7) == 0 || strncmp(origin, "console_", 8) == 0);
+    free(t);
+    if (!by_signal) return 0;
+    int dumped = 0;
+    if (rp_mtime(rp_path("psx_freeze_heartbeat.json", path, sizeof path)) >= rp_start && (t = rp_read(path, &n, RP_FILE_CAP))) {
+        dumped = rp_json_num(t, "automatic_freeze_dumps") > 0;
+        free(t);
+    }
+    return dumped;
+}
+
 static void rp_at_exit(void) {
     if (!rp_marked) return;
     const char *fatal = tp_fatal_reason();
@@ -604,13 +678,17 @@ static void rp_at_exit(void) {
         char reason[400];
         snprintf(reason, sizeof reason, "%s", fatal);
         rp_squeeze(reason);
-        snprintf(why, sizeof why, strcmp(reason, "seh") == 0 ? "The game crashed (a Windows exception in the program)"
-                                                              : "The game stopped on an error: %s", reason);
+        rp_crash_words(reason, why, sizeof why);
+        why[0] = (char)toupper((unsigned char)why[0]);
         if (rp_make_zip(why, rp_start, zip, sizeof zip)) rp_ask("Treasure Planet Recompiled has to close.", why, zip);
     } else if (rp_ended_by_itself()) {
         snprintf(why, sizeof why, "The game closed by itself while it was running (its program ended; no error was caught)");
         tp_log(TPL_REPORT, "%s", why);
         if (rp_make_zip(why, rp_start, zip, sizeof zip)) rp_ask("Treasure Planet Recompiled closed unexpectedly.", why, zip);
+    } else if (rp_closed_while_frozen()) {
+        snprintf(why, sizeof why, "The game stopped responding (it froze), then it was closed");
+        tp_log(TPL_REPORT, "%s", why);
+        if (rp_make_zip(why, rp_start, zip, sizeof zip)) rp_ask("Treasure Planet Recompiled stopped responding.", why, zip);
     }
     char path[600];
     tp_remove(rp_path("logs/session.txt", path, sizeof path));

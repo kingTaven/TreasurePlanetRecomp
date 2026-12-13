@@ -6,25 +6,24 @@
   "inputs": [
     {
       "id": "game",
-      "label": "Your disc image of Disney's Treasure Planet, USA release (SCUS-94647): pick the .cue file, with its .bin beside it, or a .chd",
-      "help": "A Redump dump of your own disc. The PAL and Japanese releases don't work.",
+      "label": "Your disc image of Disney's Treasure Planet, USA release (SCUS-94647): the .cue with its .bin beside it, a .chd, a .bin, .img or .iso of the whole disc, or a playlist (.m3u) naming one",
+      "help": "A full dump of your own disc. The European releases don't work yet, and a cut-down .iso (2048 bytes a sector) is missing the game's movies and sound.",
       "role": "game",
-      "formats": [{ "type": "file", "extensions": ["cue", "chd", "bin"] }],
+      "formats": [{ "type": "file", "extensions": ["cue", "chd", "bin", "img", "iso", "m3u"] }],
       "check": { "iso9660": "SCUS_946.47", "ids": ["SCUS-94647"] }
     }
   ],
   "prepare": {
-    "program": ["TreasurePlanet_Recompiled.exe"],
+    "program": ["TreasurePlanet_Recompiled.exe", "TreasurePlanet_Recompiled"],
     "args": ["--prepare", "--disc={input:game}"],
-    "label": "Building the game from your disc. The first time this downloads about 1.6 GB of build tools.",
+    "label": "Building the game from your disc. The first time this downloads the build tools (210 MB on Windows, 830 MB on Linux).",
     "done": [
       "{install}/build-release/.recomplauncher-build",
-      "{install}/build-release/TreasurePlanet_Recompiled.exe",
       "{install}/disc/Disney's Treasure Planet (USA).cue"
     ]
   },
   "start": {
-    "program": ["TreasurePlanet_Recompiled.exe"],
+    "program": ["TreasurePlanet_Recompiled.exe", "TreasurePlanet_Recompiled"],
     "args": ["--no-launcher", "--disc", "{install}/disc/Disney's Treasure Planet (USA).cue"]
   },
   "config": [
@@ -195,6 +194,7 @@
     { "id": "logs", "label": "Open Logs Folder", "open": "logs" }
   ],
   "system": {
-    "windows": { "version": "10.0.17134" }
+    "windows": { "version": "10.0.17134" },
+    "linux": { "glibc": "2.35" }
   }
 }

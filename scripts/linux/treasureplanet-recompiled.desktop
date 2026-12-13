@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Treasure Planet Recompiled
+Comment=Disney's Treasure Planet (PlayStation), recompiled to run natively. Built from your own disc.
+Exec=AppRun
+Icon=treasureplanet-recompiled
+Categories=Game;
+Terminal=false
+StartupWMClass=TreasurePlanet_Recompiled

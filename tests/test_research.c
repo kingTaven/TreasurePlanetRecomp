@@ -6,7 +6,16 @@
 #include "tp_game.h"
 #include "tp_log.h"
 #include "tp_research.h"
+#include "tp_platform.h"
+#include <stdio.h>
 #include <string.h>
+#ifdef _WIN32
+#include <direct.h>
+#define RMDIR(p) _rmdir(p)
+#else
+#include <unistd.h>
+#define RMDIR(p) rmdir(p)
+#endif
 
 static void w32(uint32_t a, uint32_t v) { memcpy(fake_ram() + (a - 0x80000000u), &v, 4); }
 static void w16(uint32_t a, uint16_t v) { memcpy(fake_ram() + (a - 0x80000000u), &v, 2); }
@@ -46,4 +55,20 @@ void test_research(void) {
           "no flood and no junk across the level change: \"%s\"", tp_log_recent(0));
     CHECK(logged_since(mark, "watching 1 objects"), "learning afresh in the new level: \"%s\"", tp_log_recent(0));
     CHECK(fake_stray_writes() == 0u, "no writes outside RAM and our memory");
+
+    tt_section("research: F5 makes research/disc when it isn't there (a release has none)");
+    FILE *had = tp_fopen("research/disc/ram_00.bin", "rb");     /* the tests run in build-tests: never a real one */
+    if (had) {
+        fclose(had);
+        CHECK(1, "skipped: a research/disc/ram_00.bin is already here (left alone)");
+    } else {
+        fake_key(TP_KEY_F5, 1); tp_research_frame(); fake_key(TP_KEY_F5, 0); tp_research_frame();
+        FILE *f = tp_fopen("research/disc/ram_00.bin", "rb");
+        long n = -1;
+        if (f) { fseek(f, 0, SEEK_END); n = ftell(f); fclose(f); }
+        CHECK(n == 0x200000L, "the RAM snapshot is written into the new folder (%ld bytes)", n);
+        tp_remove("research/disc/ram_00.bin");
+        RMDIR("research/disc");                                    /* only removes them empty */
+        RMDIR("research");
+    }
 }

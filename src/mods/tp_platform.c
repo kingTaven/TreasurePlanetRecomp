@@ -9,8 +9,17 @@
 #include <direct.h>
 #else
 #include <sys/stat.h>
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <sys/utsname.h>
+#include <ctype.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <signal.h>
+#include <spawn.h>
 #include <unistd.h>
 #include <dirent.h>
+extern char **environ;
 #endif
 #include <SDL3/SDL.h>
 #include <zlib.h>
@@ -93,12 +102,21 @@ extern const char *g_psx_fatal_reason;          /* crash_trace.c: set by a fatal
 const char *tp_fatal_reason(void) { return g_psx_fatal_reason; }
 
 extern void psx_fatal_halt(const char *reason);  /* crash_trace.c */
+static volatile int tp_never_depth = -1;         /* never a depth: the runaway below can't be optimised away */
+static int tp_runaway(int depth) {
+    volatile char pad[512];
+    pad[0] = (char)depth;
+    if (depth == tp_never_depth) return 0;
+    return tp_runaway(depth + 1) + pad[0];
+}
 void tp_test_crash(const char *kind) {
     if (strcmp(kind, "fatal") == 0) {
         psx_fatal_halt("TP_TEST_CRASH=fatal (a crash on purpose, for a test)");
     } else if (strcmp(kind, "seh") == 0) {
         volatile int *bad = (volatile int *)(uintptr_t)0x10u;
         *bad = 1;
+    } else if (strcmp(kind, "stack") == 0) {
+        tp_runaway(0);                          /* a runaway recursion: the stack runs out */
     } else if (strcmp(kind, "freeze") == 0) {
         for (;;) {
 #ifdef _WIN32
@@ -235,10 +253,229 @@ int tp_ask_report(const char *text, const char *url, const char *file) {
     return yes;
 }
 #else
-int tp_output_is_free(void) { return 0; }
-int tp_output_to(const char *path) { (void)path; return 0; }
-long long tp_output_size(void) { return -1; }
-int tp_process_alive(unsigned pid) { return pid && kill((pid_t)pid, 0) == 0; }
-void tp_system_summary(char *out, unsigned cap) { snprintf(out, cap, "(not Windows)\n"); }
-int tp_ask_report(const char *text, const char *url, const char *file) { (void)text; (void)url; (void)file; return 0; }
+/* Linux (and the other POSIX systems): the same reports as on Windows.
+ *
+ * Nobody reads the output of a game started from the desktop (a double-click, the menu: it goes to the
+ * session's journal or nowhere) or from RecompLauncher (its pipe; the Windows build never gets one): the log
+ * file takes it. A terminal, a pipe from a test tool or a file the player chose keep it. */
+int tp_output_is_free(void) {
+    struct stat st;
+    if (fstat(STDOUT_FILENO, &st) != 0) return 1;                /* closed */
+    if (isatty(STDOUT_FILENO)) return 0;                         /* a terminal */
+    if (S_ISREG(st.st_mode)) return 0;                           /* game > file.txt */
+    if (S_ISFIFO(st.st_mode)) return getenv("RECOMPLAUNCHER") != NULL;   /* a test tool's pipe, or the launcher's */
+    return 1;                                                    /* /dev/null, the journal's socket */
+}
+
+int tp_output_to(const char *path) {
+    const int fd = open(path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644);
+    if (fd < 0) return 0;
+    fflush(stdout);
+    fflush(stderr);
+    /* The descriptors themselves, not only the C streams: a crash handler's write(2) lands in the log too. */
+    const int ok = dup2(fd, STDOUT_FILENO) >= 0 && dup2(fd, STDERR_FILENO) >= 0;
+    close(fd);
+    setvbuf(stdout, NULL, _IONBF, 0);           /* a crash keeps every line written before it */
+    setvbuf(stderr, NULL, _IONBF, 0);
+    return ok;
+}
+
+long long tp_output_size(void) {
+    struct stat st;
+    return fstat(STDOUT_FILENO, &st) == 0 && S_ISREG(st.st_mode) ? (long long)st.st_size : -1;
+}
+
+int tp_process_alive(unsigned pid) {
+    /* Another user's process (EPERM) is never this game. After a crash and a reboot the old id often belongs to a
+     * system process: counting it alive made every later start skip its report and its log. */
+    if (!pid || kill((pid_t)pid, 0) != 0) return 0;
+    char link[64], a[1024], b[1024];             /* and the same program (an id can be reused) */
+    snprintf(link, sizeof link, "/proc/%u/exe", pid);
+    const ssize_t na = readlink(link, a, sizeof a - 1u), nb = readlink("/proc/self/exe", b, sizeof b - 1u);
+    if (na <= 0 || nb <= 0) return 1;            /* no /proc to ask: alive is all we know */
+    a[na] = b[nb] = '\0';
+    return strcmp(a, b) == 0;
+}
+
+static int tp_read_small(const char *path, char *out, size_t cap) {   /* a small text file; 0 if missing */
+    FILE *f = fopen(path, "r");
+    if (!f) return 0;
+    const size_t n = fread(out, 1, cap - 1u, f);
+    fclose(f);
+    out[n] = '\0';
+    return n > 0;
+}
+
+static int tp_line_value(const char *text, const char *key, char *out, size_t cap) {   /* "key<sep>value" */
+    const size_t kl = strlen(key);
+    for (const char *p = text; p && *p; p = strchr(p, '\n') ? strchr(p, '\n') + 1 : NULL) {
+        if (strncmp(p, key, kl) != 0) continue;
+        const char *v = p + kl;
+        while (*v == ' ' || *v == '\t' || *v == ':' || *v == '=') ++v;
+        if (*v == '"') ++v;
+        size_t n = 0;
+        while (v[n] && v[n] != '\n' && n + 1u < cap) { out[n] = v[n]; ++n; }
+        while (n && (out[n - 1] == '"' || out[n - 1] == ' ' || out[n - 1] == '\r')) --n;
+        out[n] = '\0';
+        return n > 0;
+    }
+    return 0;
+}
+
+static unsigned tp_hex_file(const char *path) {
+    char t[32];
+    return tp_read_small(path, t, sizeof t) ? (unsigned)strtoul(t, NULL, 16) : 0u;
+}
+
+void tp_system_summary(char *out, unsigned cap) {
+    size_t n = 0;
+    out[0] = '\0';
+#define SUM(...) do { if (n < cap) { int k_ = snprintf(out + n, cap - n, __VA_ARGS__); if (k_ > 0) n += (size_t)k_; } } while (0)
+    char *buf = (char *)malloc(65536);
+    if (!buf) return;
+    char v[256], w[256];
+    struct utsname u;
+    const int have_u = uname(&u) == 0;
+    if (tp_read_small("/etc/os-release", buf, 4096) && tp_line_value(buf, "PRETTY_NAME", v, sizeof v))
+        SUM("Linux: %s", v);
+    else
+        SUM("Linux: (unknown distribution)");
+    if (have_u) SUM(", kernel %s %s", u.release, u.machine);
+    SUM("\n");
+    if (tp_read_small("/sys/devices/virtual/dmi/id/product_name", w, sizeof w)) {
+        w[strcspn(w, "\r\n")] = '\0';
+        if (strcmp(w, "Jupiter") == 0 || strcmp(w, "Galileo") == 0) SUM("Device: Steam Deck (%s)\n", w);
+    }
+    const char *de = getenv("XDG_CURRENT_DESKTOP"), *st = getenv("XDG_SESSION_TYPE");
+    SUM("Desktop: %s, %s session%s%s\n", de && de[0] ? de : "(none)", st && st[0] ? st : "unknown",
+        getenv("WAYLAND_DISPLAY") ? ", Wayland" : "", getenv("DISPLAY") ? ", X11" : "");
+    if (getenv("WSL_DISTRO_NAME")) SUM("Running in: WSL (Windows Subsystem for Linux)\n");
+    if (getenv("SteamDeck") || getenv("SteamGameId") || getenv("SteamAppId")) SUM("Started from: Steam\n");
+    else if (getenv("RECOMPLAUNCHER")) SUM("Started from: RecompLauncher\n");
+    if (getenv("APPIMAGE") || getenv("TPR_APPIMAGE")) SUM("Package: AppImage\n");
+    else if (getenv("FLATPAK_ID")) SUM("Package: Flatpak\n");
+    if (SDL_WasInit(SDL_INIT_VIDEO)) {
+        const char *drv = SDL_GetCurrentVideoDriver();
+        if (drv) SUM("Video driver (SDL): %s\n", drv);
+    }
+    if (tp_read_small("/proc/cpuinfo", buf, 65536) && tp_line_value(buf, "model name", v, sizeof v))
+        SUM("CPU: %s, %ld threads\n", v, sysconf(_SC_NPROCESSORS_ONLN));
+    if (tp_read_small("/proc/meminfo", buf, 8192)) {
+        const long long total = tp_line_value(buf, "MemTotal", v, sizeof v) ? strtoll(v, NULL, 10) : 0;
+        const long long avail = tp_line_value(buf, "MemAvailable", w, sizeof w) ? strtoll(w, NULL, 10) : 0;
+        if (total > 0) SUM("Memory: %.1f GB (%.1f GB free)\n", total / 1048576.0, avail / 1048576.0);
+    }
+    DIR *d = opendir("/sys/class/drm");                     /* every graphics card: maker, chip, driver */
+    if (d) {
+        struct dirent *e;
+        while ((e = readdir(d)) != NULL) {
+            if (strncmp(e->d_name, "card", 4) != 0 || strchr(e->d_name, '-')) continue;   /* not card0-DP-1 */
+            char p[512], link[512];
+            snprintf(p, sizeof p, "/sys/class/drm/%s/device/vendor", e->d_name);
+            const unsigned ven = tp_hex_file(p);
+            snprintf(p, sizeof p, "/sys/class/drm/%s/device/device", e->d_name);
+            const unsigned dev = tp_hex_file(p);
+            if (!ven) continue;
+            snprintf(p, sizeof p, "/sys/class/drm/%s/device/driver", e->d_name);
+            const ssize_t ln = readlink(p, link, sizeof link - 1u);
+            const char *drv = "?";
+            if (ln > 0) { link[ln] = '\0'; drv = strrchr(link, '/') ? strrchr(link, '/') + 1 : link; }
+            SUM("Graphics: %s (PCI %04x:%04x, driver %s)\n",
+                ven == 0x1002u ? "AMD" : ven == 0x10DEu ? "NVIDIA" : ven == 0x8086u ? "Intel" : "other", ven, dev, drv);
+        }
+        closedir(d);
+    }
+    if (SDL_WasInit(SDL_INIT_VIDEO)) {
+        const SDL_DisplayMode *m = SDL_GetCurrentDisplayMode(SDL_GetPrimaryDisplay());
+        if (m) SUM("Main screen: %dx%d at %.0f Hz\n", m->w, m->h, (double)m->refresh_rate);
+    }
+    free(buf);
+#undef SUM
+}
+
+/* A program and its arguments, waited for; 1 if it ran and ended with code 0. The game's own environment
+ * minus what an AppImage or the compiler pack put in front (a browser started by xdg-open must not load
+ * their libraries). */
+static int tp_run_wait(char *const argv[]) {
+    pid_t pid;
+    const char *keep = getenv("LD_LIBRARY_PATH");
+    char *saved = keep ? strdup(keep) : NULL;
+    unsetenv("LD_LIBRARY_PATH");
+    const int rc = posix_spawnp(&pid, argv[0], NULL, NULL, argv, environ);
+    if (saved) { setenv("LD_LIBRARY_PATH", saved, 1); free(saved); }
+    if (rc != 0) return 0;
+    int status = 0;
+    while (waitpid(pid, &status, 0) < 0 && errno == EINTR) { }
+    return WIFEXITED(status) && WEXITSTATUS(status) == 0;
+}
+
+static void tp_file_url(const char *path, char *out, size_t cap) {   /* file:///a%20b/c */
+    static const char hex[] = "0123456789ABCDEF";
+    size_t o = (size_t)snprintf(out, cap, "file://");
+    for (const unsigned char *p = (const unsigned char *)path; *p && o + 4u < cap; ++p) {
+        if (isalnum(*p) || strchr("/-._~", *p)) out[o++] = (char)*p;
+        else { out[o++] = '%'; out[o++] = hex[*p >> 4]; out[o++] = hex[*p & 15u]; }
+    }
+    out[o] = '\0';
+}
+
+/* The folder with the zip selected (the desktop's file manager over D-Bus, as Dolphin, Nautilus and Thunar
+ * answer), else the folder itself. */
+static void tp_show_file(const char *file) {
+    char url[2048], arg[2100];
+    tp_file_url(file, url, sizeof url);
+    snprintf(arg, sizeof arg, "array:string:%s", url);
+    char *show[] = { "dbus-send", "--session", "--print-reply", "--dest=org.freedesktop.FileManager1",
+                     "--type=method_call", "/org/freedesktop/FileManager1", "org.freedesktop.FileManager1.ShowItems",
+                     arg, "string:", NULL };
+    if (tp_run_wait(show)) return;
+    char *cut = strrchr(url, '/');
+    if (cut) cut[1] = '\0';
+    char *open_dir[] = { "xdg-open", url, NULL };
+    if (!tp_run_wait(open_dir)) (void)SDL_OpenURL(url);
+}
+
+static void tp_open_url(const char *url) {
+    char *open_url[] = { "xdg-open", (char *)url, NULL };
+    if (!tp_run_wait(open_url)) (void)SDL_OpenURL(url);
+}
+
+/* Yes or No. SDL's own box (X11, or zenity under Wayland); where neither works, as on a KDE desktop with
+ * Wayland only, kdialog. -1: no box could be shown. */
+static int tp_yes_no(const char *title, const char *text) {
+    const SDL_MessageBoxButtonData buttons[] = {
+        { SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT, 1, "Yes" },
+        { SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT, 0, "No" },
+    };
+    SDL_MessageBoxData box;
+    SDL_zero(box);
+    box.flags = SDL_MESSAGEBOX_WARNING;
+    box.title = title;
+    box.message = text;
+    box.numbuttons = 2;
+    box.buttons = buttons;
+    int hit = -1;
+    if (SDL_ShowMessageBox(&box, &hit)) return hit == 1;
+    char *kd[] = { "kdialog", "--title", (char *)title, "--warningyesno", (char *)text, NULL };
+    pid_t pid;
+    if (posix_spawnp(&pid, kd[0], NULL, NULL, kd, environ) != 0) return -1;
+    int status = 0;
+    while (waitpid(pid, &status, 0) < 0 && errno == EINTR) { }
+    if (!WIFEXITED(status) || WEXITSTATUS(status) > 1) return -1;   /* not there (127) or failed */
+    return WEXITSTATUS(status) == 0;
+}
+
+int tp_ask_report(const char *text, const char *url, const char *file) {
+    if (getenv("TP_NO_CRASH_PROMPT")) return 0;  /* unattended runs (tools/sanity) */
+    const int yes = tp_yes_no("Treasure Planet Recompiled", text);
+    if (yes < 0) {                               /* no way to ask: the log says where the zip is */
+        fprintf(stderr, "TreasurePlanet: a crash report was saved: %s\n  report it at %s\n", file, url);
+        return 0;
+    }
+    if (yes) {
+        tp_open_url(url);
+        tp_show_file(file);
+    }
+    return yes;
+}
 #endif

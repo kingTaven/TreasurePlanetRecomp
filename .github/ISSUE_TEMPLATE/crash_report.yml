@@ -8,8 +8,9 @@ body:
         Thanks for reporting it. After a crash the game saves a report: a `crash-<date>.zip` in the
         `crash-reports` folder of your game folder (the message after the crash says where, and its
         Yes button opens this page and that folder). Drag the zip into the "Crash report" box below.
-        The zip holds the game's logs and settings and your PC's specs. It has no saves and nothing of
-        the game itself, and your Windows user name and PC name are taken out.
+        The zip holds the game's logs and settings, your PC's specs and, for a crash or freeze, a few
+        small pieces of the game's memory from that moment. It has no saves and none of the game's
+        files, and your user name and PC name are taken out (on Windows and on Linux).
   - type: textarea
     id: what
     attributes:
@@ -23,16 +24,16 @@ body:
     attributes:
       label: Crash report
       description: >-
-        Drag the crash-....zip here. No zip? Drag in logs\last_run.log from your game folder instead
-        (or logs\previous_run.log if you have started the game again since). If the setup failed and
-        the game never started, drag in logs\setup.log.
+        Drag the crash-....zip here. No zip? Drag in last_run.log from the logs folder in your game
+        folder instead (or previous_run.log if you have started the game again since). If the setup
+        failed and the game never started, drag in setup.log from that logs folder.
     validations:
       required: false
   - type: input
     id: version
     attributes:
       label: Game version
-      description: The number in the download's name, for example 0.1.2
+      description: The number in the download's name, for example 0.1.3
     validations:
       required: true
   - type: dropdown

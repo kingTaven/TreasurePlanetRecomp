@@ -97,6 +97,19 @@ int tp_rename(const char *from, const char *to) {
 #endif
 }
 
+int tp_replace_file(const char *from, const char *to) {
+#ifdef _WIN32
+    wchar_t *a = tp_wide_path(from), *b = tp_wide_path(to);
+    const DWORD how = MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH;
+    const int ok = a && b ? MoveFileExW(a, b, how) != 0 : MoveFileExA(from, to, how) != 0;
+    free(a);
+    free(b);
+    return ok;
+#else
+    return rename(from, to) == 0;
+#endif
+}
+
 int tp_make_dir(const char *path) {
 #ifdef _WIN32
     wchar_t *p = tp_wide_path(path);
@@ -146,8 +159,15 @@ void tp_list_dir(const char *dir, const char *prefix, void (*each)(const char *n
     if (!h) return;
     const size_t pl = strlen(prefix);
     struct dirent *e;
-    while ((e = readdir(h)) != NULL)
-        if (e->d_name[0] != '.' && strncmp(e->d_name, prefix, pl) == 0) each(e->d_name, ctx);
+    while ((e = readdir(h)) != NULL) {
+        if (e->d_name[0] == '.' || strncmp(e->d_name, prefix, pl) != 0) continue;
+        /* files only, as on Windows: a caller that removes what it lists must never take a folder with it */
+        char full[2048];
+        struct stat st;
+        snprintf(full, sizeof full, "%s/%s", d, e->d_name);
+        if (stat(full, &st) == 0 && S_ISDIR(st.st_mode)) continue;
+        each(e->d_name, ctx);
+    }
     closedir(h);
 #endif
 }

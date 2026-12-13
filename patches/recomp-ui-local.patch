@@ -1,0 +1,560 @@
+diff --git a/src/common/backends/imgui/launcher_imgui.cpp b/src/common/backends/imgui/launcher_imgui.cpp
+index 80ea578..75c4440 100644
+--- a/src/common/backends/imgui/launcher_imgui.cpp
++++ b/src/common/backends/imgui/launcher_imgui.cpp
+@@ -381,7 +381,7 @@ int         g_pad_count = 0;
+ // PLAY button. See the arming note in the event loop.
+ static bool s_pad_nav_armed = false;
+ 
+-char        g_pick_buf[512] = {};    // ROM picker result
++char        g_pick_buf[4096] = {};   // ROM picker result (a full path: 512 cut deep folders)
+ 
+ /* ---------------------------------------------------------------------------
+  * File pickers: ONE entry point, and a fallback nothing can bypass.
+@@ -496,6 +496,11 @@ static bool prefer_builtin_file_picker(void) {
+                std::strcmp(env, "false") != 0 &&
+                std::strcmp(env, "FALSE") != 0;
+     }
++    /* Steam's Game Mode (gamescope, the Steam Deck's own screen) shows no separate zenity/kdialog window: the
++     * picker would wait unseen and the launcher would look frozen. The in-app browser there. */
++    if (const char* gs = std::getenv("GAMESCOPE_WAYLAND_DISPLAY")) {
++        if (gs[0]) return true;
++    }
+ #endif
+     return false;
+ }
+@@ -551,6 +556,22 @@ static void builtin_picker_finish(const char* path) {
+     if (cb) cb(path);
+ }
+ 
++/* While a Linux native picker is open, ui_pick waits for it: the window's
++ * events are pumped every ~50 ms (launcher_files_set_wait_hook) so the desktop
++ * doesn't offer to force-quit the launcher; the frame isn't redrawn meanwhile.
++ * Clicks and keys that reached the launcher's window in that time are dropped
++ * when the dialog closes, so nothing fires that the player didn't see. */
++static void ui_pick_wait_pump(void) { SDL_PumpEvents(); }
++static void ui_pick_drop_input(void) {
++#if defined(__linux__)
++#if defined(LNG_SDL3)
++    SDL_FlushEvents(SDL_EVENT_KEY_DOWN, SDL_EVENT_MOUSE_REMOVED);
++#else
++    SDL_FlushEvents(SDL_KEYDOWN, SDL_MOUSEWHEEL);
++#endif
++#endif
++}
++
+ /* THE picker entry point. Native first, built-in browser when native cannot
+  * run. Every Browse button in this file goes through here. */
+ static void ui_pick(LauncherModel* m, PickRequest req) {
+@@ -566,6 +587,7 @@ static void ui_pick(LauncherModel* m, PickRequest req) {
+         const char* title = req.title.empty() ? nullptr : req.title.c_str();
+ 
+         int r = -1;
++        launcher_files_set_wait_hook(ui_pick_wait_pump);
+         switch (req.mode) {
+         case PickMode::OpenFile:
+             r = launcher_try_pick_file(title, pp, npat, desc, g_pick_buf,
+@@ -579,6 +601,8 @@ static void ui_pick(LauncherModel* m, PickRequest req) {
+             r = launcher_try_pick_folder(title, g_pick_buf, sizeof(g_pick_buf));
+             break;
+         }
++        launcher_files_set_wait_hook(nullptr);
++        ui_pick_drop_input();
+         if (r == 1) {
+             if (req.on_pick) req.on_pick(g_pick_buf);
+             return;
+@@ -4084,7 +4108,7 @@ void draw_display_controls(LauncherModel* m, const LauncherTheme& th) {
+             launcher_model_toggle_rewind_enabled(m);
+         if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) {
+             ImGui::SetTooltip(
+-                "Rewind the last few seconds of play (F8, or Select+R3).\n"
++                "Rewind the last few seconds of play (F2, or Select+R3).\n"
+                 "Off by default: it keeps whole-machine snapshots in memory,\n"
+                 "which costs hundreds of MB and a capture every few frames.\n"
+                 "Turning it off frees that immediately.");
+@@ -11973,7 +11997,7 @@ static void draw_setup_disc_frame(LauncherModel* m, const LauncherTheme& th,
+                 ImGui::SetCursorPosX(ImGui::GetCursorPosX() + avail - btn_w);
+             if (ImGui::Button("Browse", ImVec2(btn_w, 0))) {
+                 char title[96];
+-                std::snprintf(title, sizeof(title), "Select %s (.cue/.bin/.car)",
++                std::snprintf(title, sizeof(title), "Select %s (.cue/.chd/.pbp/.bin/.img/.mdf/.iso/.m3u)",
+                               launcher_model_disc_label(m, i));
+                 request_disc_slot_picker(m, i, title, patterns, pattern_count,
+                                          pattern_desc, true);
+@@ -12346,9 +12370,11 @@ void draw_setup_wizard_modal(LauncherModel* m, const LauncherTheme& th) {
+      * long note behind a (?). See draw_setup_disc_frame. */
+     const bool multi_disc = launcher_model_disc_count(m) > 1;
+     static const char* kPsxDiscNote =
+-        "psxrecomp games require a .cue + .bin dump of the disc, or an "
+-        "official re-release image (.car, e.g. from the Steam Special "
+-        "Edition).\n\n"
++        "psxrecomp games take a full dump of the disc: a .cue with its .bin "
++        "files beside it, a .chd, a PSP-style .pbp, a single .bin, .img, .mdf "
++        "or .iso of the whole disc (or the .ccd/.mds beside one), a playlist "
++        "(.m3u), or an official re-release image (.car, e.g. from the Steam "
++        "Special Edition).\n\n"
+         "A single-track .bin or .iso cannot be converted to multitrack. "
+         "Redump-style dumps are the usual source; you can make your own from "
+         "the original disc with redumper "
+@@ -12363,10 +12389,12 @@ void draw_setup_wizard_modal(LauncherModel* m, const LauncherTheme& th) {
+     ImGui::PushTextWrapPos(wrap_x);
+     if (multi_disc) {
+         ImGui::PopTextWrapPos();
+-        static const char* kDiscPatterns[] = {"*.cue", "*.bin", "*.img",
+-                                              "*.iso", "*.car"};
+-        draw_setup_disc_frame(m, th, kDiscPatterns, 5,
+-                              "Disc image (.cue .bin .img .iso .car)",
++        static const char* kDiscPatterns[] = {"*.cue", "*.chd", "*.pbp",
++                                              "*.bin", "*.img", "*.ccd",
++                                              "*.mds", "*.mdf", "*.iso",
++                                              "*.m3u", "*.car"};
++        draw_setup_disc_frame(m, th, kDiscPatterns, 11,
++                              "Disc image (.cue .chd .pbp .bin .img .ccd .mds .mdf .iso .m3u .car)",
+                               kPsxDiscNote);
+         ImGui::PushTextWrapPos(wrap_x);
+     } else if (plat == SETUP_PLAT_PSX) {
+@@ -12374,9 +12402,11 @@ void draw_setup_wizard_modal(LauncherModel* m, const LauncherTheme& th) {
+          * TextLinkOpenURL after a wrapped line leaves a huge empty gap in
+          * BeginPopupModal (Windows first-run wizard regression). */
+         ImGui::TextColored(col(th.text_muted),
+-            "NOTE: psxrecomp games require a .cue + .bin dump of the disc, "
+-            "or an official re-release image (.car, e.g. from the Steam "
+-            "Special Edition). "
++            "NOTE: psxrecomp games take a full dump of the disc: a .cue with "
++            "its .bin beside it, a .chd, a PSP-style .pbp, or a single .bin, "
++            ".img, .mdf or .iso of the whole disc (or the .ccd/.mds beside "
++            "one, or a playlist .m3u); or an official re-release image (.car, "
++            "e.g. from the Steam Special Edition). "
+             "Note the number of tracks required by this project; multitrack "
+             "discs are often Redump-formatted dumps. You can generate your own "
+             "from the original disc with redumper "
+@@ -12416,7 +12446,7 @@ void draw_setup_wizard_modal(LauncherModel* m, const LauncherTheme& th) {
+             char title[96];
+             if (plat == SETUP_PLAT_PSX)
+                 std::snprintf(title, sizeof(title),
+-                              "Select %s (.cue/.bin/.car)", noun);
++                              "Select %s (.cue/.chd/.pbp/.bin/.img/.mdf/.iso/.m3u)", noun);
+             else
+                 std::snprintf(title, sizeof(title), "Select %s", noun);
+             if (prof && prof->rom_filter.pattern_count > 0)
+@@ -12472,8 +12502,8 @@ void draw_setup_wizard_modal(LauncherModel* m, const LauncherTheme& th) {
+                 ? m->prepare_disc_note
+                 : (plat == SETUP_PLAT_PSX
+                        ? "Uses the selected disc image (.cue + track .bin "
+-                         "files, or a single-file .bin/.car) with the "
+-                         "local SDK, then "
++                         "files, a .chd or .pbp, or a single-file .bin/.img/"
++                         ".mdf/.iso/.car) with the local SDK, then "
+                          "verifies digests against the game identity. Always "
+                          "point Generate at the .cue when one exists."
+                        : "If your disc image is a raw dump that this game "
+@@ -12503,16 +12533,18 @@ void draw_setup_wizard_modal(LauncherModel* m, const LauncherTheme& th) {
+                  * used to dead-end right here, before the player had a game. */
+                 PickRequest req;
+                 req.title = (plat == SETUP_PLAT_PSX)
+-                                ? "Select disc (.cue/.bin/.car)"
++                                ? "Select disc (.cue/.chd/.pbp/.bin/.img/.mdf/.iso/.m3u)"
+                                 : "Select raw disc dump to convert";
+                 req.patterns = (plat == SETUP_PLAT_PSX)
+-                                   ? std::vector<std::string>{"*.cue", "*.bin",
+-                                                              "*.car"}
++                                   ? std::vector<std::string>{
++                                         "*.cue", "*.chd", "*.pbp", "*.bin",
++                                         "*.img", "*.ccd", "*.mds", "*.mdf",
++                                         "*.iso", "*.m3u", "*.car"}
+                                    : std::vector<std::string>{
+                                          "*.cue", "*.iso", "*.bin", "*.img",
+                                          "*.car", "*.chd", "*.*"};
+                 req.description = (plat == SETUP_PLAT_PSX)
+-                                      ? "PlayStation disc (.cue/.bin/.car)"
++                                      ? "PlayStation disc (.cue/.chd/.pbp/.bin/.img/.ccd/.mds/.mdf/.iso/.m3u/.car)"
+                                       : "Disc dump";
+                 req.from_setup = true;
+                 req.on_pick = [m](const char* path) {
+diff --git a/src/common/keybinds.c b/src/common/keybinds.c
+index 070508f..36ac8fa 100644
+--- a/src/common/keybinds.c
++++ b/src/common/keybinds.c
+@@ -5,6 +5,7 @@
+  * defaults when missing. Edit and restart to apply.
+  */
+ #include "keybinds.h"
++#include "launcher_atomic_file.h"
+ 
+ #include <stdio.h>
+ #include <string.h>
+@@ -173,8 +174,10 @@ static void write_player_section(FILE *f, const char *section, const PlayerBinds
+     fprintf(f, "\n");
+ }
+ 
++/* Whole or not at all (launcher_atomic_file.h). */
+ static void write_defaults(const char *path) {
+-    FILE *f = fopen(path, "w");
++    char tmp[LAUNCHER_ATOMIC_TMP_MAX];
++    FILE *f = launcher_atomic_open(path, "w", tmp, sizeof tmp);
+     if (!f) return;
+     fprintf(f,
+         "# Controller Keybinds\n"
+@@ -192,8 +195,7 @@ static void write_defaults(const char *path) {
+         "\n");
+     write_player_section(f, "player1", &s_binds.p1);
+     write_player_section(f, "player2", &s_binds.p2);
+-    fclose(f);
+-    printf("[Keybinds] Wrote %s\n", path);
++    if (launcher_atomic_commit(f, tmp, path)) printf("[Keybinds] Wrote %s\n", path);
+ }
+ 
+ static void load_ini(const char *path) {
+diff --git a/src/common/launcher_atomic_file.h b/src/common/launcher_atomic_file.h
+new file mode 100644
+index 0000000..0678ad3
+--- /dev/null
++++ b/src/common/launcher_atomic_file.h
+@@ -0,0 +1,82 @@
++/*
++ * launcher_atomic_file.h -- replace a whole file so that a crash, a power cut or a full disk leaves the old file
++ * or the new one, never a short or empty one.
++ *
++ * The bytes go to "<path>.tmp" beside the file, are pushed to the disk (best effort), and the temporary file is
++ * then renamed over the old one in one step (MoveFileExA with MOVEFILE_REPLACE_EXISTING on Windows, rename()
++ * elsewhere). On any failure the old file is left as it was and no .tmp is left behind. The launcher's settings
++ * files (config.ini, input.ini, keybinds.ini, the disc and BIOS pointers) were rewritten in place with
++ * fopen("w"), which empties the file first: a crash mid-write lost every setting in it.
++ *
++ *   char tmp[LAUNCHER_ATOMIC_TMP_MAX];
++ *   FILE *f = launcher_atomic_open(path, "w", tmp, sizeof tmp);   (the mode the file was always written with)
++ *   if (f) { fprintf(f, ...); ok = launcher_atomic_commit(f, tmp, path); }
++ *
++ * Header-only (C and C++), and without <windows.h>: some launcher files can't take its macros.
++ */
++#ifndef LAUNCHER_ATOMIC_FILE_H
++#define LAUNCHER_ATOMIC_FILE_H
++
++#include <stdio.h>
++#include <string.h>
++
++#ifdef _WIN32
++#include <io.h>
++#ifdef __cplusplus
++extern "C" {
++#endif
++/* As <windows.h> declares it (BOOL WINAPI MoveFileExA(LPCSTR, LPCSTR, DWORD)). */
++__declspec(dllimport) int __stdcall MoveFileExA(const char *existing, const char *replacement,
++                                                unsigned long flags);
++#ifdef __cplusplus
++}
++#endif
++#define LAUNCHER_ATOMIC_REPLACE_EXISTING 0x00000001ul /* MOVEFILE_REPLACE_EXISTING */
++#define LAUNCHER_ATOMIC_WRITE_THROUGH 0x00000008ul    /* MOVEFILE_WRITE_THROUGH */
++#else
++#include <unistd.h>
++#if !defined(__cplusplus) && !defined(fileno)
++int fileno(FILE *stream); /* POSIX; a strict -std=c11 stdio.h leaves it undeclared */
++#endif
++#endif
++
++#define LAUNCHER_ATOMIC_TMP_MAX 1100
++
++/* Opens "<path>.tmp" for writing with fopen's mode ("w" or "wb"). Fills tmp (tmp_cap bytes) with its name.
++ * NULL when the name doesn't fit or the folder can't be written. */
++static inline FILE *launcher_atomic_open(const char *path, const char *mode, char *tmp, size_t tmp_cap) {
++    int n;
++    if (!path || !path[0] || !tmp || tmp_cap == 0) return NULL;
++    n = snprintf(tmp, tmp_cap, "%s.tmp", path);
++    if (n < 0 || (size_t)n >= tmp_cap) {
++        tmp[0] = '\0';
++        return NULL;
++    }
++    return fopen(tmp, mode);
++}
++
++/* Flushes, pushes to the disk, closes f and renames tmp over path. Returns 1 on success; on failure the .tmp is
++ * removed, path is left as it was, and a line names the file. f is always closed. */
++static inline int launcher_atomic_commit(FILE *f, const char *tmp, const char *path) {
++    int ok;
++    if (!f) return 0;
++    ok = !ferror(f) && fflush(f) == 0;
++#ifdef _WIN32
++    if (ok) (void)_commit(_fileno(f));
++#else
++    if (ok) (void)fsync(fileno(f));
++#endif
++    ok = (fclose(f) == 0) && ok;
++#ifdef _WIN32
++    ok = ok && MoveFileExA(tmp, path, LAUNCHER_ATOMIC_REPLACE_EXISTING | LAUNCHER_ATOMIC_WRITE_THROUGH) != 0;
++#else
++    ok = ok && rename(tmp, path) == 0;
++#endif
++    if (!ok) {
++        remove(tmp);
++        printf("[launcher] Could not save %s (drive full or folder not writable?); the old file is kept\n", path);
++    }
++    return ok;
++}
++
++#endif /* LAUNCHER_ATOMIC_FILE_H */
+diff --git a/src/common/launcher_binds.c b/src/common/launcher_binds.c
+index 20b9be4..2fe5861 100644
+--- a/src/common/launcher_binds.c
++++ b/src/common/launcher_binds.c
+@@ -212,7 +212,9 @@ static const char* kHotkeyDef[] = {
+      * (psxrecomp host_keymap reads these from [KeyMap]). */
+     "", "", "Keypad +", "Keypad -", "F", "R",
+     "", "", "",
+-    "F8", "F7", "Ctrl+L"
++    /* Rewind F2, SaveStateMenu F1: the PSX runtime's defaults (host_keymap.c), which TPR's fork moved off F7/F8
++     * (the game's own debug keys). Shown when config.ini has no line for them. */
++    "F2", "F1", "Ctrl+L"
+ };
+ /* Sized by their initializers, so a hotkey added to LngHotkey without a key
+  * and a default here fails the build instead of reading a NULL. */
+diff --git a/src/common/launcher_files.c b/src/common/launcher_files.c
+index 0272a7e..ae06bb8 100644
+--- a/src/common/launcher_files.c
++++ b/src/common/launcher_files.c
+@@ -73,6 +73,9 @@ static int launcher_reject_if_pattern_mismatch(const char* title,
+     return 1;
+ }
+ 
++static void (*s_wait_hook)(void) = NULL;
++void launcher_files_set_wait_hook(void (*hook)(void)) { s_wait_hook = hook; }
++
+ #if defined(__linux__)
+ #include <ctype.h>
+ #include <errno.h>
+@@ -263,7 +266,10 @@ static void linux_drain_pipes(int out_fd, int err_fd,
+ 
+     int open_fds = 2;
+     while (open_fds > 0) {
+-        const int pr = poll(pfd, 2, -1);
++        /* With a wait hook: wake every 50 ms to run it (the UI answers the
++         * desktop's "are you alive" pings), else sleep until the dialog ends. */
++        const int pr = poll(pfd, 2, s_wait_hook ? 50 : -1);
++        if (s_wait_hook) s_wait_hook();
+         if (pr < 0) {
+             if (errno == EINTR) continue;
+             break;
+@@ -432,6 +438,22 @@ static void linux_append_patterns(char* dst, size_t dst_cap,
+                                used ? " " : "", patterns[i]);
+         if (n < 0 || (size_t)n >= dst_cap - used) break;
+         used += (size_t)n;
++        /* zenity's filter is case-sensitive: "*.cue" hid GAME.CUE. The same pattern in capitals too. */
++        if (patterns[i][0] == '*' && patterns[i][1] == '.') {
++            char up[64];
++            size_t k = 0;
++            int changed = 0;
++            for (; patterns[i][k] && k + 1 < sizeof(up); ++k) {
++                up[k] = (char)toupper((unsigned char)patterns[i][k]);
++                changed |= up[k] != patterns[i][k];
++            }
++            up[k] = '\0';
++            if (changed) {
++                const int u = snprintf(dst + used, dst_cap - used, " %s", up);
++                if (u < 0 || (size_t)u >= dst_cap - used) { dst[used] = '\0'; break; }
++                used += (size_t)u;
++            }
++        }
+     }
+     if (!dst[0]) snprintf(dst, dst_cap, "*");
+ }
+diff --git a/src/common/launcher_files.h b/src/common/launcher_files.h
+index 6c1d8d7..a136033 100644
+--- a/src/common/launcher_files.h
++++ b/src/common/launcher_files.h
+@@ -56,6 +56,12 @@ extern "C" {
+ // console's profile (SystemProfile.rom_filter), never here.
+ bool launcher_pick_rom(char* out_path, size_t out_cap);
+ 
++// Called about every 50 ms, on the calling thread, while a Linux native picker
++// (zenity/kdialog) is open and the call waits for it. The UI sets it to pump
++// its window's events, so the desktop never calls the launcher "not
++// responding" while the dialog is up. NULL (the default) waits without it.
++void launcher_files_set_wait_hook(void (*hook)(void));
++
+ // Whether a blocking native picker is available. This is always true on
+ // Windows/macOS. On Linux it reports zenity/kdialog availability so a GUI
+ // backend can use its own in-app browser when neither is installed.
+diff --git a/src/common/launcher_ini.inc b/src/common/launcher_ini.inc
+index 7d2ff69..8da27c1 100644
+--- a/src/common/launcher_ini.inc
++++ b/src/common/launcher_ini.inc
+@@ -2,6 +2,7 @@
+  * get persistence fixes through a pin bump, without adding a translation unit.
+  * The settings regression includes this same implementation without SDL binds. */
+ #include "launcher_ini.h"
++#include "launcher_atomic_file.h"
+ 
+ #include <ctype.h>
+ #include <stdio.h>
+@@ -122,8 +123,14 @@ void launcher_ini_kv_write(const char* path, const char* section,
+         }
+     }
+ 
+-    FILE* f = fopen(path, "wb");
+-    if (f) { for (int i = 0; i < n; ++i) { fputs(lines[i], f); fputc('\n', f); } fclose(f); }
++    /* Whole or not at all (launcher_atomic_file.h): this rewrites the whole config.ini for one key, and a crash
++     * mid-write used to leave it empty. */
++    char tmp[LAUNCHER_ATOMIC_TMP_MAX];
++    FILE* f = launcher_atomic_open(path, "wb", tmp, sizeof tmp);
++    if (f) {
++        for (int i = 0; i < n; ++i) { fputs(lines[i], f); fputc('\n', f); }
++        (void)launcher_atomic_commit(f, tmp, path);
++    }
+     for (int i = 0; i < n; ++i) free(lines[i]);
+     free(lines); free(text);
+ }
+diff --git a/src/common/launcher_model.c b/src/common/launcher_model.c
+index 22062f0..c60997c 100644
+--- a/src/common/launcher_model.c
++++ b/src/common/launcher_model.c
+@@ -4,6 +4,7 @@
+ // into any game or either prototype backend.
+ 
+ #include "launcher_model.h"
++#include "launcher_atomic_file.h"
+ #include "launcher_system.h"
+ 
+ #include "crc32.h"
+@@ -2211,10 +2212,13 @@ static void lm_write_sidecar_in_dir(const char* dir, const char* name,
+         remove(path);
+         return;
+     }
+-    FILE* f = fopen(path, "w");
++    /* Whole or not at all (launcher_atomic_file.h): an empty disc.cfg or bios.cfg after a crash made the game
++     * ask for its disc or BIOS again. */
++    char tmp[LAUNCHER_ATOMIC_TMP_MAX];
++    FILE* f = launcher_atomic_open(path, "w", tmp, sizeof tmp);
+     if (!f) return;
+     fprintf(f, "%s\n", value);
+-    fclose(f);
++    (void)launcher_atomic_commit(f, tmp, path);
+ }
+ 
+ /* Dashboard-only cartridge hosts do not run finish_setup(), the wizard's
+diff --git a/src/common/pad_binds.c b/src/common/pad_binds.c
+index 6c7cfc6..72d2b17 100644
+--- a/src/common/pad_binds.c
++++ b/src/common/pad_binds.c
+@@ -8,6 +8,7 @@
+ 
+ #include "pad_binds.h"
+ #include "launcher_sdlcompat.h"
++#include "launcher_atomic_file.h"
+ 
+ #include <ctype.h>
+ #include <stdio.h>
+@@ -284,6 +285,9 @@ static void write_ini(PadStore* st, const char* path) {
+                             }
+                             if (skip) continue;
+                             size_t ln = strlen(line);
++                            /* Read in binary and written in text mode: a kept line's '\r' would gain
++                             * another on Windows at every save. */
++                            if (ln && line[ln - 1] == '\r') line[--ln] = '\0';
+                             if (preserved_len + ln + 2 > cap) {
+                                 cap = (preserved_len + ln + 2) * 2;
+                                 char* nb = (char*)realloc(preserved, cap);
+@@ -303,7 +307,9 @@ static void write_ini(PadStore* st, const char* path) {
+         }
+     }
+ 
+-    FILE* f = fopen(path, "w");
++    /* Whole or not at all (launcher_atomic_file.h): a crash mid-write used to leave an empty input.ini. */
++    char tmp[LAUNCHER_ATOMIC_TMP_MAX];
++    FILE* f = launcher_atomic_open(path, "w", tmp, sizeof tmp);
+     if (!f) {
+         free(preserved);
+         return;
+@@ -348,7 +354,7 @@ static void write_ini(PadStore* st, const char* path) {
+         }
+         fputc('\n', f);
+     }
+-    fclose(f);
++    (void)launcher_atomic_commit(f, tmp, path);
+ }
+ 
+ /* An existing file that predates one of the spec's key groups is rewritten so
+diff --git a/src/consoles/psx/psx_binds.c b/src/consoles/psx/psx_binds.c
+index d5d3db3..b5b3e1e 100644
+--- a/src/consoles/psx/psx_binds.c
++++ b/src/consoles/psx/psx_binds.c
+@@ -9,6 +9,7 @@
+ #include "psx_binds.h"
+ #include "psx_profile.h"          // LNG_PSX_PAD_BUTTON_COUNT (rebind-spec order)
+ #include "launcher_sdlcompat.h"   // SDL header (2 or 3)
++#include "launcher_atomic_file.h"
+ 
+ #include <ctype.h>
+ #include <stdio.h>
+@@ -106,8 +107,10 @@ static const char* psx_kb_scancode_to_name(SDL_Scancode sc) {
+     return (n && n[0]) ? n : "None";
+ }
+ 
++/* Whole or not at all (launcher_atomic_file.h): a crash mid-write used to leave an empty keybinds.ini. */
+ static void psx_kb_write_ini(const char* path) {
+-    FILE* f = fopen(path, "w");
++    char tmp[LAUNCHER_ATOMIC_TMP_MAX];
++    FILE* f = launcher_atomic_open(path, "w", tmp, sizeof tmp);
+     if (!f) return;
+     fprintf(f,
+         "# PSXRecomp Keyboard Keybinds (keyboard -> DualShock).\n"
+@@ -128,7 +131,7 @@ static void psx_kb_write_ini(const char* path) {
+         }
+         fprintf(f, "\n");
+     }
+-    fclose(f);
++    (void)launcher_atomic_commit(f, tmp, path);
+ }
+ 
+ // Key indices present ONLY in psx_keybinds.c's vocabulary (never in
+@@ -188,10 +191,12 @@ static int psx_kb_load_ini(const char* path) {
+         while (*val && isspace((unsigned char)*val)) ++val;
+         size_t vl = strlen(val); while (vl > 0 && isspace((unsigned char)val[vl-1])) val[--vl] = '\0';
+         for (char* c = key; *c; c++) *c = (char)tolower((unsigned char)*c);
+-        /* Optional alternate bind after a comma: "cross = X, Mouse1". */
++        /* Optional alternate bind after a comma: "cross = X, Mouse1". SDL's name for the Comma key is ","
++         * itself: a value starting with one is that key, and the separator is the next comma (as the game's
++         * psx_keybinds.c reads it; "cross = ," read as an empty key lost the bind at every restart). */
+         char* alt_val = NULL;
+         {
+-            char* comma = strchr(val, ',');
++            char* comma = strchr(val[0] == ',' ? val + 1 : val, ',');
+             if (comma) {
+                 *comma = '\0';
+                 alt_val = comma + 1;
+diff --git a/src/consoles/psx/psx_profile.h b/src/consoles/psx/psx_profile.h
+index 405d756..2529165 100644
+--- a/src/consoles/psx/psx_profile.h
++++ b/src/consoles/psx/psx_profile.h
+@@ -70,9 +70,23 @@ static const char* const kPanelsSettingsPsx[]   =
+ // Bare .bin is accepted for single-file dumps, and .car for official Steam
+ // re-release payloads (extension-renamed raw images, e.g. Tomba! Special
+ // Edition's t_data_u.car); the runtime mounts an owning .cue when one exists.
++// .chd (MAME), .pbp (PSP-style EBOOT), .img (CloneCD; its .ccd leads to it),
++// .mdf (Alcohol; its .mds leads to it), .iso, and a playlist (.m3u) naming any
++// of them: the setup reads them by their sectors (psxrecomp
++// tools/disc_diagnose.py, psx_pbp.py) and so does the game (disc_path.cpp,
++// iso_reader.cpp), and a file that can't be the disc is refused in plain words
++// (a cut-down 2048-byte .iso, an encrypted .pbp).
+ static const char* const kPsxDiscPatterns[] = {
+     "*.cue",
++    "*.chd",
++    "*.pbp",
+     "*.bin",
++    "*.img",
++    "*.ccd",
++    "*.mds",
++    "*.mdf",
++    "*.iso",
++    "*.m3u",
+     "*.car",
+     "*.sbi",
+ };
+@@ -126,7 +140,7 @@ static const SystemProfile kSystemProfilePsx = {
+     /* screen_kind_names */ NULL,   /* legacy Raw/CRT/Composite/Trinitron set */
+     /* screen_kind_count */ 0,
+     /* rom_filter        */ { kPsxDiscPatterns, LNG_PSX_DISC_PATTERN_COUNT,
+-                              "PlayStation disc / SBI (.cue/.bin/.car/.sbi)" },
++                              "PlayStation disc (.cue/.chd/.pbp/.bin/.img/.ccd/.mds/.mdf/.iso/.m3u/.car/.sbi)" },
+     /* renderer_labels   */ NULL,
+     /* hide_audio_freq   */ 0,
+     /* brand             */ "brand_psx.tga",

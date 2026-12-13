@@ -43,14 +43,24 @@ static void tp_settings_load(void) {
     }
     fclose(f);
 }
-static void tp_settings_save(void) {
-    char path[1024];
+/* Whole or not at all: written to tp_settings.ini.tmp, then put in place in one step (tp_replace_file). Written
+ * over in place, a crash or a full drive mid-write left an empty file. 1 if saved. */
+static int tp_settings_save(void) {
+    char path[1024], tmp[1040];
     tp_settings_path(path, sizeof path);
-    FILE *f = tp_fopen(path, "w");
-    if (!f) { tp_log(TPL_WIDE, "could not write %s", path); return; }
+    snprintf(tmp, sizeof tmp, "%s.tmp", path);
+    FILE *f = tp_fopen(tmp, "w");
+    if (!f) { tp_log(TPL_WIDE, "could not write %s", tmp); return 0; }
     fprintf(f, "# Treasure Planet Recompiled settings (written by the game)\n");
     fprintf(f, "widescreen = %d\n", ws_on);
-    fclose(f);
+    int ok = !ferror(f) && fflush(f) == 0;
+    ok = fclose(f) == 0 && ok;
+    ok = ok && tp_replace_file(tmp, path);
+    if (!ok) {
+        tp_remove(tmp);
+        tp_log(TPL_WIDE, "could not save %s (drive full or folder not writable?); the old file is kept", path);
+    }
+    return ok;
 }
 
 static void tp_ws_apply(int on) {
@@ -64,9 +74,10 @@ void tp_widescreen_set(int on) {
     on = on ? 1 : 0;
     if (on == ws_on) return;
     ws_on = on;
-    tp_settings_save();
+    const int saved = tp_settings_save();
     if (ws_applied >= 0) tp_ws_apply(on);             /* before game start the boot check applies it */
-    host_osd_push(on ? "Widescreen: On" : "Widescreen: Off", 1500);
+    if (saved) host_osd_push(on ? "Widescreen: On" : "Widescreen: Off", 1500);
+    else host_osd_push(on ? "Widescreen: On (could not be saved)" : "Widescreen: Off (could not be saved)", 3000);
 }
 
 void tp_widescreen_activate(void) {

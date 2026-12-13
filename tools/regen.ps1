@@ -12,6 +12,7 @@ if (-not $Disc) {
 if (-not $Disc) { throw 'say where your disc is: -Disc <path to the .cue> (or set disc in game.toml)' }
 Push-Location $root
 try {
+    New-Item -ItemType Directory -Force research | Out-Null    # a fresh clone has no research\ folder
     python psxrecomp\psxrecomp_cli.py generate --disc $Disc *>&1 | Tee-Object research\regen.log
     if ($LASTEXITCODE) { throw 'regeneration failed - see research\regen.log' }
     $line = Select-String game.toml -Pattern '^\s*mod_function_entry_funcs' | Select-Object -First 1

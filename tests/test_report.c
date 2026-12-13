@@ -13,6 +13,9 @@
 #ifdef _WIN32
 #include <direct.h>
 #include <wchar.h>
+#include <sys/utime.h>
+#else
+#include <utime.h>
 #endif
 
 #define RT "report_test/"
@@ -22,6 +25,11 @@ static void put(const char *rel, const char *text) {
     snprintf(p, sizeof p, RT "%s", rel);
     FILE *f = fopen(p, "wb");
     if (f) { fputs(text, f); fclose(f); }
+    /* Stamped with this program's "now": the report takes only files newer than the run's start, and WSL
+     * writing to a Windows drive gets Windows' file times, measured 2.5 s behind its own clock (2026-12-08). */
+    struct utimbuf t;
+    t.actime = t.modtime = time(NULL);
+    utime(p, &t);
 }
 
 static uint8_t *get(const char *path, size_t *n) {
@@ -124,6 +132,16 @@ void test_report(void) {
     CHECK(out && strcmp(out, want) == 0, "any folder under \\Users\\ (a renamed account's, another encoding), "
           "not Windows' shared ones: %s", out ? out : "(null)");
     free(out);
+    in = "/home/zoe/Games/TPR and /var/home/Zoe Q/x and \"/home/deck/.local/share\" and /homebrew/y and /home/";
+    out = tp_report_scrub(in, strlen(in), "zoe", "", &n);
+    want = "/home/<user>/Games/TPR and /var/home/<user>/x and \"/home/<user>/.local/share\" and /homebrew/y and /home/";
+    CHECK(out && strcmp(out, want) == 0, "Linux: any folder under /home/ (Bazzite's /var/home/ too): %s", out ? out : "(null)");
+    free(out);
+    in = "disc /run/media/jo/TP DISC/tp.cue and /media/al/usb/x and /mediafiles/y";
+    out = tp_report_scrub(in, strlen(in), "jo", "", &n);
+    want = "disc /run/media/<user>/TP DISC/tp.cue and /media/<user>/usb/x and /mediafiles/y";
+    CHECK(out && strcmp(out, want) == 0, "Linux: removable drives under /media/<name> and /run/media/<name>: %s", out ? out : "(null)");
+    free(out);
 
     tt_section("crash reports: files in a folder named outside plain ASCII (C:\\Users\\Chlo\xC3\xAB)");
     tp_make_dir("report_test");
@@ -149,6 +167,18 @@ void test_report(void) {
     CHECK(found.n == 1 && strcmp(found.names[0], "a.txt") == 0, "listed");
     CHECK(tp_rename(fp, fp2) && tp_full_path(fp2, full, sizeof full) && strstr(full, "Chlo\xC3\xAB") != NULL,
           "renamed, its full path in UTF-8 (%s)", full);
+    /* A settings file put in place over an older one (tp_replace_file), in the same non-ASCII folder. */
+    char fp3[300];
+    snprintf(fp3, sizeof fp3, "%s/c.ini", dir);
+    FILE *of = tp_fopen(fp2, "wb");
+    if (of) { fputs("old settings", of); fclose(of); }
+    FILE *nf = tp_fopen(fp3, "wb");
+    if (nf) { fputs("new", nf); fclose(nf); }
+    long long rsz = 0;
+    CHECK(tp_replace_file(fp3, fp2) && tp_file_info(fp2, NULL, &rsz) && rsz == 3 && !tp_file_info(fp3, NULL, NULL),
+          "a file put in place over an existing one replaces it whole (%lld bytes)", rsz);
+    CHECK(!tp_replace_file(fp3, fp2) && tp_file_info(fp2, NULL, &rsz) && rsz == 3,
+          "a missing source fails and leaves the file there as it was");
     CHECK(tp_remove(fp2) && !tp_file_info(fp2, NULL, NULL), "removed");
 #ifdef _WIN32
     _wrmdir(L"report_test\\Chlo\u00EB");
@@ -255,6 +285,40 @@ void test_report(void) {
     free(now);
     remove(RT "psx_last_run_report.json");
 
+    tt_section("crash reports: a Linux signal is said in words, a stack overflow by name");
+    {
+        static const char *const sig_reason[2] = { "signal_11", "signal_11_stack_overflow" };
+        static const char *const sig_words[2] = { "a memory access fault in the program: signal 11",
+                                                  "a stack overflow in the program: signal 11" };
+        for (int c = 0; c < 2; ++c) {
+            zips before, after;
+            count_zips(&before);
+            snprintf(mark, sizeof mark, "pid 999\nstart %lld\n", (long long)time(NULL) - 100);
+            put("logs/session.txt", mark);
+            char js[160];
+            snprintf(js, sizeof js, "{\n  \"reason\": \"%s\"\n}\n", sig_reason[c]);
+            put("psx_last_run_report.json", js);
+            const int asks_before = fake_report_asks(NULL);
+            tp_report_reset();
+            fake_report_wanted(1);
+            tp_report_start();
+            fake_report_wanted(0);
+            CHECK(fake_report_asks(&asked) == asks_before + 1 && asked && strstr(asked, sig_words[c]),
+                  "%s: %s", sig_reason[c], asked ? asked : "(none)");
+            remove(RT "psx_last_run_report.json");
+            count_zips(&after);                  /* the zips made here go, so the counts below stay as they were */
+            for (int i = 0; i < after.n; ++i) {
+                int old = 0;
+                for (int j = 0; j < before.n; ++j) old |= strcmp(after.names[i], before.names[j]) == 0;
+                if (!old) {
+                    char zp[160];
+                    snprintf(zp, sizeof zp, RT "crash-reports/%s", after.names[i]);
+                    remove(zp);
+                }
+            }
+        }
+    }
+
     tt_section("crash reports: the kernel watch puts the BIOS call vectors back, reported once");
     fake_reset();
     tp_report_reset();
@@ -308,6 +372,42 @@ void test_report(void) {
     tp_report_exit();                        /* the close button, Alt+F4 or Quit to Desktop */
     CHECK(fake_report_asks(NULL) == asks + 1 && count_zips(&zl) == 3, "a window close: nothing reported");
     remove(RT "psx_last_run_report.json");
+
+    tt_section("crash reports: a frozen game closed by a signal (Steam's Stop, Ctrl+C) is reported at its exit");
+    const char *by_term = "{\n  \"reason\": \"atexit\",\n  \"exit_origin\": \"signal_sigterm\"\n}\n";
+    tp_report_reset();
+    fake_report_wanted(1);
+    tp_report_start();
+    fake_report_wanted(0);
+    for (int i = 0; i < 200; ++i) tp_report_frame();
+    put("psx_last_run_report.json", by_term);
+    put("psx_freeze_heartbeat.json", "{\n  \"frame_count\":200,\n  \"automatic_freeze_dumps\":0,\n  \"fatal\":null\n}\n");
+    tp_report_exit();
+    CHECK(fake_report_asks(NULL) == asks + 1 && count_zips(&zl) == 3, "closed by a signal, no freeze: nothing");
+    tp_report_reset();
+    fake_report_wanted(1);
+    tp_report_start();
+    fake_report_wanted(0);
+    for (int i = 0; i < 200; ++i) tp_report_frame();
+    put("psx_last_run_report.json", by_term);
+    put("psx_freeze_heartbeat.json", "{\n  \"frame_count\":200,\n  \"automatic_freeze_dumps\":1,\n  \"fatal\":null\n}\n");
+    tp_report_exit();
+    CHECK(fake_report_asks(&asked) == asks + 2 && asked && strstr(asked, "froze") && count_zips(&zl) == 4,
+          "the freeze watch dumped, then a signal: asked, a zip made: %s", asked ? asked : "(none)");
+    now = get(RT "logs/session.txt", &n);
+    CHECK(!now, "the marker gone (not reported again at the next start)");
+    free(now);
+    tp_report_reset();
+    fake_report_wanted(1);
+    tp_report_start();
+    fake_report_wanted(0);
+    for (int i = 0; i < 200; ++i) tp_report_frame();
+    put("psx_last_run_report.json", "{\n  \"reason\": \"atexit\",\n  \"exit_origin\": \"sdl_window_close\"\n}\n");
+    put("psx_freeze_heartbeat.json", "{\n  \"frame_count\":200,\n  \"automatic_freeze_dumps\":1,\n  \"fatal\":null\n}\n");
+    tp_report_exit();
+    CHECK(fake_report_asks(NULL) == asks + 2 && count_zips(&zl) == 4, "a window close after a freeze dump: nothing");
+    remove(RT "psx_last_run_report.json");
+    remove(RT "psx_freeze_heartbeat.json");
 
     tt_section("crash reports: TP_TEST_CRASH crashes on purpose 10 seconds in, only when asked");
     tp_report_reset();

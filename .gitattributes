@@ -1,0 +1,8 @@
+# Our framework patches must keep each line's ending exactly as written: some psxrecomp
+# sources mix CRLF and LF lines, and a patch with its CRs stripped no longer applies to them
+# (checked 2026-12-08 with core.autocrlf=false, the default on Linux). Never let git rewrite them.
+*.patch -text
+
+# Linux start scripts and packagers: a CR at a line end breaks the #! line on Linux.
+*.sh text eol=lf
+scripts/linux/* text eol=lf

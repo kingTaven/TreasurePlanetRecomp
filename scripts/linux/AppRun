@@ -1,0 +1,74 @@
+#!/bin/sh
+# AppRun - starts Treasure Planet Recompiled on Linux, from the tarball's folder or the AppImage.
+#
+# From a folder that can be written to (the .tar.xz unpacked, RecompLauncher's install, an AppImage unpacked
+# with --appimage-extract): the program runs right there and builds the game beside itself, as the Windows
+# zip does. RecompLauncher always starts it this way (it unpacks AppImages; APPIMAGE is not set).
+#
+# A double-clicked AppImage is a read-only mount (or a temporary unpack that is deleted on exit), so the game
+# can't be built inside it. Then the release is copied once per version into a folder of its own,
+# $XDG_DATA_HOME/TreasurePlanetRecompiled (~/.local/share/TreasurePlanetRecompiled), and runs from there: the
+# built game, settings, saves, logs and crash reports stay in that folder across versions. TPR_HOME=<folder>
+# picks another one.
+HERE=$(dirname "$(readlink -f "$0")")
+GAME=TreasurePlanet_Recompiled
+ver=$(cat "$HERE/VERSION" 2>/dev/null)
+bid=$(cat "$HERE/BUILD-ID" 2>/dev/null)
+
+# The setup calls a game "Already built" when its stamp holds this VERSION. A release rebuilt with the same
+# VERSION (a test build with fixes) would then keep running the old game: when the folder's files came from
+# another build (BUILD-ID, the packager's fingerprint), the stamp goes and the game is built again, once.
+# Saves, settings and the disc stay.
+forget_old_build() {
+    [ -n "$bid" ] || return 0
+    if [ "$(cat "$1/.release-build" 2>/dev/null)" != "$bid" ]; then
+        rm -f "$1/build-release/.recomplauncher-build"
+        printf '%s\n' "$bid" > "$1/.release-build" 2>/dev/null
+    fi
+    return 0
+}
+
+if [ -z "${APPIMAGE:-}" ] && [ -w "$HERE" ]; then
+    # Into the game's folder first: the framework writes its heartbeat and run reports to the current folder,
+    # which a launcher or a desktop entry leaves at the home folder or /.
+    cd "$HERE" || exit 1
+    forget_old_build "$HERE"
+    exec "$HERE/$GAME" "$@"
+fi
+
+# A relative XDG_DATA_HOME is to be ignored (the XDG rules); a relative TPR_HOME is made absolute below, as the
+# program is started by its full path after a cd into the folder.
+case "${XDG_DATA_HOME:-}" in /*) DATA=$XDG_DATA_HOME ;; *) DATA=$HOME/.local/share ;; esac
+DEST=${TPR_HOME:-$DATA/TreasurePlanetRecompiled}
+fail() {
+    msg="Treasure Planet Recompiled can't start: $1"
+    echo "$msg" >&2
+    command -v kdialog >/dev/null 2>&1 && kdialog --error "$msg" 2>/dev/null && exit 1
+    command -v zenity >/dev/null 2>&1 && zenity --error --text="$msg" 2>/dev/null
+    exit 1
+}
+rel="$ver${bid:+ $bid}"
+# Never copy over someone else's files: a folder that already holds things must be this game's (an earlier
+# AppImage copy, or the tarball unpacked there).
+if [ -d "$DEST" ] && [ ! -e "$DEST/.appimage-version" ] && [ ! -e "$DEST/$GAME" ] && [ -n "$(ls -A "$DEST" 2>/dev/null)" ]; then
+    fail "$DEST already holds other files. Start it with TPR_HOME=<an empty folder> to put the game elsewhere."
+fi
+have=$(cat "$DEST/.appimage-version" 2>/dev/null)
+if [ "$have" != "$rel" ] || [ ! -x "$DEST/$GAME" ]; then
+    mkdir -p "$DEST" || fail "the folder $DEST can't be made."
+    # Marked as ours before the copy: a copy cut short (a full drive, a logout) is then finished at the next
+    # start instead of the folder being refused as someone else's.
+    printf 'incomplete\n' > "$DEST/.appimage-version" || fail "the folder $DEST can't be written to."
+    # The framework's sources are the release's own: the old version's go first, so no stale file stays.
+    # Everything the game made (build-release, generated, disc, saves, logs, settings) is kept.
+    rm -rf "$DEST/psxrecomp" "$DEST/recomp-ui"
+    cp -R "$HERE/." "$DEST/" || fail "copying the game into $DEST failed (is the drive full?)."
+    printf '%s\n' "$rel" > "$DEST/.appimage-version"
+fi
+forget_old_build "$DEST"
+# The program finds its folder from its own path: the AppImage's variables would point it back into the mount.
+export TPR_APPIMAGE="${APPIMAGE:-unpacked}"
+unset APPIMAGE APPDIR ARGV0 OWD
+cd "$DEST" || fail "the folder $DEST can't be opened."
+DEST=$(pwd -P)
+exec "$DEST/$GAME" "$@"

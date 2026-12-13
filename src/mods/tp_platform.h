@@ -57,6 +57,9 @@ FILE *tp_freopen(const char *path, const char *mode, FILE *stream);
 int tp_file_info(const char *path, long long *mtime, long long *size);   /* 1 if it is there; -1s if not */
 int tp_remove(const char *path);                /* 1 if removed */
 int tp_rename(const char *from, const char *to);   /* 1 if renamed (Windows: not over an existing file) */
+/* 1 if from now has to's name, replacing a file that was there in one step (a settings file written to a .tmp
+ * first, then put in place: a crash leaves the old file or the new one, never an empty one). */
+int tp_replace_file(const char *from, const char *to);
 int tp_make_dir(const char *path);              /* 1 if it is there now */
 int tp_full_path(const char *path, char *out, unsigned cap);   /* absolute, UTF-8 */
 /* Calls each(name) for the files in dir whose names start with prefix (names in UTF-8). */

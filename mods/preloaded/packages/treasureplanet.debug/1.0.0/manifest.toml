@@ -48,7 +48,7 @@ id = "treasureplanet.debug.invuln"
 [[feature]]
 id = "ammo"
 name = "Ammo"
-description = "Turns on the developers' Ammo option (likely infinite ammo)."
+description = "Turns on the developers' Ammo option, the game's published infinite musket ammunition cheat."
 group = "Debug & Practice"
 channel = "experimental"
 default_enabled = false

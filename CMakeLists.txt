@@ -28,6 +28,25 @@ if(GIT_FOUND AND EXISTS "${TP_FRAMEWORK_PATCH}" AND EXISTS "${PSXRECOMP_ROOT}/.g
     endif()
 endif()
 
+# The same for recomp-ui (patches/recomp-ui-local.patch: the disc pickers list every format the
+# setup reads). A release zip's recomp-ui is a plain copy that has them already (no .git).
+set(TP_UI_PATCH "${CMAKE_CURRENT_SOURCE_DIR}/patches/recomp-ui-local.patch")
+set(TP_UI_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/recomp-ui")
+if(GIT_FOUND AND EXISTS "${TP_UI_PATCH}" AND EXISTS "${TP_UI_ROOT}/.git")
+    execute_process(COMMAND "${GIT_EXECUTABLE}" apply --reverse --check "${TP_UI_PATCH}"
+        WORKING_DIRECTORY "${TP_UI_ROOT}" RESULT_VARIABLE _tp_ui_has_patch
+        OUTPUT_QUIET ERROR_QUIET)
+    if(NOT _tp_ui_has_patch EQUAL 0)
+        execute_process(COMMAND "${GIT_EXECUTABLE}" apply --whitespace=nowarn "${TP_UI_PATCH}"
+            WORKING_DIRECTORY "${TP_UI_ROOT}" RESULT_VARIABLE _tp_ui_apply)
+        if(NOT _tp_ui_apply EQUAL 0)
+            message(FATAL_ERROR "patches/recomp-ui-local.patch does not apply to ${TP_UI_ROOT}.\n"
+                "Check out the recomp-ui commit named in framework_pins.txt.")
+        endif()
+        message(STATUS "Applied patches/recomp-ui-local.patch to recomp-ui")
+    endif()
+endif()
+
 project(TreasurePlanetRecomp LANGUAGES C CXX)
 
 # The launcher's first-run setup: point it at your own disc, it generates the game code

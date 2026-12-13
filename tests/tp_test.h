@@ -63,6 +63,7 @@ void test_levelsel(void);
 void test_customlevels(void);
 void test_crash(void);
 void test_render(void);
+void test_cull(void);
 void test_report(void);
 void test_title(void);
 
