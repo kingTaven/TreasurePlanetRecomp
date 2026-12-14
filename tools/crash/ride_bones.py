@@ -1,23 +1,22 @@
 # ride_bones.py - Crash (or any character with a crash_bones rig) posed onto the game's
-# riding Jims - the solar surfer, the longboat - frame by frame. Pure Python, like
-# crash_bones.py, whose helpers and rig it uses.
+# riding Jims (the solar surfer, the longboat), frame by frame. Pure Python, using
+# crash_bones.py's helpers and rig.
 #
-# The riding Jims are low-resolution meshes of their own (half size, 1-unit precision),
-# so nothing is matched vertex by vertex. Each frame is reduced to a few CONTROL POINTS
-# measured on the riding Jim, and the character is posed by its own skeleton:
+# The riding Jims are low-resolution meshes of their own (half size, 1-unit precision), so
+# nothing is matched vertex by vertex: each frame is reduced to a few CONTROL POINTS on the
+# riding Jim, and the character is posed by its own skeleton:
 #   thigh rings  the one piece every riding Jim shares with an on-foot Jim (4-5 vertices
-#                per leg; found through identical triangles and kept only where one
-#                scaled rigid motion explains them in every frame). Their motion places
-#                the on-foot rig's hip and knee joints, and gives the size ratio.
+#                per leg, found through identical triangles, kept where one scaled rigid
+#                motion explains them in every frame): they place the rig's hip and knee
+#                joints and give the size ratio.
 #   soles        the lowest shoe patches (his feet on the board)
 #   hands        the skin patches farthest from the hair along the body surface
 #   head         hair and head vertices (head turn)
 #   torso        hips -> left, pelvis -> head -> up (built the same way on the
 #                character's rest pose, so a leaning rest pose doesn't skew it)
-# The character's legs reach the soles by two-bone IK (knees bending the way Jim's
-# point), arms reach the hands by IK (stretching up to MAX_STRETCH), the head follows
-# Jim's, and the pelvis moves toward the feet when the legs are shorter than Jim's.
-# Everything is smoothed within each animation.
+# Legs reach the soles and arms the hands by two-bone IK (knees bending Jim's way, arms
+# stretching up to MAX_STRETCH), the head follows Jim's, and the pelvis moves toward the feet
+# when the legs are shorter than Jim's. Everything is smoothed within each animation.
 import heapq, math, random
 import crash_bones as cb
 from crash_bones import add, sub, mul, dot, cross, norm, unit, mean, mv, mm, tr

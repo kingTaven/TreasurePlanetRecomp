@@ -13,27 +13,32 @@ enters one chosen function.
 |---|---|
 | `tp_plugin.c` | **Start here.** The one place every feature is connected to the framework. |
 | `tp_game.h` | Every game address and fact we use, named, with how we know it. |
-| `tp_char.c` | Playing as Crash on foot (F11, F7). |
+| `tp_char.c`, `tp_char_attach.c` | Playing as Crash on foot (F11, F7); Jim's head and weapon arms while Crash is in. |
 | `tp_spin.c` | Crash's spin - the first character *action*. |
 | `tp_ride.c` | Crash on the race vehicles. |
 | `tp_hud.c`, `tp_widescreen.c` | The widescreen setting, the HUD, menus and prompts. |
 | `tp_title.c` | Quit to Desktop and the Warp picker on the title screen. |
+| `tp_tag.c` | The version tag ("TPR 0.1.4") on every loading screen, in the game's own font. |
 | `tp_debug.c`, `tp_flycam.c` | Developer options, the Debug Info overlay, FlyCam. |
 | `tp_research.c` | Reverse-engineering tools (off unless "Research Tools" is ticked). |
 | `tp_console.c`, `tp_gamelog.c`, `tp_watch.c` | The console (`docs/CONSOLE.md`): the screen, the game's own messages, what the game is doing. |
 | `tp_screen.c` | The text layer over the picture, shared by the console and Debug Info. |
 | `tp_levelsel.c` | Level Select in the pause menu (`docs/LEVEL_SELECT.md`). |
-| `tp_log`, `tp_guest`, `tp_mem`, `tp_platform` | Small foundations, see below. |
+| `tp_customlevels.c` | Custom levels from packages, played in a spare level slot. |
+| `tp_render.c` | The larger render space (always on). |
+| `tp_report.c`, `tp_crash.c` | Crash reports a player can send; why and where the game stopped itself. |
+| `tp_log`, `tp_guest`, `tp_mem`, `tp_platform`, `tp_files` | Small foundations, see below. |
 
 Each `.c` file starts with a comment explaining what it does and how. Each `.h`
 file is the module's interface: what other modules may call.
 
 ## Features: standard and Mods page
 
-**Standard** behaviour is always on and has no Mods-page entry: the widescreen
-setting (switched in the game's own Options menus or with F12) and Quit to Desktop.
-These use the framework's game hooks `psx_game_register_activation/vblank` (a local
-framework patch).
+**Standard** behaviour has no Mods-page entry: the widescreen setting (off until
+switched on in the game's own Options menus or with F12), Quit to Desktop, the
+version tag on loading screens, custom levels (nothing happens without a level
+package), the larger render space and the crash reports. These use the framework's game hooks
+`psx_game_register_activation/vblank` (a local framework patch).
 
 **Mods-page features** come from the package
 `mods/preloaded/packages/treasureplanet.debug/1.0.0/manifest.toml`. Each
@@ -49,6 +54,7 @@ framework patch).
 | Research Tools | `research` | `tp_research.c` | F5, F8 |
 | Console | `console` | `tp_console.c`, `tp_gamelog.c`, `tp_watch.c` | `` ` ``, Tab, PgUp, PgDn, End |
 | Level Select (pause menu) | `level-select` | `tp_levelsel.c` | |
+| Instant Title | none: a patch in the manifest | | |
 
 A feature runs **only** when ticked. No feature depends on another: Crash does not
 need Debug Info, the spin's textures do not need FlyCam. (`tests/test_plugin.c`
@@ -77,7 +83,7 @@ and needs `pwsh tools\regen.ps1` once.
 
 Models and animations we add must live in memory the game can read. The framework
 hands out memory in Expansion 1 (`0x9F000000`) and never takes it back, so
-`tp_mem.c` reserves three fixed **arenas** when the Crash feature activates and
+`tp_mem.c` reserves fixed **arenas**, each once, when its feature activates, and
 reuses them:
 
 | Arena | Size | Holds | Emptied when |
@@ -85,6 +91,7 @@ reuses them:
 | blob | 544 KB | Crash's blob and his vertex buffer | a different blob loads (other Jim, F7) |
 | level | 64 KB | copies of Jim's attachments | every swap-in |
 | ride | 192 KB | the rider copy in a race | every rider build |
+| menu | 8 KB | Level Select's pause-menu pages | never (built once) |
 
 The Debug Info overlay shows how full each one is. A request that does not fit is
 refused and logged; nothing overflows. The test suite checks the real blobs and all
@@ -108,7 +115,8 @@ race sets fit.
    (`tp_research_on()`).
 5. **SDL only in `tp_platform.c`.** Keys, gamepad clicks, files next to the exe and
    time all go through `tp_platform.h`, so the tests can run every other module
-   against RAM snapshots.
+   against RAM snapshots. Files by path go through `tp_files.c` (UTF-8 paths on
+   Windows too).
 
 ## Adding a character action
 

@@ -1,10 +1,7 @@
 /* tp_debug.c - the developers' debug options and the Debug Info overlay.
- *
- * Each option feature forces one of the developers' own options on every frame
- * (their option objects exist in the retail game; see tp_game.h).
- * The overlay is drawn by the framework's host OSD over the finished frame, so it is
- * always on top (title menus included) and independent of widescreen, resolution and
- * the game's draw order. It is a status display only: nothing else hangs off it. */
+ * Each option feature forces one of the developers' own options on every frame (tp_game.h).
+ * The overlay is the framework's host OSD over the finished frame: always on top, independent of
+ * widescreen, resolution and the game's draw order. Status only: nothing else depends on it. */
 #include "tp_debug.h"
 #include "tp_char.h"
 #include "tp_game.h"

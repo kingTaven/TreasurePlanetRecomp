@@ -19,10 +19,19 @@ plugins' own log goes to `build-tests/tests.log`.
 | `test_ride.c` | On every race snapshot Crash goes on the rider; the vehicle keeps every vertex of every frame; the copy fits the ride arena; restoring is exact. |
 | `test_levelsel.c` | Against a pause menu laid out as the game's builder makes it: the entry goes into item 8 and nothing else changes; our pages show their items in 9-19 and the game's come back byte for byte when the menu returns to its own pages or Start closes it; picking Level 3 makes exactly the pause menu's exit calls (state restore, exit type 4) with slot 7, from the pause page, registers restored; a picked demo stays playable only while in it; an unexpected pause menu is left alone. |
 | `test_hud.c` | In Levels 1 and 3 the HUD moves at 16:9 and every byte is back at 4:3. |
+| `test_title.c` | Quit to Desktop and Warp go into the title menu past FRONTEND's own memory and touch nothing else; a rebuilt menu stays clean; an older debug package's patches are moved; code that isn't the expected FRONTEND is left alone. |
+| `test_tag.c` | The loading-screen tag: the game's own font found in `D1/GLOBAL.WAD` and the text drawn the way the game draws it (size, colours, shadow); up from a loading screen's first frame to its last and at no other time, also when a save state lands on one. |
+| `test_render.c` | The larger render space: the two buffers move one at a time and the limit rises only once both have; nothing moves on the title, in the credits or before the game sets its buffers up; a swap racing a move gets its old base back; game.toml's big-polygon patches point at the bigger list. |
+| `test_cull.c` | Every widescreen culling site game.toml names is the expected instruction in the game's own EXE. |
+| `test_crash.c` | The game's two stop screens (CPU exception, render overflow) each write a crash report. |
+| `test_report.c` | Crash reports: user and PC names out of every path, a zip any tool opens, a run that ended on an error reported at the next start and one that just stopped not reported, a second copy left alone, the kernel memory repair reported once. |
+| `test_customlevels.c` | A custom level's record goes into its host slot and the host's own comes back. |
+| `test_research.c` | The hit detector, and F5 making `research/disc` when it isn't there. |
 
 Files used (skipped, not failed, when missing): `research/disc/player_L05_8011CF50.bin`,
 `research/disc/player_L07_8011DAAC.bin`, `research/disc/race/race_*.bin`,
-`build-release/crash_tp.bin`, `crash_tp_179.bin`, `crash_ride.bin`.
+`build-release/crash_tp.bin`, `crash_tp_179.bin`, `crash_ride.bin`, and the game's own
+files (`disc/SCUS_946.47`, `FRONTEND.BIN`, `GLOBAL.INF` and `GLOBAL.WAD`) from an extracted disc. Read the SKIP lines.
 
 ## Adding a test
 
@@ -30,6 +39,12 @@ Write `tests/test_<name>.c` with a `void test_<name>(void)`, declare it in
 `tp_test.h`, call it from `test_main.c`. Load a snapshot with `fake_load_ram`, drive the
 module (`fake_key` + its frame function), and `CHECK` the result. The strongest check
 is usually "after undoing, RAM equals the snapshot": `tt_ram_diff`.
+
+## The framework's own tests
+
+Our framework changes (`patches/`) come with tests in `psxrecomp/runtime/tests`: configure
+`psxrecomp/runtime` with `-DBUILD_TESTING=ON`, build, and run them (`ctest`). Some fail on the
+framework's own pinned code as well; compare with a run before your change.
 
 ## The tools
 
@@ -42,4 +57,5 @@ Run it after changing any tool, before committing.
 Anything drawn, timing, and the framework's own behaviour. After changes, check in game:
 Crash on and off in Levels 1 and 3
 and a race, a spin, F7, FlyCam, the widescreen toggle in both Options menus, Warp and
-Quit to Desktop on the title screen.
+Quit to Desktop on the title screen, and the version tag in the bottom right corner of a
+loading screen (and gone once the level is on).

@@ -4,11 +4,10 @@
 #   python crash_to_tp.py <crash.json> <jim.json> <out .bin>
 #
 # What goes in:
-#   * Crash's model (crash_space.py places and colours him), SIMPLIFIED to exactly Jim's
-#     drawn vertex count (QEM collapses that keep original vertices, crash_mesh.py) and
-#     renumbered so his vertex i is the one nearest Jim's vertex i. Every engine system
-#     sized or indexed for Jim's mesh (second draw passes, the glider, respawn, effects)
-#     then works on Crash unchanged.
+#   * Crash's model (crash_space.py places and colours him), simplified to exactly Jim's
+#     drawn vertex count (crash_mesh.py) and renumbered so his vertex i is the one nearest
+#     Jim's vertex i: every engine system sized or indexed for Jim's mesh (second draw
+#     passes, the glider, respawn, effects) then works on Crash unchanged.
 #   * Jim's ANCHORS: his vertices that no triangle uses (item attachment points: glider
 #     grip, sword, pistol). Every frame carries Jim's exact anchor track there.
 #   * Crash's OWN animations wherever he has one (CRASH_OWN: idle, walk, run, jumps,
@@ -18,10 +17,7 @@
 #     crash folder, or TPCR_SPIN), played by the plugin on Triangle.
 # Another Jim than Level 1's (the shirt Jim) needs Level 1's jim.json as reference for
 # the rig (next to the given jim.json, or TPCR_REF_JIM).
-#
-# The steps, in the order the file is written: match Crash to Jim, rig, triangles and
-# colours, the model record, the spin model, the animation records, the spin block, and
-# the tables and header.
+# The numbered sections below follow the order the file is written in.
 import json, math, os, struct, sys
 import crash_bones
 from crash_mesh import decimate

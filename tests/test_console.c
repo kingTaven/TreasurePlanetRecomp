@@ -252,8 +252,8 @@ void test_console(void) {
     CHECK(newest_is("tpgame: load steps 1 2") && strcmp(tp_log_recent(1), "tpgame: load steps 5 6") == 0,
           "two loads' steps kept apart: \"%s\" / \"%s\"", tp_log_recent(1), newest());
 
-    /* --- a level that never leaves play (a custom level said 39.8 s, its first aim): playable
-     *     once the data is in and the tick runs, with no state change at all --- */
+    /* --- a level that never leaves play: playable once the data is in and the tick runs,
+     *     with no state change at all --- */
     put_word(TP_GAME_TICK, 300u); tp_console_frame();
     put_word(TP_LEVEL_CUR, TP_SLOT_LEVEL1 + 2u); tp_console_frame();          /* Level 3; play all along */
     c = cpu_call(put_str("Opening wad\n"), 0, 0, 0, GAME_RA); tp_gamelog_debug(&c, TP_HOOK_DEBUG_PRINT);

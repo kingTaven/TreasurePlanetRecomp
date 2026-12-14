@@ -1,18 +1,9 @@
-/* tp_crash.c - when the game stops itself, say exactly why and where (docs/RESEARCH.md,
- * "Crash reports").
- *
- * Treasure Planet kept two of its developers' stop screens, and both end the session:
- *   * a CPU exception (a bad address, a bus error) ends in its exception report
- *     (TP_HOOK_EXCEPTION): the cause, the last place the game marked ("Got to: <file> line
- *     <n>"), the program counter and every register, from the exception frame;
- *   * a frame that needs more drawing space than the game has (its "renderspace",
- *     TP_RENDER_LIMIT bytes) ends in its render-overflow report (TP_HOOK_RENDER_OVERFLOW):
- *     the bytes needed, the level and position, and what each render function used.
- * Both draw with the debug font, and the session can end before they show. With the console
- * feature on, each report's entry writes crash_report.txt next to the game at once, from the
- * same values the game reads, with the level (a custom level by name), Jim's position and
- * facing, and the log's last lines - and crash_ram.bin beside it, the game's 2 MB of memory at
- * that moment (as an F5 snapshot), so every crash can be looked into afterwards. */
+/* tp_crash.c - when the game stops itself, say why and where (docs/RESEARCH.md, "Crash reports").
+ * The game kept two of its developers' stop screens, and both end the session: the CPU exception
+ * report (TP_HOOK_EXCEPTION) and the render-overflow report (TP_HOOK_RENDER_OVERFLOW: a frame needs
+ * more than TP_RENDER_LIMIT bytes of "renderspace"). The session can end before they show, so with
+ * the console feature on each report's entry writes crash_report.txt next to the game at once, and
+ * crash_ram.bin beside it: the game's 2 MB of memory at that moment (as an F5 snapshot). */
 #include "tp_crash.h"
 #include "cpu_state.h"
 #include "tp_game.h"

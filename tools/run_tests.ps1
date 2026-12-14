@@ -1,9 +1,9 @@
-# run_tests.ps1 - build the plugin test suite and run it against your snapshots and blobs.
+# run_tests.ps1 - build the plugin test suite and run it.
 #   pwsh tools\run_tests.ps1     (after a game build, in the same build environment)
-# It builds tests\ into build-tests\ with the same generator and compiler as the game
-# build (read from build-release\CMakeCache.txt), then runs tp_tests with the project
-# folder, so it finds research\disc\... snapshots and build-release\ blobs. A test
-# whose files are missing is skipped, not failed. Exit code 0 = everything passed.
+# Builds tests\ into build-tests\ with the game build's generator and compiler (from
+# build-release\CMakeCache.txt), then runs tp_tests with the project folder, where it finds
+# its snapshots and the build-release\ blobs. A test whose files are missing is skipped, not
+# failed. Exit code 0 = everything passed.
 param([string]$Root = (Split-Path $PSScriptRoot))
 $ErrorActionPreference = 'Stop'
 $cache = Join-Path $Root 'build-release\CMakeCache.txt'

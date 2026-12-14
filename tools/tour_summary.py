@@ -1,7 +1,7 @@
 # tour_summary.py - one table of the level tour from one or more run logs:
 # per level, the player model(s) seen (vertices / animation slots), what F11 did,
 # spins, moves that fell back to idle, game resets, and the RAM snapshots taken.
-#   python tools\tour_summary.py research\notes\tour_*.log > research\notes\tour_summary.md
+#   python tools\tour_summary.py <logs>\tour_*.log > tour_summary.md
 import glob, re, sys
 from collections import OrderedDict
 

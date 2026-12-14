@@ -1,6 +1,3 @@
-# Autofilled by tools/new_project_layout/probe_disc.py from your legal dump.
-# Review before shipping. Runtime quirks / overlay seeds still need hand work.
-
 [game]
 name = "TreasurePlanet"
 id = "SCUS-94647"
@@ -45,7 +42,7 @@ other_releases = [
 seeds = "seeds/ghidra_funcs.txt"
 out_dir = "generated"
 strict = true
-mod_function_entry_funcs = ["0x8001D048", "0x8003C600", "0x8003BB74", "0x8009D69C", "0x8009D6B4", "0x8006BD40", "0x8003C8BC", "0x8003C180"]   # FlyCam switch point (debug text routine)
+mod_function_entry_funcs = ["0x8001D048", "0x8003C600", "0x8003BB74", "0x8009D69C", "0x8009D6B4", "0x8006BD40", "0x8003C8BC", "0x8003C180"]   # the mod's entry hooks (TP_HOOK_* in src/mods/tp_game.h)
 
 [runtime]
 window_title = "TreasurePlanet Recompiled"
@@ -55,12 +52,11 @@ overlay_cache = true
 [video]
 renderer = "software"
 aspect_ratio = "16:9"
-# The software renderer draws on one CPU core: at 3x and 4x Internal resolution it ran at 36-44 frames a
-# second instead of 60 (2026-12-06), so it stops at 2x; OpenGL keeps 1x-4x.
+# The software renderer draws on one CPU core and manages only 36-44 fps at 3x and 4x Internal
+# resolution, so it stops at 2x; OpenGL keeps 1x-4x.
 software_max_supersampling = 2
-# "Perspective textures" never reached a triangle in this game: 0 of about 1.25 million in Level 1, with the box,
-# the PGXP mod and its CPU mode (2026-12-06). The framework can't follow the game's vertex packets back to their
-# depth, so the launcher doesn't show the box and a saved tick is ignored.
+# "Perspective textures" never reaches a triangle in this game: the framework can't follow its vertex
+# packets back to their depth. So the launcher hides the box and ignores a saved tick.
 offer_perspective_textures = false
 
 [widescreen]
@@ -75,10 +71,9 @@ vxrange_sites = ["0x80062CBC",   # world_polys_draw's far-vertex x test (see the
 
 [controller]
 default_mode = "digital"
-
-# Online mount gate: digests + track count + optional TOC fingerprint
-# (see docs/NETPLAY.md).
 multitap_analog = true
+
+# Netplay accepts only the same dump: a .cue, this track count and TOC fingerprint (psxrecomp/docs/NETPLAY.md).
 [netplay]
 require_cue = true
 required_tracks = 1
@@ -91,10 +86,8 @@ required_disc_fp = "db6d6e6eb9d6dcb8b107cf8a91edc15bf30003a7a8f3f77fb9e24756764a
 # instruction as the game wrote it and then adds k * m, m being the live widescreen margin
 # (psx_ws_x_margin: 0 at 4:3, 85 at 16:9): +65536 moves the left edge to -m, -131072 the
 # right edge to 512 + m. At 4:3 the game's own culling runs unchanged, and the edges follow
-# the Widescreen option while the game runs. Up to 0.1.2, 23 ws-* patches nopped the side
-# bits instead, so the game never culled at the sides, at 4:3 too: slower races and a
-# flooded big-polygon list (up to 298 entries in the Spaceport Race). tests/test_cull.c runs
-# every site's code from the EXE at margins 0 and 85.
+# the Widescreen option while the game runs. tests/test_cull.c runs every site's code from
+# the EXE at margins 0 and 85.
 
 # world_polys_draw, near-camera vertices (one per vertex)
 [[widescreen.cull.margin]]
@@ -255,7 +248,7 @@ note       = "sra a3,v0,16: a sector's |x|, also its fully-inside test"
 # The same 45-degree cone in the three object lists drawn after the level's polygons (0x8001AEC4
 # and draw_step): 0x8001A7EC (drawn by FUN_80066844) and 0x8001AA5C (drawn by FUN_80066CA4), whose
 # |x| also decides "fully inside, no outcodes", and 0x80093740 (drawn by FUN_8009398C, whose
-# outcode tests are the margin sites above). The old ws-* patches never widened these.
+# outcode tests are the margin sites above).
 [[widescreen.cull.margin]]
 address    = "0x8001A9A4"
 expected   = "0x00031C03"
@@ -1030,18 +1023,14 @@ replacement = "0x00000000"
 note        = "Widescreen confirm prompts: R: nop (shadow y set up front)"
 
 # The near-camera queues stay where the game keeps them (256 entries each at 0x800BEA54 / 0x800BF654).
-# Removed 2026-12-06: 12 "queue-*" patches that moved them to 0x801D0000 / 0x801DC000 (4096 entries) for custom
-# levels. That RAM is the game's own render space whenever its own buffers are in use (the title after a level,
-# every level teardown), so triangles overwrote the queues, the split pass took a triangle for a queue entry and
-# linked a triangle at 0xB6, over the BIOS B0 call vector: the quit-to-main-menu flicker and hang (fixed in
-# 0.1.2). Bigger queues need memory no game state uses.
+# Bigger queues need RAM no game state uses: 0x801D0000 / 0x801DC000, for one, is the game's own render
+# space at the title after a level and during every level teardown.
 
 # The big-polygon list moves to the mod's GPU DMA aperture (0x80800000, 32768 entries; tp_render_place_bigpoly).
 # The game lists every polygon 1024+ pixels across or 511+ down at 0x80012024 (256 entries of 8 bytes, write
 # pointer at scratchpad 0x1F800000) with no bounds check, and the split pass at 0x80066248 cuts them up using
-# constant tables right after the list (0x80012824..0x80012984). The ws-* culling patches above keep polygons
-# beyond the left and right screen edges, so the Spaceport Race listed 256+ of them (the original: 2), wrote over
-# those tables, and from then on every split polygon drew as garbage (0.1.0 to 0.1.2, found 2026-12-06).
+# constant tables right after the list (0x80012824..0x80012984). An overflow wrecks those tables for the rest
+# of the session, and every split polygon then draws as garbage.
 # These are the only references (three resets and the split pass; no level BIN has any).
 [[recompiler.patch]]
 id          = "bigpoly-8006289c"

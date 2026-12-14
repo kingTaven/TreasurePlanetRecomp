@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# The Linux release: one folder, packed as a .tar.xz and as an AppImage (RecompLauncher's rule: "a tarball and an
-# AppImage of the same folder"; docs/LINUX.md).
+# The Linux release: one folder, packed as a .tar.xz and as an AppImage (RecompLauncher wants both, made from
+# the same folder).
 #
 # Usage:
 #   scripts/package_linux_release.sh <stage dir> <AppImage runtime> [out dir]
@@ -41,7 +41,10 @@ cp "${ROOT}/assets/psxrecomp.png" "${APPDIR}/.DirIcon"
 for f in recomplauncher.json VERSION game.toml; do
   [[ -f "${APPDIR}/${f}" ]] || { echo "error: ${f} missing from the stage" >&2; exit 1; }
 done
-if find "${APPDIR}" -name 'recompdata' -o -iname 'scph*.bin' | grep -q .; then
+# A retail BIOS by name (scph1001.bin, US-PSX-SCPH1001.BIN; the framework's SCPH*.toml and seed .json are not
+# dumps) or by size (512 KB, any name; OpenBIOS's is the one allowed).
+if find "${APPDIR}" -name 'recompdata' -o -iname '*scph*.bin' -o -iname '*scph*.rom' \
+     -o \( -type f -size 524288c ! -path "${APPDIR}/psxrecomp/bios/openbios.bin" \) | grep -q .; then
   echo "error: the stage holds a recompdata folder or a retail BIOS: never shipped" >&2; exit 1
 fi
 # No trace of the PC that built it: no file may name this machine's home folder, a Windows drive as WSL shows it
@@ -57,9 +60,8 @@ if [[ -n "${found}" ]]; then
   printf '%s\n' "${found//"${APPDIR}/"/  }" >&2; exit 1
 fi
 
-# The build's fingerprint (every file's name and content): AppRun compares it with the one a folder was set up
-# from, so a release rebuilt with the same VERSION (a test build with fixes) still replaces the old files and the
-# game is built again from them, instead of the setup calling the old game "Already built".
+# The build's fingerprint (every file's name and content). AppRun compares it with the one a folder was set up
+# from, so a rebuilt release with the same VERSION still replaces the old files and the game is built again.
 ( cd "${APPDIR}" && find . -type f ! -name BUILD-ID -print0 | LC_ALL=C sort -z | xargs -0 sha256sum \
   | sha256sum | cut -c1-16 ) > "${APPDIR}/BUILD-ID"
 echo "build id $(cat "${APPDIR}/BUILD-ID")"

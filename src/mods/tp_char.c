@@ -1,11 +1,6 @@
-/* tp_char.c - playing as another character on foot (see tp_char.h).
- *
- * Contents, in order:
- *   1. the blob: loading crash_tp*.bin into the blob arena (format TPCR, docs/FORMATS.md)
- *   2. swap in: point Jim's instance, animation slots and vertex buffer at the character
- *   3. restore Jim
- *   4. every frame: notice the game rebuilding Jim, keep attachments and the spin going
- *   5. keys: F11 swap (Shift+F11 forces a blob onto a Jim it wasn't built for), F7 reload */
+/* tp_char.c - playing as another character on foot (see tp_char.h). In order: 1. loading
+ * crash_tp*.bin (TPCR, docs/FORMATS.md) into the blob arena, 2. swap in, 3. restore Jim,
+ * 4. every frame: notice the game rebuilding Jim, 5. keys (F11 swap, F7 reload). */
 #include "tp_char.h"
 #include "tp_game.h"
 #include "tp_guest.h"
@@ -36,10 +31,8 @@ int tp_char_owns(uint32_t addr) { return cr.base && addr >= cr.base && addr < cr
 void tp_char_activate(void) { (void)tp_mem_reserve_all(); }
 
 /* ------------------------------------------------------------------- 1. the blob --
- * TPCR header, 12 u32: "TPCR", version, vertex count, model offset, record count,
- * record table offset, slot map offset, relocation count, relocation list offset,
- * bounding radius, slot map length (v2+), spin block offset (v4+). The relocation list
- * holds offsets of words that are offsets in the file and become addresses here. */
+ * TPCR header: 12 u32 in the order below (docs/FORMATS.md). The relocation list holds
+ * the offsets of words that are file offsets and become addresses here. */
 typedef struct {
     uint32_t magic, version, nv, model, nanim, atab, smap, nreloc, reloc, radius, nslotmap, spin;
 } tp_tpcr_header;
@@ -132,8 +125,7 @@ static int tp_char_swap_in(int force) {
         tp_ride_log_riders();                                          /* a rider without a set? log it */
         return 0;
     }
-    /* the blob built for this Jim: crash_tp_<vertex count>.bin, or crash_tp.bin (Level 1's).
-     * A Jim with no matching blob is refused; Shift+F11 forces the loaded one onto him. */
+    /* A Jim with no blob built for him is refused; Shift+F11 forces the loaded one onto him. */
     const unsigned nv = tp_r16(inst + TP_INST_NV);
     if (!tp_char_load(nv)) return 0;
     if (cr.src_nv != nv && !force) {
@@ -149,7 +141,7 @@ static int tp_char_swap_in(int force) {
     cr_jim_nv     = tp_r16(inst + TP_INST_NV);
     cr_jim_radius = tp_r16(inst + TP_INST_RADIUS);
     cr.jim_buf    = tp_r32(TP_ANIM_BUF);
-    {   /* Jim's table runs up to the pointer at instance +0x18 (76 slots in Level 1); bosses have none */
+    {   /* Jim's table runs up to the pointer at instance +0x18; bosses have none */
         const uint32_t end = tp_r32(inst + TP_INST_TABLE_END);
         cr.nslots = (tp_is_ram(end) && end > t) ? (end - t) / 4u : cr.nslotmap;
         if (cr.nslots > TP_CR_MAX_SLOTS) cr.nslots = TP_CR_MAX_SLOTS;
@@ -180,10 +172,9 @@ static int tp_char_swap_in(int force) {
     }
     tp_log(TPL_CHAR, "table has %u slots: %u mapped, %u fallback", cr.nslots, mapped, fallback);
 
-    /* Jim's records with flag bit 0 (Level 1: slot 26, the ledge climb-up) carry a
-     * root-motion table, one word per frame after the frame pointers, that moves him
-     * during the move. His records have padding there, which the game would read as
-     * huge motion; copy Jim's table into his record for every such slot. */
+    /* Jim's records with flag bit 0 (e.g. the ledge climb-up) carry a root-motion table, one
+     * word per frame after the frame pointers. His records have padding there, which the
+     * game would read as huge motion: copy Jim's table into his record. */
     for (uint32_t s = 0; s < cr.nslots; ++s) {
         const uint32_t jr = cr_jim_slots[s], hr = tp_r32(t + 4u * s);
         if (!tp_is_ram(jr) || !tp_char_owns(hr)) continue;
@@ -296,8 +287,8 @@ static void tp_char_watch(void) {
 
 /* ------------------------------------------------------------------------ 5. keys --
  * F11: in a race, the rider; otherwise swap Crash in or out (Shift: force the blob).
- * F7: put Jim back, forget the loaded files, and on the next frame swap in again with
- * the files read fresh from disk (after build_crash.ps1). */
+ * F7: put Jim back, forget the loaded files, and swap in again next frame with the files
+ * read fresh from disk. */
 static void tp_char_toggle(int force) {
     if (!cr.on && tp_ride_available()) { tp_ride_toggle(); return; }
     if (cr.on) tp_char_restore();

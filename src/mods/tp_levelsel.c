@@ -1,30 +1,9 @@
-/* tp_levelsel.c - "Level Select" in the pause menu.
- *
- * Pause, pick "Level Select", pick a world, pick a level (or "Restart this level"): the
- * game goes there straight away. Built from the game's own menu engine (docs/RESEARCH.md, "The pause menu"), so
- * it looks, sounds and navigates like the game's pages (back items, the page slide):
- *
- *   * "Level Select" is a submenu item in the pause page's never-used item 8, the page
- *     extended to end there. The builder rebuilds the pause menu each time the game
- *     pauses; the entry goes back in each time.
- *   * Our pages - the group list, each group's levels - are page objects in our own
- *     memory. Their items borrow pool items 9-19 (the Options pages' items, not shown
- *     while ours are), written in when one of our pages comes up and the stock items put
- *     back as soon as the menu moves to a page that isn't ours.
- *   * Each level is a submenu item whose page is a "warp page" of its own. The moment the
- *     engine opens one, it is the level that was picked: the menu is closed and the level
- *     left the way the pause menu's own exit item does (TP_PM_EXIT_HND), with exit type 4
- *     to the chosen slot (tp_game.h, pause menu).
- *
- * All of it runs at the entry of the menu engine (TP_HOOK_MENU), before it reads input
- * or draws, so a page never shows another page's items; with Start down (the menu about
- * to close, possibly reading the Options items) the stock items go back first. The
- * vblank part only notices the menu closing and keeps a picked attract demo playable (as
- * the title's Warp does).
- *
- * The list is data (tp_ls_groups): adding a group or a level is a line here. Custom levels
- * from packages (tp_customlevels.c) follow in groups of their own, "Custom Levels". Limits from the pool: a page holds at most 11 items (back item included),
- * so up to 9 groups (the root page also has Restart), and up to 10 levels in a group. */
+/* tp_levelsel.c - "Level Select" in the pause menu, built from the game's own menu engine
+ * (docs/RESEARCH.md, "The pause menu"). The entry is the pause page's never-used item 8, put back
+ * each time the game rebuilds the pause menu. Our pages live in our own memory and borrow pool
+ * items 9-19 (the Options pages' items) while one is up. Each level opens a "warp page" of its
+ * own: the moment the engine opens one, the level is left the way the pause menu's exit item
+ * does. The list is data (tp_ls_groups); custom levels follow in groups of their own. */
 #include "tp_levelsel.h"
 #include "tp_customlevels.h"
 #include "cpu_state.h"
@@ -280,6 +259,8 @@ static void ls_warp(CPUState *cpu, unsigned w) {
     tp_log(TPL_LEVELSEL, "going to %s (slot %u)", name, slot);
 }
 
+/* At the menu engine's entry, before it reads input or draws: a page never shows another
+ * page's items. */
 void tp_levelsel_menu_hook(CPUState *cpu, uint32_t address) {
     (void)address;
     if (!G.ready) return;

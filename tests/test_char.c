@@ -1,12 +1,8 @@
 /* test_char.c - Crash on foot, against real snapshots and the real blobs:
- *   - F11 swaps him in on Level 1's coat Jim and Level 3's shirt Jim: model, vertex
- *     buffer and every animation slot are his, the attachments are copies;
- *   - F11 again restores Jim EXACTLY: no byte of the game's 2 MB differs afterwards
- *     except the animation frame (restarted on purpose);
- *   - the spin starts on Triangle, hits an enemy in reach (once), ends, and leaves
- *     nothing behind;
- *   - F7 reloads without leaking: guest memory stays what activation reserved,
- *     however often Crash is swapped, reloaded or switched between the two Jims. */
+ *   - F11 swaps him in on Level 1's coat Jim and Level 3's shirt Jim (model, buffer, slots, attachments);
+ *   - F11 again restores every byte of RAM except the restarted animation frame;
+ *   - the spin starts on Triangle, hits an enemy in reach once, ends and leaves nothing behind;
+ *   - F7 reloads and switching Jims take no more guest memory than activation reserved. */
 #include "tp_test.h"
 #include "tp_char.h"
 #include "tp_game.h"

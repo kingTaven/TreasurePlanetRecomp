@@ -17,8 +17,8 @@ static int rs_on = 0;
 int tp_research_on(void) { return rs_on; }
 void tp_research_activate(void) { rs_on = 1; tp_log(TPL_RESEARCH, "research tools on (F5 RAM snapshot, F8 VRAM dump)"); }
 
-/* research/disc/ in the working folder (the game folder; the project folder in a dev build), where every snapshot
- * goes: made when it isn't there. A release has no such folder, so every snapshot failed there. */
+/* Every snapshot goes to research/disc/ in the working folder (the game folder; the project
+ * folder in a dev build), made here when missing: a release has none. */
 static void rs_make_dir(void) { if (tp_make_dir("research")) tp_make_dir("research/disc"); }
 
 /* ------------------------------------------------------------ F5: RAM snapshot --
@@ -46,7 +46,7 @@ static void tp_rs_ram_snapshot(void) {
 
 /* ------------------------------------------------------------- F8: VRAM dump --
  * Read through the GPU port (GP0 C0 "copy VRAM to CPU", then GPUREAD), from the frame
- * hook. (The game's own StoreImage into GPU-DMA memory returned zeros; the port works.) */
+ * hook: the game's own StoreImage into GPU-DMA memory gives zeros. */
 static int rs_vram_req = 0;
 static void tp_rs_vram_key(void) { static tp_edge f8; if (tp_key_pressed(TP_KEY_F8, &f8)) rs_vram_req = 1; }
 void tp_research_hook(void) {
@@ -91,13 +91,11 @@ static void tp_rs_input(void) {
 }
 
 /* ------------------------------------------------------------- hit detector --
- * Compares every entity and breakable halfword by halfword (+0x00..+0x10E) with the
- * previous game frame. Fields that change in an object's first 120 game frames (movement,
- * animation, timers) are muted; so is any field after 3 changes. Everything else is
- * logged: that is how the hit bits and the death countdown were found.
- * It runs only on frames where the game's tick steps on (its logic ran: not while a level
- * loads or the game is paused - leaving the title zeroed every object's fields at tick 555,
- * the state still play), and starts over, learning afresh, when the level slot changes. */
+ * Compares every entity and breakable halfword by halfword (+0x00..+0x10E) with the previous
+ * game frame and logs what changes, muting fields that change in an object's first 120 game
+ * frames (movement, animation, timers) or after 3 changes. It runs only when the game's tick
+ * steps on (not while a level loads or the game is paused; leaving the title zeroes every
+ * object's fields with the state still play) and learns afresh when the level slot changes. */
 #define TP_HD_MAX 128u
 #define TP_HD_HW  0x88u
 static uint32_t hd_obj[TP_HD_MAX], hd_n = 0, hd_frame = 0, hd_slot = TP_SLOT_NONE, hd_tick = 0;

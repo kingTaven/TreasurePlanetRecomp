@@ -3,7 +3,7 @@
 # infos use semi-transparency, plus every other entry whose name starts with "Wi".
 # Used to find Crash's spin: in the game his body turns into a translucent swirl
 # with his head on top, which is a separate model with its own short animation.
-#   python crash1_inventory.py "Crash Bandicoot (USA).cue" research\disc\crash1_models.txt
+#   python crash1_inventory.py "Crash Bandicoot (USA).cue" crash1_models.txt
 import os, struct, sys
 from collections import defaultdict
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))

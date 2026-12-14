@@ -2,17 +2,17 @@
 """The program icon from the player's own disc: the game's memory-card skull.
 
 CMakeLists.txt runs this when the game is built (configure), so nothing of the game's is in this repo
-or in the download. The skull is a 16x16, 16-colour TIM picture inside D1/GLOBAL.WAD; it is scaled up
-by whole steps so it stays sharp, on its own dark square, as the game draws it on the memory card.
+or in the download. The skull is a 16x16, 16-colour TIM inside D1/GLOBAL.WAD, scaled up by whole
+steps so it stays sharp.
 
     python scripts/game_icon.py --project-root . --out build/game_icon [--disc image.cue]
 
 Looks for the disc in this order: --disc, game.toml's [game] disc, the copy the setup makes in the
 [prepare_disc] out_dir (disc/), then disc.cfg. Reads .cue/.bin (raw 2352-byte sectors) and .iso
 (2048). Writes psxrecomp.ico (16 to 256 px: the exe's icon) and psxrecomp.png (256 px: the window
-icon) into --out. Exits 1 with a reason when there is no readable disc or it holds another picture
-there (another version of the game): the build then keeps the framework's icon.
-Standard library only (any Python 3.8+).
+icon) into --out. Exits 1 with a reason when there is no readable disc or the skull isn't there
+(another version of the game): the build then keeps the framework's icon. Standard library only
+(Python 3.8+).
 """
 
 import argparse

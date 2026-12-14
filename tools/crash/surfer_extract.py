@@ -6,7 +6,7 @@
 # Writes a json with Jim's block (rest pose, triangles, every frame of the 13 riding
 # animations) plus what the plugin needs to rebuild the model per race, and prints a
 # summary line, including a fingerprint of Jim's part so races can be compared.
-#   python tools\crash\surfer_extract.py research\disc\race\race_L09.bin CrashData\ride\ride_L09.json
+#   python tools\crash\surfer_extract.py race_L09.bin <Crash data>\ride\ride_L09.json
 import hashlib, json, struct, sys
 
 SKIN, SHIRT, HAIR = (240, 184, 152), (120, 96, 64), (48, 32, 0)   # colours only Jim's part uses

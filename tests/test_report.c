@@ -26,7 +26,7 @@ static void put(const char *rel, const char *text) {
     FILE *f = fopen(p, "wb");
     if (f) { fputs(text, f); fclose(f); }
     /* Stamped with this program's "now": the report takes only files newer than the run's start, and WSL
-     * writing to a Windows drive gets Windows' file times, measured 2.5 s behind its own clock (2026-12-08). */
+     * writing to a Windows drive gets Windows' file times, which can run behind its own clock. */
     struct utimbuf t;
     t.actime = t.modtime = time(NULL);
     utime(p, &t);
@@ -331,7 +331,7 @@ void test_report(void) {
     tp_report_frame();                       /* the title menu: armed */
     tp_report_frame();
     CHECK(count_zips(&zl) == 1 && !logged("MEMORY DAMAGE"), "nothing changed, nothing done");
-    tp_w32(0x800000B4u, 0x801D1234u);        /* the quit-to-menu crash: a triangle linked over B0 */
+    tp_w32(0x800000B4u, 0x801D1234u);        /* a triangle linked over the B0 vector */
     tp_report_frame();
     CHECK(tp_r32(0x800000B4u) == 0x3C0800B4u, "put back (%08X)", tp_r32(0x800000B4u));
     CHECK(logged("MEMORY DAMAGE") && logged("0xB4 3C0800B4 -> 801D1234"), "logged with the word and the values");

@@ -1,25 +1,9 @@
-/* tp_char_attach.c - Jim's attachments while another character is swapped in.
- *
- * Jim is a body plus attachment instances listed at the player object +0x84 (0x28-byte
- * entries, +0 = instance): his head (textured) and his weapon arms (pistol arm, sword
- * arm; the boss fights add a throwing arm and a grenade). They position themselves from
- * Jim's vertices, so on Crash they would draw as long spikes. While Crash is in:
- *   - the head and anything textured get a HIDDEN copy of their model: same header, so
- *     whatever the game reads stays valid, but every polygon list empty;
- *   - a weapon arm gets a WEAPON copy while its weapon is in action, a hidden copy
- *     otherwise. The weapon copy keeps only what Jim holds - the character's own hand
- *     grips it - so it works for any character and any Jim:
- *       1. triangles with a skin-coloured corner are his hand or forearm: dropped;
- *       2. the rest splits into connected pieces; the piece reaching the attachment's
- *          origin (the elbow) is his sleeve: dropped;
- *       3. pieces clear of the elbow are the weapon or prop: kept, own colours.
- *     Measured on the coat, shirt and boss Jims: sleeves reach to 6-9 units of the
- *     elbow, weapons start 59+ units out (hence TP_ELBOW_CLEAR).
- *   - "in action" = the attachment plays its longest animation record (the swing, the
- *     shot); drawing, putting away and rest are shorter.
- * Copies come from the level arena, which is reset at every swap-in, so a copy never
- * outlives the level whose model it copied. The game swaps some attachment models
- * during play; each new original gets its own copies, and is remembered for restoring. */
+/* tp_char_attach.c - Jim's attachments while another character is swapped in. His head and
+ * weapon arms (player object +0x84: 0x28-byte entries, +0 = instance) position themselves from
+ * Jim's vertices, so on Crash they would draw as long spikes. The head and anything textured get
+ * a HIDDEN copy (same header, every polygon list empty); a weapon arm gets a WEAPON copy while it
+ * plays its longest record (the swing, the shot), a hidden one otherwise. Copies live in the
+ * level arena (reset at every swap-in); each model the game puts on an attachment gets its own. */
 #include "tp_char.h"
 #include "tp_game.h"
 #include "tp_guest.h"
@@ -27,7 +11,7 @@
 #include "tp_mem.h"
 
 #define TP_COPY_MAX      24u
-#define TP_ELBOW_CLEAR   30         /* units: pieces closer to the elbow are sleeve */
+#define TP_ELBOW_CLEAR   30         /* units: closer pieces are sleeve (sleeves reach 9 at most, weapons start 59+ out) */
 
 static struct {
     uint32_t inst, model, entry;    /* the attachment's instance, Jim's model on it, its list entry */
@@ -157,6 +141,9 @@ static uint32_t tp_uf_find(uint16_t *par, uint32_t x) {
     return x;
 }
 
+/* Keeps only what Jim holds, so the character's own hand grips it: triangles with a skin-coloured
+ * corner (hand, forearm) go, and so does the connected piece reaching the attachment's origin
+ * (the elbow: his sleeve); the pieces clear of it are the weapon, in their own colours. */
 static uint32_t tp_weapon_copy(uint32_t orig, uint32_t inst) {
     uint32_t m = tp_cached(orig, 1);
     if (m || tp_ncopy >= TP_COPY_MAX || !tp_is_model(orig)) return m;

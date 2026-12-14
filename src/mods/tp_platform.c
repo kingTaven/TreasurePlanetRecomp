@@ -235,7 +235,7 @@ static wchar_t *tp_wide(const char *s) {        /* UTF-8 to UTF-16, malloc'd */
 }
 
 int tp_ask_report(const char *text, const char *url, const char *file) {
-    if (getenv("TP_NO_CRASH_PROMPT")) return 0;  /* unattended runs (tools/sanity) */
+    if (getenv("TP_NO_CRASH_PROMPT")) return 0;  /* unattended test runs */
     wchar_t *t = tp_wide(text), *u = tp_wide(url);
     const int yes = t && MessageBoxW(NULL, t, L"Treasure Planet Recompiled",
                                      MB_YESNO | MB_ICONWARNING | MB_SETFOREGROUND | MB_TOPMOST) == IDYES;
@@ -253,11 +253,10 @@ int tp_ask_report(const char *text, const char *url, const char *file) {
     return yes;
 }
 #else
-/* Linux (and the other POSIX systems): the same reports as on Windows.
- *
- * Nobody reads the output of a game started from the desktop (a double-click, the menu: it goes to the
- * session's journal or nowhere) or from RecompLauncher (its pipe; the Windows build never gets one): the log
- * file takes it. A terminal, a pipe from a test tool or a file the player chose keep it. */
+/* Linux (and the other POSIX systems): the same reports as on Windows. Nobody reads the output of a game
+ * started from the desktop (it goes to the session's journal or nowhere) or from RecompLauncher (its pipe;
+ * the Windows build never gets one): the log file takes it. A terminal, a test tool's pipe or a file the
+ * player chose keep it. */
 int tp_output_is_free(void) {
     struct stat st;
     if (fstat(STDOUT_FILENO, &st) != 0) return 1;                /* closed */
@@ -286,8 +285,8 @@ long long tp_output_size(void) {
 }
 
 int tp_process_alive(unsigned pid) {
-    /* Another user's process (EPERM) is never this game. After a crash and a reboot the old id often belongs to a
-     * system process: counting it alive made every later start skip its report and its log. */
+    /* Another user's process (EPERM) is never this game: after a crash and a reboot the old id often belongs to
+     * a system process, and counting it alive would skip every later start's report and log. */
     if (!pid || kill((pid_t)pid, 0) != 0) return 0;
     char link[64], a[1024], b[1024];             /* and the same program (an id can be reused) */
     snprintf(link, sizeof link, "/proc/%u/exe", pid);
@@ -466,7 +465,7 @@ static int tp_yes_no(const char *title, const char *text) {
 }
 
 int tp_ask_report(const char *text, const char *url, const char *file) {
-    if (getenv("TP_NO_CRASH_PROMPT")) return 0;  /* unattended runs (tools/sanity) */
+    if (getenv("TP_NO_CRASH_PROMPT")) return 0;  /* unattended test runs */
     const int yes = tp_yes_no("Treasure Planet Recompiled", text);
     if (yes < 0) {                               /* no way to ask: the log says where the zip is */
         fprintf(stderr, "TreasurePlanet: a crash report was saved: %s\n  report it at %s\n", file, url);

@@ -1,8 +1,6 @@
-/* tp_spin.h - Crash's spin: an ACTION of the character (the first of its kind).
- *
- * An action is described by data (tp_action): what starts it, how long it plays, what
- * it hits. The animation and its textures come from the character blob (the "SPIN"
- * block written by tools/crash/crash_to_tp.py). See tp_spin.c for how it plays. */
+/* tp_spin.h - Crash's spin, an ACTION of the character. An action is data (tp_action): what
+ * starts it, how long it plays, what it hits. The animation and its textures come from the
+ * blob's "SPIN" block (written by tools/crash/crash_to_tp.py). */
 #ifndef TP_SPIN_H
 #define TP_SPIN_H
 #include <stdint.h>

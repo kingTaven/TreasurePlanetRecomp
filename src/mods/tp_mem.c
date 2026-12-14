@@ -5,7 +5,7 @@
 #include <stdio.h>
 
 /* Sizes: the shirt Jim's blob is 508 KB with its 180-vertex buffer; Level 14's rider
- * copy, the biggest, about 140 KB (tests/test_memory.c checks both against these). */
+ * copy, the biggest, about 140 KB (tests/test_char.c and test_ride.c check both). */
 tp_arena tp_mem_blob  = { "blob",  0x88000u, 0, 0, 0, 0 };   /* 544 KB */
 tp_arena tp_mem_level = { "level", 0x10000u, 0, 0, 0, 0 };   /*  64 KB */
 tp_arena tp_mem_ride  = { "ride",  0x30000u, 0, 0, 0, 0 };   /* 192 KB */

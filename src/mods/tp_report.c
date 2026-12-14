@@ -1,36 +1,16 @@
 /* tp_report.c - crash reports a player can send (always on).
  *
- * A player's build has no console and no debug server: when the game stops on an error its window
- * just closes, and what it printed went nowhere. So, from the start of every run:
- *   * what the game and the framework print goes to logs/last_run.log in the game folder (the working
- *     directory, where the framework writes its own reports): its first 4 MB there, then the newest
- *     4 MB in turn in logs/last_run.2.log. The run before stays as logs/previous_run(.2).log. Only when
- *     nothing else reads the output (a start from the launcher or Explorer): a console, or a test
- *     harness reading stdout, keeps it.
- *   * logs/session.txt says a run is going; a normal exit deletes it.
- * At the next start, a session.txt still there means that run did not end normally. If the framework
- * recorded why - a crash report newer than the run's start, a fatal stop in the freeze watch's file, a
- * freeze dump - everything about it goes into one zip, crash-reports/crash-<when>.zip: how it ended,
- * the version, the system (Windows or Linux), CPU, memory, graphics card, the settings and mods, the run's log, the
- * framework's crash and freeze files. No saves and none of the game's files; the framework's files hold the
- * emulated CPU's registers and small pieces of the game's memory (the 1 KB scratchpad and a few hundred bytes
- * around where it stopped, freeze_heartbeat.c and crash_trace.c), not the whole RAM (crash_ram.bin stays out). The
- * user and PC names are taken out of everything (C:\Users\<name>, /home/<name>). A message says where the zip is, gives the
- * issues page's address and three steps to report it and, if the player wants, opens the report form
- * and the folder. "HOW TO REPORT.txt" beside the zips has the same steps, for a player who finds the
- * folder later. A run that ended without a word and without a
- * sign of trouble (the launcher relaunching itself after a rebuild, Windows shutting down, a healthy
- * game ended from Task Manager) gets a line in the next log, no zip. A fatal stop in a player's build
- * exits at once (no debug server to wait for): the zip is made then, before the window goes. So is one
- * the framework doesn't call fatal: the program ending by itself while the game ran (the framework's
- * exit report says "atexit" with no exit origin: no window close, Quit to Desktop or debug-port quit;
- * 2026-12-06, Start New Game after Load Game jumped to empty memory and the run just ended, code 0).
- *
- * The kernel watch: from the title menu on, the exception vector and the BIOS's A0, B0 and C0 call
- * vectors (kernel RAM 0x80-0xCF) are compared every vblank with how they were. The game never writes
- * them; when something did (the quit-to-menu crash, 2026-12-06: a triangle linked over B0) the game
- * hung at its next BIOS call. So a change is logged and put back, and reported once (a zip and a note
- * on screen). */
+ * A player's build has no console: unless a console or test harness reads the output, it goes to
+ * logs/last_run.log in the game folder (first 4 MB, then the newest 4 MB in last_run.2.log; the run
+ * before is kept as previous_run(.2).log). logs/session.txt marks a run going and a normal exit deletes
+ * it, so one found at start means the last run did not end normally. If the framework recorded why (a
+ * crash report, a fatal stop, a freeze dump), crash-reports/crash-<when>.zip gets how it ended, the
+ * version, the system, CPU, memory, graphics card, the settings and mods, the run's log and the
+ * framework's crash and freeze files. No saves, none of the game's files and not the whole RAM
+ * (crash_ram.bin stays out): only the emulated CPU's registers, the 1 KB scratchpad and a few hundred
+ * bytes around where it stopped. User and PC names are taken out of everything (C:\Users\<name>,
+ * /home/<name>). An end with no sign of trouble gets a log line, no zip. A fatal stop, or the program
+ * ending by itself while the game ran, is zipped at once, before the window goes. */
 #include "tp_report.h"
 #include "tp_game.h"
 #include "tp_guest.h"
@@ -97,19 +77,19 @@ static const char *rp_last_part(const char *path) {         /* C:\Users\name -> 
     return c;
 }
 
-/* The user's name as Windows has it (USERNAME) and as their profile folder is called (USERPROFILE: a renamed
- * account keeps its old folder), each in UTF-8 (SDL's and the mods' paths) and in the ANSI code page (the C
- * library's getenv, the framework's ANSI calls): a name like José is a different byte string in each. */
 static char *rp_read(const char *path, size_t *n, long cap);
 
 #ifndef _WIN32
 static void rp_add_linux_name(const char *n) {
-    /* Every Steam Deck's account is "deck": no one's name, and taking it out turned the summary's "Steam Deck"
+    /* Every Steam Deck's account is "deck": no one's name, and taking it out turns the summary's "Steam Deck"
      * into "Steam <user>". Its home folder still goes (the /home/ rule takes out any folder there). */
     if (strcmp(n, "deck") != 0) tp_report_add_name(n);
 }
 #endif
 
+/* The user's name as Windows has it (USERNAME) and as their profile folder is called (USERPROFILE: a renamed
+ * account keeps its old folder), each in UTF-8 (SDL's and the mods' paths) and in the ANSI code page (the C
+ * library's getenv, the framework's ANSI calls): a name like José is a different byte string in each. */
 static void rp_names(void) {
     if (rp_names_set) return;
     char v[512];
@@ -127,8 +107,8 @@ static void rp_names(void) {
     if ((a = getenv("USER")) != NULL) rp_add_linux_name(a);
     if ((a = getenv("LOGNAME")) != NULL) rp_add_linux_name(a);
     if ((a = getenv("HOME")) != NULL) rp_add_linux_name(rp_last_part(a));
-    /* The machine's name from gethostname(), not /proc/sys/kernel/hostname: a /proc file says its size is 0,
-     * so reading it by its size gave "" and the PC's name was never taken out of a report. */
+    /* gethostname(), not /proc/sys/kernel/hostname: a /proc file says its size is 0, so reading it by its
+     * size gives "". */
     v[0] = '\0';
     if (gethostname(v, sizeof v - 1u) != 0) v[0] = '\0';
     v[sizeof v - 1u] = '\0';
@@ -629,10 +609,10 @@ static void rp_ask(const char *lead, const char *why_full, const char *zip) {
 }
 
 /* ---- this run ------------------------------------------------------------------------------- */
-/* The framework's exit report, written by its own exit hook just before ours (it was registered later), says
- * the program ended by itself while the game ran: reason "atexit" and no exit origin. A player's way out (the
- * close button, Alt+F4, Quit to Desktop) says "sdl_window_close", the debug port "tcp_quit", a console or a
- * signal its own; a launcher closed before the game ran doesn't count (rp_ran). */
+/* The framework's exit report (its exit hook runs just before ours: it was registered later) says the program
+ * ended by itself with reason "atexit" and no exit origin. A player's way out (close button, Alt+F4, Quit to
+ * Desktop) says "sdl_window_close", the debug port "tcp_quit", a console or a signal its own; a launcher
+ * closed before the game ran doesn't count (rp_ran). */
 static int rp_ended_by_itself(void) {
     char path[600], reason[64], origin[64];
     size_t n;
@@ -647,10 +627,9 @@ static int rp_ended_by_itself(void) {
 }
 
 /* A frozen game closed by a signal (Linux: Steam's Stop, Ctrl+C, kill; a console's close on Windows) runs the
- * normal exit, so the next start would see a clean end and say nothing. On Windows a frozen game is ended from
- * Task Manager, which runs no exit and is reported at the next start. So: closed that way after the freeze
- * watch dumped a freeze this run, it is reported now, as a freeze. (Not "no frame for a while": the rewind
- * filmstrip and the frame pacer stop frames on purpose; the watch is told about those, a timer isn't.) */
+ * normal exit, so the next start would see a clean end. Closed that way after the freeze watch dumped a
+ * freeze this run, it is reported now, as a freeze. (Not "no frame for a while": the rewind filmstrip and
+ * the frame pacer stop frames on purpose; the watch is told about those, a timer isn't.) */
 static int rp_closed_while_frozen(void) {
     char path[600], origin[64];
     size_t n;
@@ -761,6 +740,9 @@ static void rp_cap_log(void) {
     ++rp_rolls;
 }
 
+/* The exception vector and the BIOS's A0, B0 and C0 call vectors (kernel RAM 0x80-0xCF), compared every vblank
+ * with how they were. The game never writes them, and hangs at its next BIOS call if they change: a change is
+ * logged, put back and reported once (a zip and a note on screen). */
 static void rp_kernel_watch(void) {
     if (!kv_armed) {                               /* from the title menu, or a level in play, on */
         const uint32_t slot = tp_r32(TP_LEVEL_CUR);

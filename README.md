@@ -10,11 +10,17 @@ box art, the US cover): you need your own copy.
 
 Always on:
 
-- Widescreen, with the HUD, menus and prompts laid out for it. Switch it in the game's
-  Options menu.
 - Quit to Desktop on the title screen.
+- "TPR" and the version (for example "TPR 0.1.4") in the bottom right corner of every
+  loading screen, in the game's own gold font, so a recording shows which version it was.
+  It shows only on loading screens, never while you play.
 - A larger render space, so busy scenes no longer stop the game with its render-overflow
   error.
+- Crash reports (see below).
+
+Off until you switch it on:
+
+- Widescreen, with the HUD, menus and prompts laid out for it: the game's Options menu.
 
 On the Mods page (each one off until you tick it), under Debug & Practice:
 
@@ -153,7 +159,8 @@ F7 reloads them after a rebuild.
 The mods are C modules in `src/mods`, compiled into the game next to the recompiled code;
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) explains how they hook in.
 [docs/RESEARCH.md](docs/RESEARCH.md) has what we found in the game along the way, and
-[docs/FORMATS.md](docs/FORMATS.md) the data formats Crash's files use.
+[docs/FORMATS.md](docs/FORMATS.md) the data formats Crash's files use. To help, see
+[CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Credits and license
 

@@ -1,9 +1,9 @@
 #!/bin/sh
 # AppRun - starts Treasure Planet Recompiled on Linux, from the tarball's folder or the AppImage.
+# RecompLauncher doesn't use it: it starts TreasurePlanet_Recompiled directly.
 #
-# From a folder that can be written to (the .tar.xz unpacked, RecompLauncher's install, an AppImage unpacked
-# with --appimage-extract): the program runs right there and builds the game beside itself, as the Windows
-# zip does. RecompLauncher always starts it this way (it unpacks AppImages; APPIMAGE is not set).
+# From a folder that can be written to (the .tar.xz unpacked, or an AppImage unpacked with
+# --appimage-extract): the program runs right there and builds the game beside itself, as the Windows zip does.
 #
 # A double-clicked AppImage is a read-only mount (or a temporary unpack that is deleted on exit), so the game
 # can't be built inside it. Then the release is copied once per version into a folder of its own,
@@ -15,10 +15,9 @@ GAME=TreasurePlanet_Recompiled
 ver=$(cat "$HERE/VERSION" 2>/dev/null)
 bid=$(cat "$HERE/BUILD-ID" 2>/dev/null)
 
-# The setup calls a game "Already built" when its stamp holds this VERSION. A release rebuilt with the same
-# VERSION (a test build with fixes) would then keep running the old game: when the folder's files came from
-# another build (BUILD-ID, the packager's fingerprint), the stamp goes and the game is built again, once.
-# Saves, settings and the disc stay.
+# The setup skips the build when its stamp holds this VERSION. When the folder's files came from another
+# build with the same VERSION (BUILD-ID, the packager's fingerprint), the stamp goes and the game is built
+# again, once. Saves, settings and the disc stay.
 forget_old_build() {
     [ -n "$bid" ] || return 0
     if [ "$(cat "$1/.release-build" 2>/dev/null)" != "$bid" ]; then

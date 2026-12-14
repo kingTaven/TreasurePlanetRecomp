@@ -42,8 +42,8 @@ RAM snapshots come from the game with **Research Tools** ticked on the Mods page
 | Prove a tool change changed nothing | `pwsh tools\crash\check_tools.ps1` |
 | Test the plugin | `pwsh tools\run_tests.ps1` (after a game build) |
 | Regenerate the game code (after changing `game.toml`) | `pwsh tools\regen.ps1`, then rebuild |
-| HUD of every level, from run logs | `python tools\hud_audit.py "research\notes\tour_*.log"` |
-| Level tour table | `python tools\tour_summary.py research\notes\tour_*.log` |
+| HUD of every level, from run logs | `python tools\hud_audit.py "<logs>\tour_*.log"` |
+| Level tour table | `python tools\tour_summary.py "<logs>\tour_*.log"` |
 
 **Changing a tool:** run `check_tools.ps1` before committing. It builds every output with
 the committed tools and with yours and compares them byte for byte. `IDENTICAL` means the

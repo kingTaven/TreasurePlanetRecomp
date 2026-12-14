@@ -1,12 +1,9 @@
-/* tp_research.h - reverse-engineering tools, all behind the "Research Tools" feature
- * (Mods page, experimental, off by default). Nothing here runs in normal play.
- *   F5   RAM snapshot  -> research/disc/ram_NN.bin   (2 MB, PS1 byte order)
- *   F8   VRAM dump     -> research/disc/vram_NN.bin  (1024 x 512, 16-bit, via the GPU port)
- *   tpin logs every button, game-state and animation-slot change
- *   tphit logs fields of enemies and breakables that change unexpectedly (hits)
- *   tplv logs the player model per level, with one RAM snapshot per new model
- *        (research/disc/player_L<slot>_<model>.bin, what jim_extract.py reads)
- * Paths are relative to the working directory: launch from the project folder. */
+/* tp_research.h - reverse-engineering tools behind the "Research Tools" feature (Mods page,
+ * off by default). Files go to research/disc/ in the working folder.
+ *   F5 RAM snapshot ram_NN.bin (2 MB), F8 VRAM dump vram_NN.bin (1024 x 512, 16-bit)
+ *   tpin   logs every button, game-state and animation-slot change
+ *   tphit  logs fields of enemies and breakables that change unexpectedly (hits)
+ *   tplv   logs the player model per level, one RAM snapshot per new model (player_L<slot>_<model>.bin) */
 #ifndef TP_RESEARCH_H
 #define TP_RESEARCH_H
 

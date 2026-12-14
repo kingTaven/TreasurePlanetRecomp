@@ -1,26 +1,11 @@
 /* tp_plugin.c - where every feature is wired to the framework. Nothing else registers.
  *
- * STANDARD behaviour (always on, not on the Mods page): the widescreen setting, the
- * title-screen Quit to Desktop, custom levels, the larger render space (tp_render.c) and the crash
- * reports (tp_report.c). Through the framework's game hooks (local patch).
- * The framework runs the standard vblanks first, in the order registered here, then the Mods
- * page's; the level tracker (tp_watch.c) comes first of all, so every report made as a level
- * is left still has its name (custom levels give their host slot back in tp_custom_frame).
- *
- * MODS PAGE: package "treasureplanet.debug" (mods/preloaded/packages/treasureplanet.debug/
- * 1.0.0/manifest.toml). Each [[plugin]] id there is registered here; tests/test_plugin.c
- * checks the two lists match.
- *
- * THE GAME'S MESSAGES: the console hooks the routines the game prints through
- * (TP_HOOK_PUTS, _PRINTF, _DEBUG_PRINT, _ERROR; also in game.toml), see tp_gamelog.c.
- *
- * THE MENU ENGINE: Level Select hooks the pause menu's engine (TP_HOOK_MENU; also in
- * game.toml), see tp_levelsel.c.
- *
- * THE FRAME HOOK: TP_HOOK_FRAME (game.toml mod_function_entry_funcs) runs inside the
- * game's own frame. It is registered for every feature that needs it; each piece of work
- * there is a request that the first call consumes, so it is harmless if the framework
- * calls it once per registered feature. */
+ * Standard (always on, not on the Mods page), through the framework's game hooks (local patch): their
+ * vblanks run first, in the order registered, the level tracker (tp_watch.c) first of all so a report
+ * made as a level is left still has its name. Mods page: each [[plugin]] id of the treasureplanet.debug
+ * manifest is registered here (tests/test_plugin.c checks the lists match). Each function-entry hook
+ * (TP_HOOK_*) must also be in game.toml's mod_function_entry_funcs. TP_HOOK_FRAME is registered per
+ * feature: each piece of work there is a request the first call consumes, so extra calls are harmless. */
 #include "mod_plugins.h"
 #include "cpu_state.h"
 #include "tp_char.h"
@@ -37,6 +22,7 @@
 #include "tp_log.h"
 #include "tp_research.h"
 #include "tp_spin.h"
+#include "tp_tag.h"
 #include "tp_title.h"
 #include "tp_watch.h"
 #include "tp_widescreen.h"
@@ -67,6 +53,7 @@ PSX_MOD_CONSTRUCTOR(tp_register_plugins) {
     REG(psx_game_register_activation(tp_widescreen_activate));
     REG(psx_game_register_vblank(tp_widescreen_frame));
     REG(psx_game_register_vblank(tp_title_frame));
+    REG(psx_game_register_vblank(tp_tag_frame));            /* the version tag on loading screens */
     REG(psx_game_register_vblank(tp_custom_frame));          /* custom levels: host record back once left */
     REG(psx_game_register_activation(tp_render_activate));   /* a larger render space: its two buffers */
     REG(psx_game_register_vblank(tp_render_frame));          /* ...kept in place, and each level's peak */

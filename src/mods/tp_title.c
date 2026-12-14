@@ -1,19 +1,9 @@
-/* tp_title.c - title-screen extras.
- *
- * Items are 0x1C-byte records in a pool; menus hold first/last/selected indices.
- * The Start submenu moves to items 52+ (Start New Game [, Warp to ...], Load Game, Return),
- * the first records past the end of FRONTEND.BIN (TP_FE_BIN_END: item 51 overlaps its last
- * variables); the freed stock slot 4 becomes "Quit to Desktop" and the main menu grows from
- * 0..3 to 0..4. Our text lives in our own spare memory past the items, never in a game
- * record. Re-installed every time the frontend rebuilds its menus: on each load, and in
- * place when an attract demo is cancelled during its fade (0x800E0CD8, which rebuilds the
- * Start items' fields but not their +0x04 and +0x18).
- * 2026-12-06: until 0.1.1 the items started at 51, and the Load Game screen's counter and
- * icon angle ran through Start New Game's record (its handler: picking it after Load Game
- * jumped into the middle of FRONTEND code), and the Quit text went into Return's record.
- * Warp: Left/Right on "Warp to ..." picks a level (the option sets where the picker
- * starts); when New Game runs from that item, the next level slot is redirected.
- * Picking an attract demo holds the game's "demo playing" flag off, so it is playable. */
+/* tp_title.c - title-screen extras: Quit to Desktop and the Warp picker.
+ * The Start submenu moves to items 52+, past FRONTEND.BIN (item 51 overlaps its last variables);
+ * the freed slot 4 becomes "Quit to Desktop" and the main menu grows from 0..3 to 0..4. Our text
+ * lives in our own spare memory, never in a game record. Re-installed at every frontend menu build,
+ * also in place when a demo is cancelled in its fade (0x800E0CD8 rebuilds the Start items' fields
+ * but not their +0x04 and +0x18). Warp: Left/Right picks a level; a picked demo is kept playable. */
 #include "tp_title.h"
 #include "tp_customlevels.h"
 #include "tp_game.h"
@@ -57,11 +47,10 @@ static struct {
     unsigned demo_clears;
 } tt;
 
-/* FRONTEND code changes Quit to Desktop depends on, applied as runtime code writes each
- * time the title loads. Each word must be stock, already patched (the Start Level
- * feature's identical file patches, mods/preloaded/.../treasureplanet.debug manifest) or
- * the arrays' old place (0.1.0-0.1.1: 0x800E3F74 / 0x800E3FE2, 55 items, a file patch of an
- * older debug package); anything else and nothing is touched. */
+/* FRONTEND code changes Quit to Desktop depends on, written each time the title loads. Each word
+ * must be stock, already patched (the Start Level feature's identical file patches in the
+ * treasureplanet.debug manifest) or the arrays' old place (0x800E3F74 / 0x800E3FE2, from an older
+ * debug package's file patch); anything else and nothing is touched. */
 static const uint32_t tt_fe_code[][4] = {   /* address, stock, new, old */
     /* per-item anim arrays relocated past our items, sized for 56 (laser on items 52+) */
     {0x800D9624u,0x24453DC8u,0x24453F90u,0x24453F74u},{0x800D962Cu,0x24643C84u,0x24644000u,0x24643FE2u},

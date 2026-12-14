@@ -1,12 +1,9 @@
 /* tp_files.c - files by UTF-8 path, for every module. No SDL here: the tests build it too.
  *
- * The mods build paths from tp_exe_dir(), which is UTF-8 (SDL). On Windows the C library's fopen, stat,
- * remove, rename and mkdir read a path in the ANSI code page, so a game folder with a letter outside
- * plain ASCII was not found: C:\Users\José\... in UTF-8 reads as C:\Users\JosÃ©\... (2026-12-06 audit:
- * the widescreen setting was never kept there, and a crash report lost its settings files). Here a path
- * that is valid UTF-8 goes through the wide functions; one that isn't (ANSI bytes from somewhere else)
- * goes to the C library as before. Names found in a folder, full paths and environment values come back
- * as UTF-8. */
+ * The mods build paths from tp_exe_dir(), which is UTF-8 (SDL), but on Windows the C library's fopen,
+ * stat, remove, rename and mkdir read a path in the ANSI code page: C:\Users\José\ in UTF-8 reads as
+ * C:\Users\JosÃ©\. So a path that is valid UTF-8 goes through the wide functions; one that isn't (ANSI
+ * bytes) goes to the C library. Names in a folder, full paths and environment values come back as UTF-8. */
 #include "tp_platform.h"
 #include <stdlib.h>
 #include <string.h>

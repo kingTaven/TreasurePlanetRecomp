@@ -1,13 +1,9 @@
-/* tp_char.h - playing as another character (Crash) on foot.
- *
- * F11 swaps Jim's model for the character's, from a blob built by
- * tools/crash/crash_to_tp.py (crash_tp.bin for Level 1's coat Jim, crash_tp_<n>.bin for
- * a Jim with n vertices, e.g. crash_tp_179.bin for the shirt Jim). The swap points Jim's
- * instance at the character's model, every animation slot at the character's records,
- * the decoded-vertex buffer at his own, and replaces Jim's attachments (head, weapon
- * arms) with hidden or weapon-only copies. F11 again restores Jim exactly. In a race,
- * F11 goes to the rider instead (tp_ride.h). F7 reloads the files from disk (after
- * build_crash.ps1) and swaps in again. See docs/ARCHITECTURE.md for the whole flow. */
+/* tp_char.h - playing as another character (Crash) on foot. F11 points Jim's instance, animation
+ * slots and decoded-vertex buffer at the character's model, records and buffer, from a blob built
+ * by tools/crash/crash_to_tp.py (crash_tp.bin for Level 1's coat Jim, crash_tp_<n>.bin for a Jim
+ * with n vertices); Jim's head and weapon arms get hidden or weapon-only copies. F11 again restores
+ * Jim exactly; in a race it goes to the rider (tp_ride.h). F7 reloads the files from disk.
+ * Structure: docs/ARCHITECTURE.md. */
 #ifndef TP_CHAR_H
 #define TP_CHAR_H
 #include <stdint.h>

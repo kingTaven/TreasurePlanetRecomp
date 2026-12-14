@@ -1,7 +1,6 @@
 # sync_mods.ps1 - copy the repo's mod packages (mods\preloaded\packages) into the build the game
-# runs from (build-release\mods\bundled), so changes made by the level tools show up without a
-# rebuild. Each package folder is replaced as a whole, so files a tool removed disappear from the
-# build too; packages that exist only in the build are left alone.
+# runs from (build-release\mods\bundled), so changed packages show up without a rebuild. Each
+# package folder is replaced whole, so removed files go too; packages only in the build stay.
 #   pwsh tools\sync_mods.ps1                 (or -Build <folder> for another build)
 param([string]$Build = 'build-release')
 $source = Join-Path $PSScriptRoot '..\mods\preloaded\packages'

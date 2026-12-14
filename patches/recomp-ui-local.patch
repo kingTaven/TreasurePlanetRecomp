@@ -1,5 +1,5 @@
 diff --git a/src/common/backends/imgui/launcher_imgui.cpp b/src/common/backends/imgui/launcher_imgui.cpp
-index 80ea578..75c4440 100644
+index 80ea578..48fc7a5 100644
 --- a/src/common/backends/imgui/launcher_imgui.cpp
 +++ b/src/common/backends/imgui/launcher_imgui.cpp
 @@ -381,7 +381,7 @@ int         g_pad_count = 0;
@@ -72,7 +72,21 @@ index 80ea578..75c4440 100644
                  "Off by default: it keeps whole-machine snapshots in memory,\n"
                  "which costs hundreds of MB and a capture every few frames.\n"
                  "Turning it off frees that immediately.");
-@@ -11973,7 +11997,7 @@ static void draw_setup_disc_frame(LauncherModel* m, const LauncherTheme& th,
+@@ -11750,10 +11774,11 @@ static SetupPlatKind setup_platform_kind(const char* platform) {
+     return SETUP_PLAT_GENERIC;
+ }
+ 
++/* The toolchain's home, and the release the setup installs (its pin, TOOLCHAIN_PACK_TAG). */
+ static const char* kRetcommToolchainsUrl =
+-    "https://github.com/TechnicallyComputers/retcomm-toolchains";
++    "https://github.com/RetroPortingToolKit/RetroPorting-Toolchains";
+ static const char* kRetcommToolchainsReleasesUrl =
+-    "https://github.com/TechnicallyComputers/retcomm-toolchains/releases";
++    "https://github.com/RetroPortingToolKit/RetroPorting-Toolchains/releases/tag/v1.0.14";
+ 
+ /* TextLinkOpenURL is 1.91+; HOST_IMGUI may be older — fall back to a button. */
+ static void setup_url_link(const char* label, const char* url) {
+@@ -11973,7 +11998,7 @@ static void draw_setup_disc_frame(LauncherModel* m, const LauncherTheme& th,
                  ImGui::SetCursorPosX(ImGui::GetCursorPosX() + avail - btn_w);
              if (ImGui::Button("Browse", ImVec2(btn_w, 0))) {
                  char title[96];
@@ -81,7 +95,37 @@ index 80ea578..75c4440 100644
                                launcher_model_disc_label(m, i));
                  request_disc_slot_picker(m, i, title, patterns, pattern_count,
                                           pattern_desc, true);
-@@ -12346,9 +12370,11 @@ void draw_setup_wizard_modal(LauncherModel* m, const LauncherTheme& th) {
+@@ -12086,13 +12111,13 @@ void draw_setup_wizard_modal(LauncherModel* m, const LauncherTheme& th) {
+         ImGui::Dummy(ImVec2(0, px(4)));
+         ImGui::TextColored(col(th.text_muted), "Source / manual download:");
+         ImGui::SameLine();
+-        setup_url_link("TechnicallyComputers/retcomm-toolchains",
++        setup_url_link("RetroPortingToolKit/RetroPorting-Toolchains",
+                        kRetcommToolchainsUrl);
+         ImGui::Dummy(ImVec2(0, px(6)));
+ 
+         if (ImGui::Checkbox(want_update
+                                 ? "Download toolchain update##tc"
+-                                : "Download latest portable toolchain##tc",
++                                : "Download the portable toolchain##tc",
+                             &m->setup_tc_auto)) {
+             if (m->setup_tc_auto)
+                 m->setup_error[0] = '\0';
+@@ -12103,10 +12128,10 @@ void draw_setup_wizard_modal(LauncherModel* m, const LauncherTheme& th) {
+             ImGui::TextUnformatted("Toolchain zip");
+             ImGui::PushTextWrapPos(wrap_x);
+             ImGui::TextColored(col(th.text_muted),
+-                "Select a cmake-clang-v1-*.zip from "
+-                "TechnicallyComputers/retcomm-toolchains releases.");
++                "Select a cmake-clang-v1-*.zip from the "
++                "RetroPorting-Toolchains v1.0.14 release.");
+             ImGui::PopTextWrapPos();
+-            setup_url_link("Open retcomm-toolchains releases",
++            setup_url_link("Open the toolchain release",
+                            kRetcommToolchainsReleasesUrl);
+             ImGui::Dummy(ImVec2(0, px(4)));
+             const char* zp = m->setup_tc_zip[0] ? m->setup_tc_zip
+@@ -12346,9 +12371,11 @@ void draw_setup_wizard_modal(LauncherModel* m, const LauncherTheme& th) {
       * long note behind a (?). See draw_setup_disc_frame. */
      const bool multi_disc = launcher_model_disc_count(m) > 1;
      static const char* kPsxDiscNote =
@@ -96,7 +140,7 @@ index 80ea578..75c4440 100644
          "A single-track .bin or .iso cannot be converted to multitrack. "
          "Redump-style dumps are the usual source; you can make your own from "
          "the original disc with redumper "
-@@ -12363,10 +12389,12 @@ void draw_setup_wizard_modal(LauncherModel* m, const LauncherTheme& th) {
+@@ -12363,10 +12390,12 @@ void draw_setup_wizard_modal(LauncherModel* m, const LauncherTheme& th) {
      ImGui::PushTextWrapPos(wrap_x);
      if (multi_disc) {
          ImGui::PopTextWrapPos();
@@ -113,7 +157,7 @@ index 80ea578..75c4440 100644
                                kPsxDiscNote);
          ImGui::PushTextWrapPos(wrap_x);
      } else if (plat == SETUP_PLAT_PSX) {
-@@ -12374,9 +12402,11 @@ void draw_setup_wizard_modal(LauncherModel* m, const LauncherTheme& th) {
+@@ -12374,9 +12403,11 @@ void draw_setup_wizard_modal(LauncherModel* m, const LauncherTheme& th) {
           * TextLinkOpenURL after a wrapped line leaves a huge empty gap in
           * BeginPopupModal (Windows first-run wizard regression). */
          ImGui::TextColored(col(th.text_muted),
@@ -128,7 +172,7 @@ index 80ea578..75c4440 100644
              "Note the number of tracks required by this project; multitrack "
              "discs are often Redump-formatted dumps. You can generate your own "
              "from the original disc with redumper "
-@@ -12416,7 +12446,7 @@ void draw_setup_wizard_modal(LauncherModel* m, const LauncherTheme& th) {
+@@ -12416,7 +12447,7 @@ void draw_setup_wizard_modal(LauncherModel* m, const LauncherTheme& th) {
              char title[96];
              if (plat == SETUP_PLAT_PSX)
                  std::snprintf(title, sizeof(title),
@@ -137,7 +181,7 @@ index 80ea578..75c4440 100644
              else
                  std::snprintf(title, sizeof(title), "Select %s", noun);
              if (prof && prof->rom_filter.pattern_count > 0)
-@@ -12472,8 +12502,8 @@ void draw_setup_wizard_modal(LauncherModel* m, const LauncherTheme& th) {
+@@ -12472,8 +12503,8 @@ void draw_setup_wizard_modal(LauncherModel* m, const LauncherTheme& th) {
                  ? m->prepare_disc_note
                  : (plat == SETUP_PLAT_PSX
                         ? "Uses the selected disc image (.cue + track .bin "
@@ -148,7 +192,7 @@ index 80ea578..75c4440 100644
                           "verifies digests against the game identity. Always "
                           "point Generate at the .cue when one exists."
                         : "If your disc image is a raw dump that this game "
-@@ -12503,16 +12533,18 @@ void draw_setup_wizard_modal(LauncherModel* m, const LauncherTheme& th) {
+@@ -12503,16 +12534,18 @@ void draw_setup_wizard_modal(LauncherModel* m, const LauncherTheme& th) {
                   * used to dead-end right here, before the player had a game. */
                  PickRequest req;
                  req.title = (plat == SETUP_PLAT_PSX)

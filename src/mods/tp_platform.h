@@ -45,9 +45,9 @@ const char *tp_fatal_reason(void);              /* the framework's fatal stop, i
 /* The message after a crash: 1 if the player wants to report it (then the issue page and the folder with
  * the file are opened). */
 int tp_ask_report(const char *text, const char *url, const char *file);
-/* TP_TEST_CRASH (tools/sanity/tp_report_check.py): a crash on purpose, to prove the reports in a player's
- * build. "fatal": the framework's fatal stop; "seh": a Windows exception (a write to address 0x10);
- * "freeze": the game stops (its thread sleeps for good). Anything else does nothing. */
+/* TP_TEST_CRASH: a crash on purpose, to prove the reports in a player's build. "fatal": the framework's
+ * fatal stop; "seh": a Windows exception (a write to address 0x10); "stack": a stack overflow; "freeze":
+ * the game stops (its thread sleeps for good). Anything else does nothing. */
 void tp_test_crash(const char *kind);
 
 /* Files by UTF-8 path (tp_files.c, built into the tests too). Every path the mods open goes through these:

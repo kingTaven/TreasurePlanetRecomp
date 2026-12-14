@@ -1,10 +1,8 @@
 /* tp_mem.h - the extra guest memory our features use, as fixed arenas.
  *
  * The framework gives plugins memory in Expansion 1 (0x9F000000) and never frees it,
- * so allocating on demand leaked: every F7 reload and every switch between the coat
- * and shirt Jim kept the old 500 KB blob. Instead each feature gets one arena,
- * reserved once (at activation, so the memory layout is the same every run, which
- * save states rely on) and reused: an arena is reset when what it holds is replaced.
+ * so each feature gets one arena, reserved once (at activation, so the layout is the
+ * same every run, which save states rely on) and reset when what it holds is replaced.
  *
  *   blob   the character blob (crash_tp*.bin) and his vertex buffer - reset when a
  *          different blob loads (another Jim, or F7)

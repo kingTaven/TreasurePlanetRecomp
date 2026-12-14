@@ -1,12 +1,9 @@
-/* test_render.c - the larger render space (tp_render.c). The two buffers move into the GPU
- * DMA aperture one at a time - only the struct not being built - and the limit rises only
- * when both are ours; what the game rewrites (its level teardown) comes back the same way;
- * nothing is touched before the game has set its buffers up, or without the aperture, or on the
- * title or in the credits (both put the game's layout back when they start); a swap racing a move gets its old base back. The renderer's big-polygon list is the
- * aperture's first allocation, where game.toml's bigpoly-* patches point (checked here), or the game
- * stops; the most it has held is kept, and a run to its end, or any change to the split tables after
- * the game's own list, logged once. The render structs and buffers are where the Test Room snapshot
- * has them; the tests run in a level slot (5), the title being slot 0. */
+/* test_render.c - the larger render space (tp_render.c): the two buffers move into the GPU DMA
+ * aperture one at a time (only the one not being built) and the limit rises once both are ours;
+ * nothing moves before the game sets its buffers up, without the aperture, or on the title or in
+ * the credits (both put the game's layout back when they start). The big-polygon list is the
+ * aperture's first allocation, where game.toml's bigpoly-* patches point, or the game stops.
+ * Structs and buffers sit where the Test Room snapshot has them; levels run in slot 5. */
 #include "tp_test.h"
 #include "tp_game.h"
 #include "tp_render.h"
@@ -42,9 +39,7 @@ static unsigned logged(const char *text) {      /* how many of the last few log 
 
 /* game.toml's bigpoly-* patches: each lui and the addiu after it on the same register load the list's
  * address. Paired by register, not by place: the split pass has a load between its two. Each pair
- * must have loaded the game's own list (expected) and now load ours. The Spaceport Race garbage came
- * from having none while the old widescreen patches (no side culling) let far more big polygons
- * through; the game now culls at the live edges (test_cull.c), and 16:9 still draws more than 4:3. */
+ * must have loaded the game's own list (expected) and now load ours. */
 static uint32_t base_of(uint32_t lui, uint32_t addiu) {
     return ((lui & 0xFFFFu) << 16) + (uint32_t)(int32_t)(int16_t)(addiu & 0xFFFFu);
 }
@@ -162,7 +157,7 @@ void test_render(void) {
     tp_render_frame(); swap(); tp_render_frame();          /* B is being built */
     w32(SB + TP_RB_BASE, r32(SA + TP_RB_BASE) + TP_RENDER_STOCK); w32(TP_RENDER_LIMIT, TP_RENDER_STOCK);   /* CREDITS 0x800D9504 */
     const uint32_t cr_used = r32(TP_GP + TP_GP_RENDER_ALLOC) - r32(SB + TP_RB_BASE);
-    CHECK(cr_used <= TP_RENDER_STOCK, "the frame's size: %u bytes (the 2026-12-06 stop: 930816)", cr_used);
+    CHECK(cr_used <= TP_RENDER_STOCK, "the frame's size: %u bytes", cr_used);
     CHECK(r32(SA + TP_RB_BASE) == BASE_A && !tp_render_active(), "the game's own buffers stay");
 
     tt_section("render space: a swap racing a move gets its old base back");
@@ -189,7 +184,7 @@ void test_render(void) {
     CHECK(logged("near-camera queue at most 300 of 256 (FULL: shards)"), "the level's queue peak is logged when it is left");
 
     tt_section("render space: the game's own triangles at 0x801D0000 are never taken for queue entries");
-    fake_reset(); w32(TP_LEVEL_CUR, 5u);                   /* the quit-to-menu crash: queues moved there overlapped */
+    fake_reset(); w32(TP_LEVEL_CUR, 5u);
     for (uint32_t k = 0; k < 300u; ++k) tp_w32(0x801D0000u + TP_QUEUE_ENTRY * k, 0x3C282830u + k);   /* its render space */
     w32(TP_NEAR_QUEUE, 0x80123450u);
     tp_render_frame();

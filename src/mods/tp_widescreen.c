@@ -1,16 +1,8 @@
 /* tp_widescreen.c - the widescreen setting and every adjustment that follows it.
- *
- * Activation: the window opens 16:9 (so switching never squeezes it) with the world
- * classifier on; the setting picks 16:9 or 4:3 pillarboxed inside it.
- * Every frame each adjustment is a function of the live margin m
- * (psx_mod_widescreen_x_margin: 85 at 16:9, 0 at 4:3) and writes stock + f(m), so
- * m = 0 puts the stock value back and the mode can change while the game runs:
- *   - the level HUD (tp_hud.c);
- *   - debug text: font x and the 2D clip;
- *   - title menus: the label clip, FRONTEND code immediates (menu rest positions,
- *     button prompts) as runtime code writes, and anchors of menus already built;
- *   - in-game prompts: menu, confirm and option-page margins and text clips.
- * Culling, letterbox and dims are mode-neutral build-time patches in game.toml. */
+ * The window is always 16:9 (switching never squeezes it); the setting picks 16:9 or 4:3
+ * pillarboxed inside it. Each frame every adjustment writes stock + f(m), m the live margin
+ * (psx_mod_widescreen_x_margin: 85 at 16:9, 0 at 4:3), so m = 0 restores stock and the mode can
+ * change while the game runs. Culling, letterbox and dims are mode-neutral patches in game.toml. */
 #include "tp_widescreen.h"
 #include "tp_game.h"
 #include "tp_guest.h"
@@ -20,7 +12,7 @@
 #include "host_osd.h"
 #include <stdio.h>
 
-/* Framework (main.cpp): live display-aspect switch, the one the debug server uses. */
+/* Framework (main.cpp): live display-aspect switch. */
 int psx_debug_display_aspect(int num, int den, int adaptive);
 
 static int tp_world_scene(void) { return psx_mod_game_started(); }
@@ -43,8 +35,8 @@ static void tp_settings_load(void) {
     }
     fclose(f);
 }
-/* Whole or not at all: written to tp_settings.ini.tmp, then put in place in one step (tp_replace_file). Written
- * over in place, a crash or a full drive mid-write left an empty file. 1 if saved. */
+/* Written to a .tmp file, then swapped in whole: a crash or a full drive mid-write can't leave
+ * an empty file. 1 if saved. */
 static int tp_settings_save(void) {
     char path[1024], tmp[1040];
     tp_settings_path(path, sizeof path);
@@ -104,14 +96,12 @@ static void tp_ws_debugtext(int32_t m) {
 }
 
 /* --------------------------------------------------------------- title menus --
- * Menu draw 0x800DB4EC: boxes, labels and Silver's laser all derive from the active
- * menu's anchor (8 anchors of 0x1C bytes; the 9th slot is the label clip). The anchor
- * initializer 0x800E0968 runs each time a menu is built and stores, as words, with
- * h = max(width, 150) / 2: +0 x (slides between the rests), +4 width, +8 -h,
- * +0x0C h + 512 off-screen right (immediate at 0x800E09A0), +0x10 h + 50 left rest
- * (0x800E099C), +0x14 462 - h right rest (0x800E09A8), +0x18 state.
- * The code writes make newly built menus come out right; tp_title_anchors fixes menus
- * built under a different margin (open while the mode changes, or built at boot). */
+ * Menu draw 0x800DB4EC places boxes, labels and Silver's laser from the active menu's anchor
+ * (8 anchors of 0x1C bytes; the 9th slot is the label clip). The anchor initializer 0x800E0968
+ * runs at each menu build and stores words, with h = max(width, 150) / 2: +0 x (slides between
+ * the rests), +4 width, +8 -h, +0x0C h + 512 off-screen right, +0x10 h + 50 left rest,
+ * +0x14 462 - h right rest, +0x18 state. The code writes fix menus built from then on;
+ * tp_title_anchors moves menus built under another margin (open at a mode change, or at boot). */
 static const struct { uint32_t addr; uint16_t op; int16_t stock; int8_t dir; } ws_fe_imm[] = {
     { 0x800E099Cu, 0x24A3, 0x0032, -1 },   /* addiu v1,a1,50     left rest          */
     { 0x800E09A0u, 0x24A4, 0x0200, +1 },   /* addiu a0,a1,512    off-screen right   */
@@ -169,13 +159,11 @@ static void tp_title_widescreen(int32_t m) {
 }
 
 /* ------------------------------------------------------------ in-game prompts --
- * Two drawers place "X : Select" / "Triangle : Cancel":
- *  1. the menu renderer 0x8006CC2C and confirm dialog 0x8006E15C, from the menu clip
- *     rect (game.toml patches ws-mprompt-* / ws-cprompt-*): we widen that clip;
- *  2. the option-page callback 0x8006E944, at margins A/B (ws-prompt-* make those reads
- *     signed): each becomes stock - reveal.
- * Both draw through the in-game text clip, which culls characters outside it, so the
- * full-screen form {0, 512} is widened too. m = 0 restores every value. */
+ * Two drawers place "X : Select" / "Triangle : Cancel": the menu renderer 0x8006CC2C and the
+ * confirm dialog 0x8006E15C from the menu clip rect (game.toml ws-mprompt-* / ws-cprompt-*),
+ * which is widened; the option-page callback 0x8006E944 at margins A/B (made signed by
+ * ws-prompt-*), each set to stock - m. Both draw through the in-game text clip, which culls
+ * characters outside it, so its full-screen form {0, 512} is widened too. */
 typedef struct { int have; int16_t stock, written; } tp_margin_t;
 static void tp_ws_margin(uint32_t addr, tp_margin_t *s, int32_t m) {   /* stock - m; re-learns stock if the game writes */
     const int16_t v = tp_s16(addr);

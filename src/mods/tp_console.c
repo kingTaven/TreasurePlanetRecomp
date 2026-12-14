@@ -1,15 +1,7 @@
-/* tp_console.c - the in-game console.
- *
- * It shows the log ring (tp_log.h): every module's lines, the game's own messages
- * (tp_gamelog.c) and what the game is doing (tp_watch.c), newest at the bottom, each
- * with its time since start. The header has the live state: level, game state, region,
- * player position, game speed and disc activity. Drawn as the top layer of the shared
- * text block (tp_screen.h), so Debug Info returns when it closes.
- *
- * Filters (Tab): everything / the game (its messages, errors, library messages, watch) /
- * problems (error reports, and any line about an error, failure or refusal) / the mods
- * (our own modules). Page Up / Page Down move a page through the filtered lines; End
- * jumps back to the newest. */
+/* tp_console.c - the in-game console: the log ring (tp_log.h) - every module's lines, the game's
+ * own messages (tp_gamelog.c) and tp_watch.c's - newest at the bottom, under a live status header.
+ * Drawn as the top layer of the shared text block (tp_screen.h), so Debug Info returns when it
+ * closes. */
 #include "tp_console.h"
 #include "tp_gamelog.h"
 #include "tp_log.h"

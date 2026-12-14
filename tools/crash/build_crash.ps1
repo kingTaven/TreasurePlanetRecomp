@@ -1,8 +1,8 @@
 # build_crash.ps1 - build Crash's files from the exports and put them next to the game.
-#   pwsh tools\crash\build_crash.ps1 -Data D:\CrashData   then F7 in game reloads them
+#   pwsh tools\crash\build_crash.ps1 -Data <folder>   then F7 in game reloads them
 #   (or set TP_CRASH_DATA to that folder once and leave -Data out)
 #
-# Reads from the data folder (-Data, or the TP_CRASH_DATA environment variable):
+# Reads from the data folder:
 #   crash\crash.json + crash\textures   Crash from the Crash 1 disc (crash1_export.py)
 #   spin\crash.json  + spin\textures    his spin (crash1_export.py ... WiBlG); without it, no spin
 #   jim.json                            Level 1's coat Jim (jim_extract.py)
@@ -10,11 +10,10 @@
 #   ride\ride_*.json                    the races' riding Jims (surfer_extract.py); without them, no races
 # Writes into <Data>\crash and copies to build-release:
 #   crash_tp.bin          for jim.json (207 vertices)
-#   crash_tp_<n>.bin      for each other Jim, by vertex count n; when several jim_*.json
-#                         have the same count, the one with the most animation slots is used
-#                         (jim_shirt.json - Level 3's Jim plus the bosses' moves)
+#   crash_tp_<n>.bin      for each other Jim, by vertex count n (of several with one count, the
+#                         one with the most animation slots)
 #   crash_ride.bin        all riding sets
-# Afterwards: pwsh tools\crash\check_tools.ps1 proves a tool change left the files identical.
+# After a tool change, tools\crash\check_tools.ps1 proves the files are unchanged.
 param([string]$Data = $env:TP_CRASH_DATA)
 $ErrorActionPreference = 'Stop'
 if (-not $Data) { throw 'say where your Crash data folder is: -Data <folder> (or set TP_CRASH_DATA)' }

@@ -47,6 +47,7 @@ int main(int argc, char **argv) {
     test_char();
     test_ride();
     test_hud();
+    test_tag();
     fprintf(stderr, "%d checks passed, %d failed, %d skipped (plugin log: tests.log)\n", tt_passed, tt_failed, tt_skipped);
     return tt_failed ? 1 : 0;
 }

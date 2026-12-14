@@ -1,31 +1,8 @@
 /* tp_customlevels.c - custom levels from packages.
- *
- * A package declares a level as a record (manifest format 7):
- *   [[record]]
- *   kind  = "level"
- *   name  = "mylevel"                 the menus' label (24 characters at most)
- *   wad   = "\\D1\\MYLEVEL.WAD;1"      its own files, added to the disc with [[disc_file]]
- *   inf   = "\\D1\\MYLEVEL.INF;1"
- *   donor = 6                         the level slot whose code runs it (5-18, Level 1-14)
- *   host  = 4                         optional: the spare slot it loads through (2-4, an
- *                                     attract demo's; default 4, the Montressor 2 demo)
- *
- * The game finds a slot's files and code through its level-table record (0x54 bytes per
- * slot, tp_game.h TP_LR_*). Picking a custom level writes the host slot's record: the
- * donor's record - its BIN, entry point, loading screen and the rest - with the level's own
- * WAD, INF, name and placement file, and the cached disc positions cleared so the game looks
- * every file up again. The game finds the files inside a WAD by two names: <record name>.PAK
- * (pakfile.c, called with the record's name at 0x8005C17C) and the record's placement file,
- * and <WAD name>.VOF and .C00-.C03 (the opened WAD's own name with its extension swapped,
- * 0x80075460). So the name is the WAD's ("TESTROOM") and the placement file "TESTROOM.LPF",
- * as the level builder names the files in a level's WAD.
- * The record's intro movie is cleared: the donor's is the donor's own (the level start plays
- * the slot's movie, 0x8001B3B4; Levels 1 and 2 both have SEQ01, which every custom level
- * played before it).
- * The menus then go to the host slot as for any level (and keep it playable, as for a picked
- * demo). Once the level has been reached and left, the host's own record is written back,
- * so the stock demo is unchanged. Any number of custom levels can be installed; one is
- * loaded at a time. */
+ * Picking one makes a spare "host" slot's level-table record (0x54 bytes, tp_game.h TP_LR_*) the
+ * donor level's, with the level's own WAD, INF, name and placement file; the menus then go to the
+ * host slot. Once the level has been reached and left, the host's own record goes back, so the
+ * stock demo is unchanged. Any number can be installed; one is loaded at a time. */
 #include "tp_customlevels.h"
 #include "tp_game.h"
 #include "tp_guest.h"
@@ -67,6 +44,15 @@ static int cl_path_ok(const char *p) {
     return n > 4u && n < CL_PATH_MAX && p[0] == '\\' && strcmp(p + n - 2u, ";1") == 0;
 }
 
+/* A package declares a level as a record (manifest format 7):
+ *   [[record]]
+ *   kind  = "level"
+ *   name  = "mylevel"                 the menus' label (24 characters at most)
+ *   wad   = "\\D1\\MYLEVEL.WAD;1"      its own files, added to the disc with [[disc_file]]
+ *   inf   = "\\D1\\MYLEVEL.INF;1"
+ *   donor = 6                         the level slot whose code runs it (5-18, Level 1-14)
+ *   host  = 4                         optional: the spare slot it loads through (2-4, an
+ *                                     attract demo's; default 4, the Montressor 2 demo) */
 static void cl_load(void) {
     const int count = psx_mod_record_count("level");
     if (count == C.seen || C.active >= 0) return;      /* records are fixed once the game runs */
@@ -115,6 +101,12 @@ static void cl_restore(void) {
     C.active = -1;
 }
 
+/* The host's record becomes the donor's (BIN, entry point, loading screen and the rest) with the
+ * level's own files, and the cached disc positions cleared so every file is looked up again.
+ * Inside a WAD the game looks for <record name>.PAK (pakfile.c, called at 0x8005C17C), the
+ * record's placement file, and <WAD name>.VOF and .C00-.C03 (0x80075460), so the name is the
+ * WAD's ("TESTROOM") and the placement file "TESTROOM.LPF". The intro movie is cleared: the level
+ * start plays the slot's movie (0x8001B3B4), which is the donor's own. */
 uint32_t tp_custom_prepare(int i) {
     cl_load();
     if (i < 0 || i >= C.n) return 0;

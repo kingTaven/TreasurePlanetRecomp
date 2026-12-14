@@ -1,26 +1,21 @@
-# crash_bones.py - skeleton retarget of Jim's animations onto Crash, used by
-# crash_to_tp.py (on foot) and ride_bones.py (the races). Pure Python, no numpy.
+# crash_bones.py - skeleton retarget of Jim's animations onto Crash, used by crash_to_tp.py
+# (on foot) and ride_bones.py (the races). Pure Python, no numpy.
 #
-# Jim is a PS1 vertex-animated mesh made of near-rigid pieces. Each piece's
-# rotation in a frame is measured from its own vertices (best-fit rotation,
-# Horn's quaternion method). Crash's mesh is split into the matching bones
-# (torso, head, upper arms, forearms, thighs, shins, feet) and every bone is
-# turned by Jim's rotation around CRASH's own joint, so his limbs keep their
-# length and only bend at joints. On top of that:
-#   * hands: two-bone IK puts each of Crash's hands where Jim's hand is (the
-#     game places the glider, sword blade and plasma shot there); arms may
-#     stretch up to MAX_STRETCH when Jim reaches further than Crash can;
+# Jim is a vertex-animated mesh of near-rigid pieces; each piece's rotation per frame is fitted
+# from its vertices (Horn's quaternion method). Crash's mesh is split into matching bones, each
+# turned by Jim's rotation around Crash's own joint, so his limbs keep their length. On top:
+#   * hands: two-bone IK puts them where Jim's are (the game places the glider, sword blade and
+#     plasma shot there); arms stretch up to MAX_STRETCH when Jim reaches further;
 #   * ground: while Jim stands, Crash's lowest foot point follows Jim's;
 #   * overhead holds (glide, hanging): Crash is lifted until he reaches;
-#   * the head turn and the height corrections are smoothed over a few frames
-#     (Jim's head is measured from 5 small points, so it is noisy).
+#   * head turn and height corrections are smoothed (Jim's head comes from 5 small points).
 # The part lists below are Level 1 Jim's (207 vertices); Rig() checks them.
 import math
 
 MAX_STRETCH = 1.25        # arms may grow up to 25% to reach Jim's hands
-# Per-slot hand corrections measured in game: (extra length along the arm, (x, y, z) offset).
-# 67 (pistol shot): the game puts the gun in Jim's palm, which sits further out and higher
-# than his arm's end point - Crash's glove landed about 12 short and 10 low of it.
+# Per-slot hand corrections: (extra length along the arm, (x, y, z) offset). 67 (pistol shot):
+# the game puts the gun in Jim's palm, further out and higher than his arm's end point (Crash's
+# glove was about 12 short and 10 low).
 HAND_TWEAK  = {67: {'L': (14.0, (0.0, 0.0, 10.0))}}
 HAND_EXT    = {'L': -8.0, 'R': 20.0}   # Jim's hand point along each arm: one arm's mesh ends at the fingertips,
                                        # the other at the wrist (that hand is drawn with the weapon models)

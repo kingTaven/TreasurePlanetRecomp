@@ -1,26 +1,9 @@
 /* tp_hud.c - spread the level HUD for 16:9.
- *
- * FINDING THE PANELS. HUD panels are structs in the level overlay: +0 s16 x, +4 ->
- * descriptor (its +0x0C = the element's draw offset), callbacks at +0x0C/+0x10/+0x14.
- * One HUD's panels share their last two callbacks; a level can have more than one such
- * family (a boss fight adds the boss's panels), so every family of 3+ is spread.
- * A live panel's last callback is the HUD's empty routine (jr ra; nop) in the overlay
- * loaded now. Leftovers of an earlier level keep their old callback addresses, which
- * now point into other code, so they fail this - however many levels ago they were
- * written. (Older builds also kept a list of panels moved in the previous level; with
- * draw offsets the panels themselves never move, and the live check covers it.)
- *
- * MOVING THEM. Each element's DRAW OFFSET moves, not the panel's x: the game's slide
- * animations read and write x (moving x fed back into an easing panel and ran it
- * away), while the offset is only ever read for drawing. Elements in the outer quarters
- * of the 4:3 screen (x < 128 or x > 384) move the full margin, so they keep their
- * distance from the screen edge, like a native widescreen HUD; the middle half spreads
- * in proportion, so the top row stays balanced and centred messages stay centred.
- *
- * WHEN. Only in normal play, after 5 calm frames (right after a level change the
- * overlay area still holds the previous level's panels). Our offsets go back before
- * any rescan: they live in level data a race restart doesn't reload, and a rescan must
- * read the game's own values. tools/hud_audit.py checks every level from the logs. */
+ * Each element's draw offset moves, never the panel's x: the slide animations read and write x
+ * (moving it made an easing panel run away). Elements in the outer quarters (x < 128 or x > 384)
+ * move the full margin, keeping their distance from the edge; the middle half spreads in
+ * proportion, so centred messages stay centred. Only in normal play, after 5 calm frames (right
+ * after a level change the overlay still holds the old panels). tools/hud_audit.py checks run logs. */
 #include "tp_hud.h"
 #include "tp_game.h"
 #include "tp_guest.h"
@@ -38,6 +21,8 @@ static unsigned hud_wait = 0, hud_tries = 0;
 static int tp_in_ovl(uint32_t p) { return p >= TP_OVL_LO && p < TP_OVL_HI && (p & 3u) == 0u; }
 static int tp_hud_live(uint32_t c) { return tp_r32(c) == TP_MIPS_JR_RA && tp_r32(c + 4u) == TP_MIPS_NOP; }
 
+/* Our offsets go back before any rescan: a race restart doesn't reload them, and a rescan
+ * must read the game's own values. */
 static void tp_hud_forget(void) {
     for (int i = 0; i < hud_n; ++i)                              /* our offsets back, where still ours */
         if (hud[i].last_dx != TP_WS_UNSET && tp_s16(hud[i].desc + TP_HUD_DESC_DX) == hud[i].last_dx)
@@ -45,6 +30,10 @@ static void tp_hud_forget(void) {
     hud_n = 0;
 }
 
+/* Panels: +0 s16 x, +4 -> descriptor (+0x0C draw offset), callbacks at +0x0C/+0x10/+0x14. One
+ * HUD's panels share their last two callbacks; every family of 3+ is spread (a boss fight adds its own).
+ * A live panel's last callback is the HUD's empty routine (jr ra; nop) in the loaded overlay;
+ * an earlier level's leftovers point into other code and fail that. */
 static void tp_hud_scan(void) {
     static uint32_t cand[TP_MAX_CAND], trip[TP_MAX_CAND][3];
     int nc = 0;

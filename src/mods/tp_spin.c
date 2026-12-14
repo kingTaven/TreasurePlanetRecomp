@@ -1,28 +1,9 @@
-/* tp_spin.c - Crash's spin.
- *
- * Triangle is only READ, never changed, so talking to people and cancelling prompts
- * work exactly as for Jim. A press starts a spin only if the game is in normal play
- * (state 448) with Crash in a ground animation (the blob lists them: idle, fidget,
- * walk, run), and still is two ticks later - a conversation switches to state 465
- * within one tick, and a prompt is already state 34 when you press.
- *
- * While he spins:
- *   - his instance draws the spin model (Crash 1's own, full detail) with its own
- *     vertex count, and every frame the spin pose for the current game tick is
- *     written into his vertex buffer;
- *   - the ground slots point at "hold" records (no movement, so the game's own
- *     decoding changes nothing);
- *   - his weapons stay hidden;
- *   - everything within reach gets the game's hit bits once (see tp_spin_hits).
- * It ends after the blob's tick count, or early when he leaves the ground animations
- * or normal play. The spin's stripe textures and palettes live in free VRAM under the
- * screen buffers; the frame hook writes them through the GPU port once Crash is in,
- * and again at each spin start in case anything cleared them.
- *
- * Spin block in the blob (version 4+, header word 11 -> "SPIN"):
- *   +4 model, +8 frames (s16 x,y,z,pad per vertex), +12 frame count, +16 ticks,
- *   +20 n, then n x {slot, hold record}; version 5 adds the vertex count and up to
- *   4 VRAM images {x | y << 16, w | h << 16, pixels}. */
+/* tp_spin.c - Crash's spin. Triangle is only read, never changed, so talking and prompts work as
+ * for Jim: a press starts the spin only in normal play (state 448) in one of the blob's ground
+ * animations, and only if both still hold two ticks later (a talk turns state 465 within a tick,
+ * a prompt is state 34 already). While it plays the spin model draws, its pose written every
+ * frame; the ground slots point at "hold" records (no movement, so the game's decoding changes
+ * nothing); everything in reach is hit once. Spin block layout: docs/FORMATS.md. */
 #include "tp_spin.h"
 #include "tp_char.h"
 #include "tp_game.h"
@@ -148,7 +129,7 @@ static void tp_spin_start(uint32_t tick) {
     tp_w16(c->inst + TP_INST_NV, (uint16_t)tp_spin_nverts());
     tp_w32(c->inst + TP_INST_MODEL, sp.model);
     tp_spin_write_frame(0);
-    sp.upload_req = 1;                                           /* refresh the textures */
+    sp.upload_req = 1;                                           /* textures again, in case anything cleared them */
     sp.on = 1;
     sp.t0 = tick;
     sp.nhit = 0;
@@ -199,8 +180,8 @@ void tp_spin_frame(void) {
     if (edge && play && tp_spin_is_ground_slot(slot)) { sp.pending = 1; sp.pend_t = tick; }
 }
 
-/* From the frame hook: copy the spin's VRAM images (stripe textures, palettes) into
- * video memory with GP0 "copy CPU to VRAM" transfers through the GPU data port. */
+/* From the frame hook: copy the spin's VRAM images (stripe textures and palettes, into free VRAM
+ * under the screen buffers) with GP0 "copy CPU to VRAM" transfers through the GPU data port. */
 void tp_spin_vram_service(void) {
     if (!sp.upload_req || !sp.model) return;
     sp.upload_req = 0;

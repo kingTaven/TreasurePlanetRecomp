@@ -1,16 +1,9 @@
 /* tp_watch.c - see tp_watch.h.
- *
- * Load time: from the frame the level slot changes to the first frame, once the new level's
- * data is in, that the game's logic runs (TP_GAME_TICK steps on) in normal play
- * (TP_STATE_PLAY). The state alone can't tell: the level start sets play itself (0x8001B348)
- * before the level runs, so it reads play from the title right through a load, and a level
- * that never leaves play (a custom level) was "playable" only at its first aim. A load holds
- * the tick still and the new level starts it again from 0; neither counts. "Data loaded": from
- * the first file the level opens (after its intro movie, timed separately) to the game
- * saying the files are in, with the disc interrupts the load took (tp_gamelog.c marks). Disc: the drive's interrupts
- * (sector reads, plus the commands around them), per second in the console header. The
- * drive is rarely idle for long (music streams from it), so stretches of activity say
- * little; the count per level load does. */
+ * Load time runs from the level slot change to the first frame, once the data is in, where the
+ * game's tick steps on in play. The state alone can't tell: the level start sets play itself
+ * (0x8001B348) before the level runs. A load holds the tick still and the new level restarts it
+ * from 0; neither counts. "Data loaded": from the level's first file (after its intro movie) to the
+ * game saying the files are in. Disc interrupts count per load: music keeps the drive busy. */
 #include "tp_watch.h"
 #include "tp_customlevels.h"
 #include "tp_game.h"
@@ -39,13 +32,9 @@ static const char *tp_level_label_now(uint32_t slot, char *buf, size_t n) {
     return buf;
 }
 
-/* The level tracker. A custom level's host slot gets its own record back in the vblank the
- * level is left (tp_custom_frame), before the reports about that level run (the render
- * peaks, tpwatch's heap and level lines), so a name worked out then was the stock slot's
- * ("Demo 3"). The tracker is the first standard vblank tp_plugin.c registers, so it runs
- * before all of them: it keeps the current level's name up to date while it is current and,
- * when the slot changes, keeps the name of the level just left. tp_level_label answers from
- * it for that level; the current one is always named as things stand. */
+/* The level tracker: the first standard vblank (tp_plugin.c), it keeps the name of the level just
+ * left. A custom level's host slot gets its own record back in the vblank the level is left,
+ * before the reports about that level run, which would otherwise name the stock slot. */
 static struct { int primed, left; uint32_t cur, prev; char cur_label[48], prev_label[48]; } LT;
 
 void tp_level_track(void) {

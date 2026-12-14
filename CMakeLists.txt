@@ -113,8 +113,7 @@ psxrecomp_add_game_runtime(psx-runtime
     CODEGEN_SETUP_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/codegen_setup.c"
 )
 
-# Stage runtime configs next to the exe for direct build/ launches. Only copy
-# files that exist — never fail POST_BUILD when game_options.toml is absent.
+# Copy game.toml and game_options.toml (when there is one) next to the exe, for launches from build/.
 foreach(_PSX_RUNTIME_CONFIG game.toml game_options.toml)
     if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/${_PSX_RUNTIME_CONFIG}")
         add_custom_command(TARGET psx-runtime POST_BUILD
@@ -126,9 +125,8 @@ foreach(_PSX_RUNTIME_CONFIG game.toml game_options.toml)
     endif()
 endforeach()
 
-# Treasure Planet trusted mod plugins (see mods/preloaded/packages, docs/ARCHITECTURE.md).
-# Every module of src/mods; tests/ builds the same files (except tp_platform.c) into
-# the test suite, see tools/run_tests.ps1.
+# The mod plugins: every module of src/mods (docs/ARCHITECTURE.md). tests/ builds the same
+# files, except tp_platform.c, into the test suite (tools/run_tests.ps1).
 target_sources(psx-runtime PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/src/mods/tp_plugin.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/mods/tp_platform.c"
@@ -143,6 +141,7 @@ target_sources(psx-runtime PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/src/mods/tp_hud.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/mods/tp_widescreen.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/mods/tp_title.c"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/mods/tp_tag.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/mods/tp_debug.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/mods/tp_flycam.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/mods/tp_research.c"

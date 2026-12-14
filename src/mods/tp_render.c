@@ -1,64 +1,16 @@
 /* tp_render.c - a larger render space, always on.
  *
- * The game builds each frame's primitives in one of two buffers (its "renderspace"), each
- * TP_RENDER_STOCK bytes, at the top of the 2 MB of RAM. Two render structs describe them
- * (TP_GP + TP_GP_RENDER_A / _B, the buffer base at TP_RB_BASE); TP_GP_RENDER_CUR is the one
- * being built and TP_GP_RENDER_ALLOC its bump pointer. After each render function the game
- * adds up what the frame used (bump pointer - base) and stops with its render-overflow
- * report (tp_crash.c) past TP_RENDER_LIMIT. Primitives are written without bounds checks;
- * only those totals are checked.
+ * The game draws each frame into one of two buffers (TP_RENDER_STOCK bytes each) and stops with its
+ * render-overflow report past TP_RENDER_LIMIT. Every vblank the buffer not being built moves to the GPU
+ * DMA aperture (TP_RENDER_SPACE bytes; the game's swap moves onto it). The limit rises only when both
+ * buffers are moved: a frame is never checked against more than the buffer it is in. The title and
+ * credits reset the layout when they start (FRONTEND 0x800E0C54, CREDITS 0x800D9504), so nothing is
+ * moved there. TP_STOCK_RENDER keeps the stock buffers. This runs on the game's thread, so a move can't
+ * land inside the swap (frame_flip 0x8001A194).
  *
- * The runtime's GPU DMA aperture holds memory that both the recompiled code and the GPU's
- * 24-bit linked-list tags reach (psx_mod_alloc_gpu_dma_memory, "for enhanced primitive
- * arenas"), so the two buffers move there, TP_RENDER_SPACE bytes each. The game itself
- * changes the same three values: its render setup (MAXIMIZE RENDERSPACE) and its level
- * teardown rewrite both bases and the limit, and its buffer swap loads the bump pointer
- * from the next struct's base.
- *
- * So every vblank, the struct NOT being built gets its new buffer (the game's swap then
- * moves onto it by itself), and the limit rises only when both are ours: a frame is never
- * checked against more than the buffer it is in. Whatever the game rewrites (teardown,
- * maximize) comes back the same way over the next frames. Without the aperture nothing
- * changes, and neither does it when the environment variable TP_STOCK_RENDER is set (for
- * diagnosing). Each level's peak goes in the log when it is left, for tuning custom levels,
- * with the most render space the level had (by then the game's teardown has put its own back).
- *
- * The renderer's near-camera queues are counted too (TP_NEAR_QUEUE: 256 entries, unchecked), each
- * level's peak logged with its render peak and both shown in Debug Info, since a level that fills
- * the near queue draws shards. The count is taken at the vblank, not in step with the renderer, so
- * one reading can be part of a frame; the peaks show what a level asks of it. The queues stay where
- * the game keeps them: moved to 0x801D0000 for custom levels (game.toml patches, removed 2026-12-06)
- * they sat in the game's own render space, which the title uses after a level, and the triangles
- * drawn there overwrote them: the quit-to-main-menu crash (fixed in 0.1.2).
- *
- * The renderer's big-polygon list lives here instead (tp_game.h, TP_BIGPOLY_LIST; game.toml's bigpoly-*
- * patches point the renderer at it): the aperture's first allocation, so its address is fixed, made
- * before anything else asks for aperture memory. If it can't be placed there the game is stopped with a
- * message, as the patched renderer would write over the kernel. How full it gets is measured from
- * memory, not sampled: each batch fills it from the first entry without gaps, entries are never
- * cleared and the allocation starts zeroed, so the furthest entry in use is the most any batch has
- * listed since the game started. Each level's exit logs it. Two alarms, each logged once: anything
- * written into the guard after the list, and any change to the split pass's constant tables after the
- * game's own list (TP_SPLIT_TABLES), copied when the first level starts: whatever overran them, the
- * game would draw garbage from then on.
- *
- * The vblank this runs in is not in step with the game's frame, but this hook runs on the game's
- * own thread, between two of its steps (gpu_vblank_tick, from the framework's interrupt check or a
- * GPUSTAT poll), and only frame_flip (0x8001A194) loads the bump pointer from a base, setting the
- * current struct first: a move of the idle struct can't land between the two.
- *
- * Two levels put the game's own layout back when they start: the title's and the credits'
- * level_start_fn (FRONTEND 0x800E0C54, CREDITS 0x800D9504) set B's base to A's + 117760 and the
- * limit to 117760, whichever struct is being built. If that is B, already moved here, its bump
- * pointer is still in our buffer while its base now says A's, and the frame's size comes out wrong:
- * in the credits on the software renderer, "RENDERSPACE OVERFLOW 930816 bytes" (the bump pointer
- * at B's buffer, the base at A's + 117760: exactly that difference, crash memory of 2026-12-06).
- * Leaving a level for the title the game twice stopped on a "negative" size (-6519856 bytes) the
- * same way, before the title was left alone. So in both nothing moves: they keep whatever buffers
- * they have, and the game's own sums stay right. Neither needs more than the stock space: the
- * title draws at most about 100 KB, and the credits set the stock limit themselves. The check after a move below (the game swapped onto the moved
- * buffer meanwhile) can only fire if the framework ever runs vblank hooks on another thread; the
- * test drives it that way. */
+ * The big-polygon list (TP_BIGPOLY_LIST) is the aperture's first allocation: game.toml's bigpoly-*
+ * patches need that address, so the game stops if it lands elsewhere. Each level's peaks are logged
+ * when it is left. */
 #include "tp_render.h"
 #include "tp_game.h"
 #include "tp_guest.h"
@@ -74,8 +26,8 @@
 static uint32_t rs_buf[2];               /* struct A's and B's buffers in the aperture, 0 = none */
 static int rs_on, rs_announced;
 static uint32_t rs_used, rs_peak, rs_limit, rs_slot = 0xFFFFFFFFu;   /* rs_limit: the most this visit */
-static uint32_t rq_near, rq_clip, rq_near_peak, rq_clip_peak;   /* the near-camera queues (above) */
-static int bp_placed, bp_overflow, bp_split_copied, bp_split_damaged;   /* the big-polygon list (above) */
+static uint32_t rq_near, rq_clip, rq_near_peak, rq_clip_peak;   /* the near-camera queues (TP_NEAR_QUEUE) */
+static int bp_placed, bp_overflow, bp_split_copied, bp_split_damaged;   /* the big-polygon list */
 static uint32_t bp_most;                 /* the furthest entry in use: the most any batch has listed */
 static uint32_t bp_split[SPLIT_WORDS];   /* the split tables as the first level found them */
 
@@ -98,8 +50,9 @@ static void tp_render_place_bigpoly(void) {
     tp_log(TPL_MEM, "big-polygon list at %08X, %u entries (the game's own: 256)", TP_BIGPOLY_LIST, TP_BIGPOLY_SIZE);
 }
 
-/* Each batch lists from the first entry on without gaps, so anything in use past bp_most joins on at it:
- * only the new part is read. */
+/* Each batch fills the list from its first entry without gaps; the list starts zeroed and is never
+ * cleared, so the furthest entry in use is the most any batch has listed. Only the part past bp_most
+ * is read. */
 static void tp_render_measure_bigpoly(void) {
     if (!bp_placed) return;
     while (bp_most < TP_BIGPOLY_SIZE && tp_r32(TP_BIGPOLY_LIST + TP_BIGPOLY_ENTRY * bp_most) != 0u) ++bp_most;
@@ -198,7 +151,7 @@ void tp_render_frame(void) {
     const uint32_t old = tp_r32(idle + TP_RB_BASE);
     if (old != buf) {
         tp_w32(idle + TP_RB_BASE, buf);                          /* the swap moves onto it */
-        if (tp_r32(TP_GP + TP_GP_RENDER_CUR) == idle) {          /* the game swapped onto it meanwhile */
+        if (tp_r32(TP_GP + TP_GP_RENDER_CUR) == idle) {          /* the game swapped onto it meanwhile (another thread) */
             const uint32_t alloc = tp_r32(TP_GP + TP_GP_RENDER_ALLOC);
             if (alloc - buf >= TP_RENDER_SPACE && alloc - old < TP_RENDER_SPACE) {   /* from the old base */
                 tp_w32(idle + TP_RB_BASE, old);

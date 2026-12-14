@@ -1,24 +1,8 @@
-/* tp_gamelog.c - the game's own messages, caught where they are printed.
- *
- * The retail game still prints (docs/RESEARCH.md, "Game messages"): its loading steps
- * ("Executing LoadLevel", "Executing PAKFILE_LoadFile (LEVEL1.PAK)", "Loaded overlay"),
- * movie names, debug notes, and error reports go to BIOS puts; Sony's libraries
- * ("CdSearchFile: searching \D2\LEVEL1.WAD;1...", disc and GPU errors) use BIOS printf.
- * Each routine is hooked at its entry, so the message is read from the CPU registers
- * before the BIOS sees it - whatever the BIOS then does with it.
- *
- * A line is a game message (tpgame) or a library message (tpsys) by who called the
- * routine: the return address lies in Sony's library code or not. Error reports
- * (tperr) carry their severity, source file and line. The debug print and the error
- * report both print through puts afterwards; those follow-up puts are recognised and
- * not logged twice. A burst of more than TP_GL_BURST lines in one second is cut short
- * and counted, so a message printed in a loop cannot flood the log.
- *
- * The level loader counts its steps out loud ("1", "2", ... "6"); those come out as one
- * line, "load steps 1 2 3 4 5 6", written when another message arrives, when the count
- * starts again, or half a second after the last step. Three messages time the loads in
- * tp_watch.c: "Playing <movie>" (a level's intro movie starts), "Opening wad" (its files
- * start loading) and "Executing LVLLOAD_ProcessLoadedData" (they are in). */
+/* tp_gamelog.c - the game's own messages, caught where they are printed (docs/RESEARCH.md,
+ * "Game messages"). The game prints through BIOS puts, Sony's libraries through BIOS printf; each
+ * routine is hooked at its entry and the text read from the registers, whatever the BIOS then does.
+ * A line is tpsys when the caller (ra) is in Sony's library code, else tpgame; error reports (tperr)
+ * carry severity, file and line. The loader's step counter becomes one line, "load steps 1 2 ... 6". */
 #include "tp_gamelog.h"
 #include "cpu_state.h"
 #include "tp_game.h"

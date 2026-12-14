@@ -2,11 +2,10 @@
 #   pwsh tools\crash\check_tools.ps1                  (compare with the last commit)
 #   pwsh tools\crash\check_tools.ps1 -Ref master~3    (or any other commit)
 #
-# Builds every output twice from your data folder - once with tools\crash as committed in
-# git (-Ref), once with the tools in your working folder - and compares them byte for byte:
-# a blob for EVERY jim*.json, and crash_ride.bin. Run it after changing any tool, before
-# committing. IDENTICAL everywhere means nothing the game loads has changed; a difference
-# means the change does change Crash (fine when that is the point - then check in game).
+# Builds every output (a blob for each jim*.json, and crash_ride.bin) twice from your data
+# folder, with tools\crash at -Ref and with your working copy, and compares them byte for byte.
+# IDENTICAL everywhere means nothing the game loads changed; DIFFERENT means Crash changed
+# (fine when that is the point: then check in game).
 param([string]$Data = $env:TP_CRASH_DATA, [string]$Ref = 'HEAD')
 $ErrorActionPreference = 'Stop'
 if (-not $Data) { throw 'say where your Crash data folder is: -Data <folder> (or set TP_CRASH_DATA)' }

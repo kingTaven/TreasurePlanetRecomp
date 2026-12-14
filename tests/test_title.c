@@ -1,9 +1,8 @@
 /* test_title.c - the title menu extras (tp_title.c): Quit to Desktop and the moved Start submenu, on the
  * real FRONTEND.BIN (the disc's files extracted to ../../TPData/disc from the repo; skipped without it) with
  * the Start items written the way the game builds them (FRONTEND 0x800D98D8 and 0x800D9A3C).
- * 2026-12-06: until 0.1.1 the items started at 51, on FRONTEND's own Load Game variables (picking Start
- * New Game after Load Game closed the game), and the Quit text went into Return's record (Return after a
- * demo cancelled in its fade: FAIL-FAST at 0x206F7420, " to "). */
+ * Two traps: the Load Game screen writes FRONTEND's last variables, so no item may sit on them, and
+ * Return calls its record's +0x04, so nothing of ours may go into it. */
 #include "tp_test.h"
 #include "tp_game.h"
 #include "tp_guest.h"
@@ -15,7 +14,7 @@
 #define FE_LOAD  0x800D8DA4u
 #define FE_SIZE  0xB16Cu
 #define FE_VARS  0x800E3EF8u        /* FRONTEND's last variables, up to TP_FE_BIN_END */
-#define OLD_NEW_ARRAYS 0x24453F74u  /* 0.1.1's word at 0x800D9624 */
+#define OLD_NEW_ARRAYS 0x24453F74u  /* an older package's word at 0x800D9624 */
 
 static const uint32_t anim_words[7][3] = {      /* address, stock, now (tp_title.c, the debug package) */
     {0x800D9624u, 0x24453DC8u, 0x24453F90u}, {0x800D962Cu, 0x24643C84u, 0x24644000u},
@@ -145,7 +144,7 @@ void test_title(void) {
     tt_section("title menu: Start items that aren't the game's are not copied");
     if (!frontend()) goto done;
     game_builds_menus();
-    tp_w16(TP_FE_ITEM(6), 0x7551u);             /* "Qu": 0.1.1's text over Return */
+    tp_w16(TP_FE_ITEM(6), 0x7551u);             /* "Qu": an older package's Quit text over Return */
     memcpy(before, fake_ram(), 0x200000u);
     tp_title_frame();
     CHECK(first_of(TP_FE_MENU_START) == 4u && tp_r32(TP_FE_ITEM(52)) == 0u, "Start submenu left at 4..6");

@@ -1,12 +1,8 @@
-/* tp_ride.c - see tp_ride.h; file format TPRD in docs/FORMATS.md.
- *
- * TPRD (crash_ride.bin): "TPRD", u32 version 1, u32 set count, u32 -, then one u32
- * offset per set. A set:
- *   +0 u16 model vertices   +2 anchors   +4 first Jim vertex   +6 Jim's vertex count
- *   +8 u16 record count    +10 colours  +12 triangles          +16 char[16] label
- *   +32 u16 frame count per record (padded to 4), colours (u32 each, with the GPU
- *   command byte), triangles (8 bytes, block-relative), frames (u32 per Jim vertex,
- *   every frame of every record in order). */
+/* tp_ride.c - see tp_ride.h. crash_ride.bin is TPRD (docs/FORMATS.md): "TPRD", u32 version 1,
+ * u32 set count, u32 -, then one u32 offset per set. A set (u16s): +0 model vertices, +2 anchors,
+ * +4 first Jim vertex, +6 Jim's vertex count, +8 records, +10 colours, +12 triangles, +16 char[16]
+ * label, +32 frame count per record (padded to 4); then colours (u32, with the GPU command byte),
+ * triangles (8 bytes, block-relative) and frames (u32 per Jim vertex, every record in order). */
 #include "tp_ride.h"
 #include "tp_game.h"
 #include "tp_guest.h"

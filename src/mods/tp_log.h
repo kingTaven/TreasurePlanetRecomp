@@ -1,10 +1,9 @@
 /* tp_log.h - one way to log, with a category per system.
  *
- * Each line goes to stdout as "<prefix>: message" (the prefixes the tools read: tphud
- * for tools/hud_audit.py, tplv for tools/tour_summary.py), flushed at once so a crash
- * never loses it, and into a ring of recent lines that the console shows. The same
- * line arriving again straight after itself is counted, not repeated. tp_note() also
- * shows the message on screen. */
+ * Each line goes to stdout as "<prefix>: message" (tools read the prefixes: tphud for
+ * tools/hud_audit.py, tplv for tools/tour_summary.py), flushed at once so a crash never
+ * loses it, and into a ring of recent lines the console shows. A line repeated straight
+ * after itself is counted, not repeated. tp_note() also shows the message on screen. */
 #ifndef TP_LOG_H
 #define TP_LOG_H
 

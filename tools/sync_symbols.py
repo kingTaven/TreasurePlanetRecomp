@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
-"""Sync game-root symbols.toml → psx_symbols.h (PSX_FN_* macros).
+"""Write psx_symbols.h (PSX_FN_* macros) from the repo's symbols.toml.
 
-Progressive naming for PSX titles (partial decomp). Catalog freely; set
-emit=true only when an entry is safe for AOT / host hooks.
+Set emit=true only on an entry that is safe for AOT / host hooks.
 
-Usage (from game repo root):
+Usage (from the repo root):
   python3 tools/sync_symbols.py
   python3 tools/sync_symbols.py --check
 """

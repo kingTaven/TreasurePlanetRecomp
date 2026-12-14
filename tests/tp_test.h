@@ -44,6 +44,11 @@ void fake_alive_pid(unsigned pid);                      /* a process id that is 
 int  fake_report_asks(const char **text);               /* crash messages shown so far, and the last one's text */
 int  fake_quit_requests(void);                         /* times the game was asked to stop (tp_request_quit) */
 const char *fake_test_crash(void);                      /* the TP_TEST_CRASH kind asked for so far ("" = none) */
+/* the disc (psx_mod_read_disc_file reads ../../TPData/disc from the project), the display, the tag */
+void fake_set_display(uint32_t w, uint32_t h);          /* psx_mod_display_width/height (0 = not set up) */
+void fake_set_version(const char *v);                   /* psx_lobby_game_version */
+typedef struct { int on, w, h, x, y, disp_w, disp_h, sets; uint32_t first; } fake_tag;
+const fake_tag *fake_picture_tag(void);                 /* host_osd_set_picture_tag: the last call, calls so far */
 
 /* helpers */
 int  tt_file_exists(const char *relpath);
@@ -66,5 +71,6 @@ void test_render(void);
 void test_cull(void);
 void test_report(void);
 void test_title(void);
+void test_tag(void);
 
 #endif

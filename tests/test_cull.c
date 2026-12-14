@@ -1,15 +1,9 @@
-/* test_cull.c - widescreen culling at the live screen edges (game.toml, 2026-12-06).
- *
- * game.toml's [[widescreen.cull.margin]] sites (framework: the instruction runs as the game wrote
- * it, then its register gets add * m, or * half_width / (half_width + m) when m > 0), its
- * vxrange_sites (sltiu: ((x + m) & 0xFFFF) < imm + 2m) and its [[recompiler.patch]] words are put
- * on the EXE's own code (disc/SCUS_946.47, skipped without it), and each culling block is run here
- * by a small MIPS interpreter, delay slots included, for every screen x the GTE gives (-1024..1023):
- *   - at margin 0 every block gives exactly what the disc's code gives (4:3 is the game's own);
- *   - at margin 85 (16:9) the left edge has moved out by 85 and the right edge by 85;
- *   - the sector and object cones keep |x| out to 341/256 of their 4:3 reach;
- *   - a vertex x-range test (vxrange) passes -85..596 at 16:9;
- *   - every site is run by some block, and no patch turns a side bit off (the 0.1.0-0.1.2 way). */
+/* test_cull.c - widescreen culling at the live screen edges. game.toml's margin sites, vxrange
+ * sites and patches go on the EXE's own code (disc/SCUS_946.47, skipped without it), and each
+ * culling block runs in a small MIPS interpreter for every screen x (-1024..1023):
+ *   - at margin 0 every block gives what the disc's code gives; at 85 (16:9) both edges move out 85;
+ *   - the view cones reach 341/256 as far as at 4:3, and a vxrange test passes -85..596 at 16:9;
+ *   - every site is run by some block, and no patch turns a side bit off. */
 #include "tp_test.h"
 #include <stdlib.h>
 #include <string.h>

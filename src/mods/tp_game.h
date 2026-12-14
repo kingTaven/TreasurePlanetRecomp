@@ -1,25 +1,14 @@
-/* tp_game.h - everything we know about Treasure Planet's memory, in one place.
- *
- * Every address, offset, flag and constant the plugins use lives here, grouped by
- * what it belongs to, each with a note on how we know it (the routine that uses it,
- * or the experiment that found it). Modules never write a bare game address: they
- * use these names. If a fact turns out wrong, it is fixed here once.
- *
- * Address space: 0x80000000-0x801FFFFF is the PS1's 2 MB of main RAM (KSEG0).
- * The main program (SCUS_946.47) is loaded at 0x80010000; level code and data
- * (the "overlay") is loaded at TP_OVL_LO. Our own extra memory (crash blobs, model
- * copies) is in Expansion 1 at 0x9F000000 (see tp_mem.h).
- *
- * Coordinates: x, y horizontal, z up. Positions are signed 16-bit.
- * Instruction tables that patch game code (title menu, widescreen) stay in the
- * module that applies them - they are patches, not facts.
- */
+/* tp_game.h - every game address, offset, flag and constant the plugins use, each with how we
+ * know it (the routine that uses it). Modules use these names, never a bare game address.
+ * Main RAM is 0x80000000-0x801FFFFF (KSEG0); the main program (SCUS_946.47) loads at 0x80010000,
+ * level code and data (the "overlay") at TP_OVL_LO; our extra memory is Expansion 1 at 0x9F000000
+ * (tp_mem.h). Coordinates: x, y horizontal, z up; positions are s16. Tables that patch game code
+ * stay in the module that applies them. */
 #ifndef TP_GAME_H
 #define TP_GAME_H
 
 /* ------------------------------------------------------------------ globals --
- * gp (MIPS global pointer) = 0x800B3FD8: many globals below are gp-relative in the
- * game's code (the tick counter is gp+0x44, the entity list gp+0x24A8). */
+ * Many globals are gp-relative in the game's code (gp = the MIPS global pointer). */
 #define TP_GP                0x800B3FD8u
 #define TP_GAME_TICK         0x800B401Cu   /* u32 logic frame counter (gp+0x44; main loop 0x8001AFFC) */
 #define TP_GAME_STATE        0x800B60B4u   /* u32: see TP_STATE_* (debug prints at 0x8001D048) */
@@ -27,7 +16,7 @@
 #define TP_STATE_PROMPT      34u           /*   a button prompt is up */
 #define TP_STATE_PLAY        448u          /*   normal gameplay (0x1C0); the level start sets it
                                             *   (0x8001B348) before the level runs, so it reads
-                                            *   play through a load: see tp_watch.c */
+                                            *   play through a load */
 #define TP_STATE_AIM         452u          /*   R1 held: first-person aim */
 #define TP_STATE_TALK        465u          /*   conversation */
 #define TP_REGION            0x800B6250u   /* u32 last region switch (debug prints) */
@@ -54,8 +43,8 @@
 #define TP_SLOT_LEVEL14      18u
 #define TP_SLOT_CREDITS      19u
 
-/* The level table: one 0x54-byte record per slot. The game finds a
- * slot's files (ISO paths, with the LBA and size it caches once found) and its code here. */
+/* The level table: one 0x54-byte record per slot. The game finds a slot's files (ISO paths,
+ * with the LBA and size it caches once found) and its code here. */
 #define TP_LEVEL_TABLE       0x800AA05Cu   /* slot 0's record */
 #define TP_LR_SIZE           0x54u
 #define TP_LR(slot)          (TP_LEVEL_TABLE + (uint32_t)(slot) * TP_LR_SIZE)
@@ -228,6 +217,12 @@
 #define TP_INGAME_CLIP       0x800B61D4u   /* s16 x, y, w, h: in-game text clip */
 #define TP_CAMERA_POS        0x800A97B4u   /* s16 x, y, z; 4.12 direction vectors follow */
 
+/* The loading screen. 0x8005BE9C shows the level's picture (TP_LR_LOADING, when its byte at
+ * +0x48 is 2: every slot but the Hub and the credits) and makes 0x8005BBA8 the vblank callback:
+ * each frame it flips, draws the bar and adds 1 here, until 0x8005C518 takes the callback away
+ * (VSyncCallback(0)) once the level is set up. 0x8005BD5C zeroes it as each level load starts. */
+#define TP_LOADSCREEN_FRAMES 0x800B4D98u   /* u32 frames the loading screen has drawn */
+
 /* ------------------------------------------------- title screen (FRONTEND) --
  * Loaded only on the title screen. Menu items are 0x1C-byte records in a pool;
  * menus are 0x24-byte objects holding first | last << 8 | selected << 16 at +0x0C. */
@@ -247,8 +242,8 @@
 /* FRONTEND.BIN (0xB16C bytes at 0x800D8DA4) ends at 0x800E3F10. Its 7 menus are 0x800E3DFC-0x800E3EF7; its
  * last words are its own variables (0x800E3EF8 memory-card screen mode, 0x800E3F04 card slot, 0x800E3F08
  * Load Game frame counter, 0x800E3F0C save icon angle), so item 51 (0x800E3F04) is FRONTEND's, not free.
- * From the file's end to the heap's fixed start (TP_HEAP_BASE) nothing is used while the title runs:
- * no FRONTEND or EXE code refers there, and a title RAM dump holds only the last level's leftover bytes. */
+ * From the file's end to the heap's fixed start (TP_HEAP_BASE) nothing is used while the title runs: no
+ * FRONTEND or EXE code refers there, and a title RAM dump holds only leftover bytes. */
 #define TP_FE_BIN_END        0x800E3F10u
 #define TP_HEAP_BASE         0x800EFD48u   /* the heap's start, fixed at boot (0x800D96DC -> 0x80072910) */
 #define TP_FE_FREE_ARRAYS    0x800E3F90u   /* past items 52-55: relocated anim arrays (56 phases, 56 fades) .. */
@@ -326,8 +321,8 @@
 #define TP_FNTPRINT          0x8009D2CCu   /* FntPrint(stream or text, ...): debug-font text on screen,
                                             * every frame for the debug info - not hooked */
 
-/* The crash report (docs/RESEARCH.md, "Crash reports"): a CPU exception ends in the game's
- * developer report, drawn with the debug font (TP_FNTPRINT); the session ends there. */
+/* The crash report: a CPU exception ends in the game's developer report, drawn with the
+ * debug font (TP_FNTPRINT); the session ends there. */
 #define TP_HOOK_EXCEPTION    0x8003C8BCu   /* the report routine (tp_crash.c) */
 #define TP_EXC_FRAME         0x800B44B0u   /* exception frame: register n at +4n, then */
 #define TP_EXC_CAUSE         0x8Cu         /*   Cause: bit 31 in a delay slot, bits 2-6 the code */
@@ -369,32 +364,24 @@
 #define TP_CLIP_QUEUE        0x800BF654u   /* = TP_NEAR_QUEUE + 256 entries */
 #define TP_QUEUE_ENTRY       12u
 #define TP_QUEUE_SIZE        256u
-/* The queues stay here. game.toml's 12 "queue-*" patches once moved them to 0x801D0000 / 0x801DC000
- * (4096 entries) for custom levels, as RAM 23 snapshots never saw written - but that is the game's own
- * render space (0x801C83D0 up) whenever its own buffers are in use: the title after a level, every
- * level teardown. Triangles overwrote the queues there and the split pass linked one over the BIOS B0
- * vector: the quit-to-main-menu crash, so the patches went (2026-12-06, 0.1.2). The mod's GPU DMA
- * aperture would do (a build with them there at 0x80800000 drew from them, 2026-12-06: the
- * generated code reaches memory through the runtime's accessors, which map every allocated aperture
- * address), but they don't need it: the Spaceport Race, the most they were measured to hold, filled
- * at most 165 and 65 of 256 with the widescreen culling patches. */
+/* The queues stay here. The top of RAM (0x801C83D0 up) is the game's own render space whenever its own
+ * buffers are in use (the title after a level, every level teardown): queues moved there are overwritten
+ * by triangles, and the split pass then links one over the BIOS B0 vector. The GPU DMA aperture would
+ * work (the runtime's memory accessors map it), but they don't need it: the Spaceport Race, the fullest
+ * measured, fills at most 165 and 65 of 256. */
 
 /* The renderer's big-polygon list (in the scenery renderer 0x800627F8): a polygon too big on screen
- * for the GPU (corners 1024 or more apart across, or 511 down) is built, then listed, 8 bytes an
- * entry (the packet, its depth bucket), and after the batch a split pass (0x80066248) cuts each into
- * smaller triangles. Each batch fills the list from its first entry, the next free one kept in the
- * scratchpad's first word (0x1F800000). The game's own holds 256 and nothing checks it: past that it
- * runs into the split pass's constant tables (TP_SPLIT_TABLES: which corner goes where), and from then
- * on every split polygon is cut from the wrong points - triangles with no colour or position, whose
- * first word is no GPU command, the GPU stream out of step, VRAM overwritten by stray copies - until
- * the game is closed, as the tables are never loaded again. The original game lists very few (2 in a
- * Spaceport Race round, on a build without the patches below). game.toml's ws-* culling patches,
- * which stop culling polygons off the 4:3 sides, list every big polygon out there too: 256 and more in
- * the Spaceport Race, at 4:3 as well - the race's garbled textures, 0.1.0 to 0.1.2 (2026-12-06). So
- * game.toml's 8 bigpoly-* patches point the renderer at a bigger list in the mod's GPU DMA aperture,
- * which tp_render.c allocates first thing, at TP_BIGPOLY_LIST, stopping the game if it can't. It holds
- * as many entries as the render space has packets (40 bytes the smallest), so it can't fill before the
- * frame would. tests/test_render.c checks the patches against these addresses. */
+ * for the GPU (corners 1024 or more apart across, or 511 down) is listed, 8 bytes an entry (the packet,
+ * its depth bucket), and after the batch a split pass (0x80066248) cuts each into smaller triangles.
+ * Each batch fills the list from its first entry, the next free one kept in the scratchpad's first word
+ * (0x1F800000). The game's own holds 256 and nothing checks it: past that it runs into the split pass's
+ * constant tables (TP_SPLIT_TABLES: which corner goes where), and every split polygon after is cut from
+ * the wrong points (garbage triangles, the GPU stream out of step, VRAM overwritten) until the game is
+ * closed, as the tables are never loaded again. The stock game lists very few (2 in a Spaceport Race
+ * round), but drawing past the 4:3 sides lists more, so game.toml's 8 bigpoly-* patches point the
+ * renderer at a bigger list in the GPU DMA aperture, tp_render.c's first allocation (TP_BIGPOLY_LIST). It holds as many entries as the
+ * render space has packets (40 bytes the smallest), so it can't fill before the frame would.
+ * tests/test_render.c checks the patches against these addresses. */
 #define TP_BIGPOLY_STOCK     0x80012024u   /* the game's own list, 256 entries, unused with the patches */
 #define TP_SPLIT_TABLES      0x80012824u   /* the split pass's constant tables, after the game's list */
 #define TP_SPLIT_TABLES_END  0x80012984u

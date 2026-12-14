@@ -1,3 +1,59 @@
+diff --git a/docs/TCP_COMMANDS.md b/docs/TCP_COMMANDS.md
+index d48e2174..f6099a22 100644
+--- a/docs/TCP_COMMANDS.md
++++ b/docs/TCP_COMMANDS.md
+@@ -303,9 +303,9 @@ The TCP server is the canonical instrumentation surface. Rule 3 in `CLAUDE.md` i
+ 
+ ## Complete command index (generated)
+ 
+-**311 commands registered** — 298 on the native server (`runtime/src/debug_server.c`), 61 on the Beetle server (`runtime/src/beetle_debug_server.c`).
++**316 commands registered** — 303 on the native server (`runtime/src/debug_server.c`), 61 on the Beetle server (`runtime/src/beetle_debug_server.c`).
+ 
+-52 of 311 have prose above; **259 are index-only**. An index-only command still works — it just has no description here yet. Send it `{"cmd":"<name>"}` and read the reply, or find its `handle_*` function in the server source.
++53 of 316 have prose above; **263 are index-only**. An index-only command still works — it just has no description here yet. Send it `{"cmd":"<name>"}` and read the reply, or find its `handle_*` function in the server source.
+ 
+ Regenerate with `python tools/gen_tcp_commands.py`; `--check` fails if this block has drifted from the code.
+ 
+@@ -338,6 +338,7 @@ Regenerate with `python tools/gen_tcp_commands.py`; `--check` fails if this bloc
+ | `card_txn_dump` | ✓ |  |  |
+ | `cd_overwrite` | ✓ |  |  |
+ | `cd_read_log` | ✓ |  |  |
++| `cd_reinsert` | ✓ |  |  |
+ | `cdc_volume` |  | ✓ |  |
+ | `cdrom_bursts` | ✓ |  |  |
+ | `cdrom_cmd_dump` |  | ✓ |  |
+@@ -374,12 +375,14 @@ Regenerate with `python tools/gen_tcp_commands.py`; `--check` fails if this bloc
+ | `dirty_insn_dump_file` | ✓ |  |  |
+ | `dirty_insn_gate` | ✓ |  |  |
+ | `dirty_insn_log` | ✓ |  |  |
+-| `dirty_ram_stats` | ✓ |  |  |
++| `dirty_ram_stats` | ✓ |  | ✓ |
+ | `dirty_ram_unsupported` | ✓ |  |  |
++| `disc_select` | ✓ |  |  |
+ | `disp_ring` | ✓ |  |  |
+ | `dispatch_check` | ✓ |  |  |
+ | `dispatch_stats` | ✓ |  |  |
+ | `dispatch_tail` | ✓ |  |  |
++| `display_aspect` | ✓ |  |  |
+ | `display_ring_aux` | ✓ |  |  |
+ | `display_ring_get` | ✓ |  |  |
+ | `display_ring_stats` | ✓ |  |  |
+@@ -443,6 +446,7 @@ Regenerate with `python tools/gen_tcp_commands.py`; `--check` fails if this bloc
+ | `gte_latch_dump` | ✓ |  |  |
+ | `gte_ring_dump` | ✓ |  |  |
+ | `gte_state` | ✓ |  |  |
++| `guest_tty_dump` | ✓ |  |  |
+ | `history` | ✓ | ✓ | ✓ |
+ | `hle_dump` | ✓ |  | ✓ |
+ | `idle_skip` | ✓ |  |  |
+@@ -501,6 +505,7 @@ Regenerate with `python tools/gen_tcp_commands.py`; `--check` fails if this bloc
+ | `pgxp` | ✓ |  |  |
+ | `phase_hot` | ✓ |  |  |
+ | `phase_profile` | ✓ |  |  |
++| `picture_tag` | ✓ |  |  |
+ | `ping` | ✓ | ✓ | ✓ |
+ | `present_ring` | ✓ |  |  |
+ | `present_shot` | ✓ |  | ✓ |
 diff --git a/docs/WIDESCREEN.md b/docs/WIDESCREEN.md
 index 17130b48..a7c5ff15 100644
 --- a/docs/WIDESCREEN.md
@@ -38,10 +94,18 @@ index 17130b48..a7c5ff15 100644
  selector gains an **Adaptive** entry. The previously selected fixed aspect
  still determines the initial window shape. Once the game window exists,
 diff --git a/host/psxrecomp_codegen_host.c b/host/psxrecomp_codegen_host.c
-index a58ac230..c63339f1 100644
+index a58ac230..b51fadb8 100644
 --- a/host/psxrecomp_codegen_host.c
 +++ b/host/psxrecomp_codegen_host.c
-@@ -30,14 +30,24 @@ static int mkdir_p(const char* path);
+@@ -3,6 +3,7 @@
+ #include "psxrecomp_codegen_host.h"
+ 
+ #include "psx_bios_known_images.h"
++#include "psx_sha256.h"
+ 
+ #include <stdint.h>
+ #include <stdio.h>
+@@ -30,14 +31,43 @@ static int mkdir_p(const char* path);
  static int cmake_path_runs(const char* cmake_path);
  static int toolchain_bin_is_healthy(const char* bin);
  static void heal_broken_toolchain_pointers(void);
@@ -54,6 +118,25 @@ index a58ac230..c63339f1 100644
  #if defined(_WIN32)
  static int junction_dir(const char* link_path, const char* target_path);
  static int run_cmdline_wait(const char* cmdline, DWORD* out_code);
++
++/* Copy cmdline for CreateProcessA. A Windows tool named bare (cmd.exe, curl.exe, tar.exe) is
++ * looked for in this program's folder and the current one before System32: name it there. */
++static void win_cmdline(char* out, size_t cap, const char* cmdline) {
++    static const char* tools[] = {"cmd.exe ", "curl.exe ", "tar.exe ", NULL};
++    char sys[MAX_PATH];
++    for (int i = 0; tools[i]; ++i) {
++        const size_t n = strlen(tools[i]);
++        UINT len;
++        if (_strnicmp(cmdline, tools[i], n) != 0)
++            continue;
++        len = GetSystemDirectoryA(sys, (UINT)sizeof(sys));
++        if (len == 0 || len >= sizeof(sys))
++            break;
++        snprintf(out, cap, "\"%s\\%.*s\"%s", sys, (int)(n - 1), tools[i], cmdline + n - 1);
++        return;
++    }
++    snprintf(out, cap, "%s", cmdline);
++}
  #endif
  
 +/* --prepare (RecompLauncher's setup step): no window, children get no console
@@ -66,7 +149,16 @@ index a58ac230..c63339f1 100644
  static const PsxrecompCodegenHostConfig* g_cfg;
  static char g_project_root[1024];
  static char g_cli_path[1100];
-@@ -387,6 +397,46 @@ static int looks_like_project_root(const char* root) {
+@@ -247,7 +277,7 @@ static int capture_cmd_first_line(const char* cmdline, char* out, size_t cap) {
+     si.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+ 
+     char mutable_cmd[1024];
+-    snprintf(mutable_cmd, sizeof(mutable_cmd), "%s", cmdline);
++    win_cmdline(mutable_cmd, sizeof(mutable_cmd), cmdline);
+     if (!CreateProcessA(NULL, mutable_cmd, NULL, NULL, TRUE, CREATE_NO_WINDOW,
+                         NULL, NULL, &si, &pi)) {
+         CloseHandle(rd);
+@@ -387,6 +417,46 @@ static int looks_like_project_root(const char* root) {
      return resolve_cli_path(root, cli, sizeof(cli));
  }
  
@@ -113,7 +205,7 @@ index a58ac230..c63339f1 100644
  static int find_on_path(const char* name, char* out, size_t cap) {
  #if defined(_WIN32)
      char cmd[640];
-@@ -618,6 +668,77 @@ static int resolve_toolchain_cache_base(const char* base, char* out, size_t cap)
+@@ -618,6 +688,77 @@ static int resolve_toolchain_cache_base(const char* base, char* out, size_t cap)
      return resolve_toolchain_bin_under(base, out, cap);
  }
  
@@ -191,7 +283,7 @@ index a58ac230..c63339f1 100644
  /* Collect …/cmake-clang-v1 cache roots (same order as toolchain_pack.py).
   * Honors RETCOMM_TOOLCHAIN_CACHE / RETCOMM_DATA_HOME; searches both XDG and
   * ~/.local/share so a pack installed by install.sh is always found. */
-@@ -632,6 +753,9 @@ static int collect_toolchain_cache_bases(char bases[][1400], int max_n) {
+@@ -632,6 +773,9 @@ static int collect_toolchain_cache_bases(char bases[][1400], int max_n) {
          if (join_path(bases[n], 1400, data, "toolchains/cmake-clang-v1"))
              ++n;
      }
@@ -201,7 +293,7 @@ index a58ac230..c63339f1 100644
  #if defined(_WIN32)
      const char* local = getenv("LOCALAPPDATA");
      if (local && local[0]) {
-@@ -795,6 +919,15 @@ static int resolve_toolchain_bin(char* out, size_t cap) {
+@@ -795,6 +939,15 @@ static int resolve_toolchain_bin(char* out, size_t cap) {
  
  static void activate_toolchain_path(void) {
      char pack_root[1400];
@@ -217,11 +309,48 @@ index a58ac230..c63339f1 100644
      g_toolchain_bin[0] = '\0';
      if (!resolve_toolchain_bin(g_toolchain_bin, sizeof(g_toolchain_bin)))
          return;
-@@ -1863,7 +1996,10 @@ static int run_cli_win(const char* cmdline,
+@@ -1049,7 +1202,17 @@ static int discover_project_root(char* out, size_t cap) {
+         return 1;
+     }
+ 
+-    /* 1) cwd (terminal launches from the unzip / repo root). */
++    /* 1) exe dir first: a project tree in whatever folder the program was started from
++     * would otherwise run its own psxrecomp_cli.py. */
++    char exe_dir[1024];
++    if (resolve_host_exe_dir(exe_dir, sizeof(exe_dir)) &&
++        walk_up_for_project_root(exe_dir, out, cap))
++        return 1;
++    if (resolve_host_exe_dir(exe_dir, sizeof(exe_dir)) &&
++        try_retcomm_src_current(exe_dir, out, cap))
++        return 1;
++
++    /* 2) cwd (terminal launches from the unzip / repo root). */
+     char start[1024];
+ #if defined(_WIN32)
+     if (!GetCurrentDirectoryA((DWORD)sizeof(start), start))
+@@ -1063,15 +1226,6 @@ static int discover_project_root(char* out, size_t cap) {
+     if (start[0] && try_retcomm_src_current(start, out, cap))
+         return 1;
+ 
+-    /* 2) exe dir (GUI double-click: cwd is often $HOME / Desktop). */
+-    char exe_dir[1024];
+-    if (resolve_host_exe_dir(exe_dir, sizeof(exe_dir)) &&
+-        walk_up_for_project_root(exe_dir, out, cap))
+-        return 1;
+-    if (resolve_host_exe_dir(exe_dir, sizeof(exe_dir)) &&
+-        try_retcomm_src_current(exe_dir, out, cap))
+-        return 1;
+-
+     return 0;
+ }
+ 
+@@ -1862,8 +2016,11 @@ static int run_cli_win(const char* cmdline,
+     si.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
  
      char mutable_cmd[4096];
-     snprintf(mutable_cmd, sizeof(mutable_cmd), "%s", cmdline);
+-    snprintf(mutable_cmd, sizeof(mutable_cmd), "%s", cmdline);
 -    if (!CreateProcessA(NULL, mutable_cmd, NULL, NULL, TRUE, 0, NULL,
++    win_cmdline(mutable_cmd, sizeof(mutable_cmd), cmdline);
 +    /* --prepare runs windowless (this host is a GUI-subsystem exe, so a
 +     * console child would open a console window of its own). */
 +    if (!CreateProcessA(NULL, mutable_cmd, NULL, NULL, TRUE,
@@ -229,7 +358,54 @@ index a58ac230..c63339f1 100644
                          g_project_root, &si, &pi)) {
          CloseHandle(rd);
          CloseHandle(wr);
-@@ -2136,7 +2272,7 @@ static int rmtree_path(const char* path) {
+@@ -1975,6 +2132,46 @@ static int run_cli_posix(char* const argv[],
+ 
+ static const char* k_tc_repo = "RetroPortingToolKit/RetroPorting-Toolchains";
+ 
++/* The pack is pinned to one release and checked by its SHA-256 before it is unpacked
++ * (tools/toolchain_pack.py pins the same). Moving the pin: the tag, the floor below and
++ * the three digests (GitHub lists them on the release's assets). */
++#define TOOLCHAIN_PACK_TAG "v1.0.14"
++
++static const char* toolchain_zip_sha256(void) {
++#if defined(_WIN32)
++    return "28da9742385e7ff875b3d9311e8ed89dbdc84f27b6ecba2bc0d0acc11f6d2b4d";
++#elif defined(__APPLE__)
++    return "9db2a9b6ede4162cb19850ee1a08d01147f3ea8bc9b2eefb3ffbdf8b20d389d7";
++#else
++    return "597c8d343a3cf02ba6f6b2ae7cf6fe2fef125dde8feff62a144e8dd3da3d484e";
++#endif
++}
++
++static int file_sha256_hex(const char* path, char out[65]) {
++    static const char hex[] = "0123456789abcdef";
++    unsigned char buf[65536];
++    uint8_t digest[32];
++    psx_sha256_ctx ctx;
++    size_t n;
++    FILE* f = fopen(path, "rb");
++    if (!f)
++        return 0;
++    psx_sha256_init(&ctx);
++    while ((n = fread(buf, 1, sizeof(buf), f)) > 0)
++        psx_sha256_update(&ctx, buf, n);
++    const int ok = !ferror(f);
++    fclose(f);
++    if (!ok)
++        return 0;
++    psx_sha256_final(&ctx, digest);
++    for (int i = 0; i < 32; ++i) {
++        out[i * 2] = hex[digest[i] >> 4];
++        out[i * 2 + 1] = hex[digest[i] & 15];
++    }
++    out[64] = '\0';
++    return 1;
++}
++
+ static const char* toolchain_zip_asset_name(void) {
+ #if defined(_WIN32)
+     return "cmake-clang-v1-windows-x64.zip";
+@@ -2136,7 +2333,7 @@ static int rmtree_path(const char* path) {
  #if defined(_WIN32)
      snprintf(cmd, sizeof(cmd), "cmd.exe /c rmdir /s /q \"%s\"", path);
  #else
@@ -238,7 +414,12 @@ index a58ac230..c63339f1 100644
  #endif
      return system(cmd) == 0 || !path_is_dir(path);
  }
-@@ -2169,7 +2305,10 @@ static int run_cmdline_wait(const char* cmdline, DWORD* out_code) {
+@@ -2165,11 +2362,14 @@ static int run_cmdline_wait(const char* cmdline, DWORD* out_code) {
+         si.hStdOutput = hout;
+         si.hStdError = herr;
+     }
+-    snprintf(mutable_cmd, sizeof(mutable_cmd), "%s", cmdline);
++    win_cmdline(mutable_cmd, sizeof(mutable_cmd), cmdline);
      if (!CreateProcessA(NULL, mutable_cmd, NULL, NULL, TRUE, CREATE_NO_WINDOW,
                          NULL, NULL, &si, &pi))
          return 0;
@@ -250,7 +431,16 @@ index a58ac230..c63339f1 100644
      GetExitCodeProcess(pi.hProcess, &code);
      CloseHandle(pi.hThread);
      CloseHandle(pi.hProcess);
-@@ -2283,6 +2422,10 @@ static int set_toolchain_latest_pointer(const char* cache_root,
+@@ -2269,6 +2469,8 @@ static void sanitize_toolchain_tag(const char* ver, char* out, size_t cap) {
+             out[j++] = '_';
+     }
+     out[j] = '\0';
++    if (out[0] == '.')   /* "." or "..": a folder name, never a path step */
++        out[0] = '_';
+     if (!out[0])
+         snprintf(out, cap, "offline");
+ }
+@@ -2283,6 +2485,10 @@ static int set_toolchain_latest_pointer(const char* cache_root,
      if (!unwrap_toolchain_pack_root(pack_root, resolved_pack,
                                     sizeof(resolved_pack)))
          return 0;
@@ -261,7 +451,7 @@ index a58ac230..c63339f1 100644
      if (!join_path(latest, sizeof(latest), cache_root, "latest"))
          return 0;
      /* Already points at a usable pack (symlink or real dir with bin/). */
-@@ -2317,7 +2460,7 @@ static int set_toolchain_latest_pointer(const char* cache_root,
+@@ -2317,7 +2523,7 @@ static int set_toolchain_latest_pointer(const char* cache_root,
          return 1;
      {
          char cmd[3200];
@@ -270,7 +460,7 @@ index a58ac230..c63339f1 100644
          if (system(cmd) == 0 && pack_root_has_cmake_direct(latest))
              return 1;
      }
-@@ -2460,6 +2603,8 @@ static int find_store_localcache_pack_root(char* out, size_t cap) {
+@@ -2460,6 +2666,8 @@ static int find_store_localcache_pack_root(char* out, size_t cap) {
   * allow_copy=1: also junction/robocopy into real %LOCALAPPDATA% (ensure). */
  static int harvest_store_python_toolchain(int allow_copy) {
      char cache_root[1400], real_latest[1400], proj_tc[1200];
@@ -279,7 +469,7 @@ index a58ac230..c63339f1 100644
      if (!find_store_localcache_pack_root(cache_root, sizeof(cache_root)))
          return 0;
      if (!allow_copy)
-@@ -2584,7 +2729,7 @@ static int host_download_url_to_file(const char* url, const char* dest,
+@@ -2584,7 +2792,7 @@ static int host_download_url_to_file(const char* url, const char* dest,
      mkdir_p(parent);
      unlink(dest);
      snprintf(cmd, sizeof(cmd),
@@ -288,7 +478,7 @@ index a58ac230..c63339f1 100644
      if (system(cmd) != 0) {
          snprintf(err_msg, err_cap, "Toolchain download failed (curl).");
          return 0;
-@@ -2605,16 +2750,45 @@ static int host_extract_zip(const char* zip_path, const char* dest_dir,
+@@ -2605,16 +2813,51 @@ static int host_extract_zip(const char* zip_path, const char* dest_dir,
          return 0;
      }
      mkdir_p(parent);
@@ -307,13 +497,19 @@ index a58ac230..c63339f1 100644
 +     * but desktop Linux and SteamOS ship python3. zipfile drops the Unix mode,
 +     * so the script puts it back (the pack's programs must stay executable).
 +     * A missing tool is skipped silently; each try starts from an empty dir. */
++    /* Every entry, and every link's target, must stay inside dest_dir. */
 +    static const char py_unzip[] =
 +        "import os,stat,sys,zipfile\n"
-+        "z=zipfile.ZipFile(sys.argv[1]);d=sys.argv[2]\n"
++        "z=zipfile.ZipFile(sys.argv[1]);d=os.path.realpath(sys.argv[2])\n"
++        "def inside(q):\n"
++        " q=os.path.realpath(q);return q==d or q.startswith(d+os.sep)\n"
 +        "for i in z.infolist():\n"
 +        " m=i.external_attr>>16;t=os.path.join(d,i.filename)\n"
++        " if not inside(t):continue\n"
 +        " if stat.S_ISLNK(m):\n"
-+        "  os.makedirs(os.path.dirname(t),exist_ok=True);os.symlink(z.read(i).decode(),t);continue\n"
++        "  l=z.read(i).decode()\n"
++        "  if os.path.isabs(l) or not inside(os.path.join(os.path.dirname(t),l)):continue\n"
++        "  os.makedirs(os.path.dirname(t),exist_ok=True);os.symlink(l,t);continue\n"
 +        " z.extract(i,d)\n"
 +        " if m&0o777 and not i.is_dir():os.chmod(t,m&0o7777)\n";
 +    int extracted = 0;
@@ -344,7 +540,7 @@ index a58ac230..c63339f1 100644
      }
      if (pack_root_has_cmake(dest_dir))
          return 1;
-@@ -2650,6 +2824,12 @@ static int link_or_stamp_project_toolchain(const char* pack_root) {
+@@ -2650,6 +2893,12 @@ static int link_or_stamp_project_toolchain(const char* pack_root) {
          return 0;
      if (!join_path(bin, sizeof(bin), root, "bin"))
          return 0;
@@ -357,7 +553,7 @@ index a58ac230..c63339f1 100644
  #if defined(_WIN32)
      if (g_project_root[0] &&
          join_path(proj_tc, sizeof(proj_tc), g_project_root, "toolchain")) {
-@@ -2661,7 +2841,7 @@ static int link_or_stamp_project_toolchain(const char* pack_root) {
+@@ -2661,7 +2910,7 @@ static int link_or_stamp_project_toolchain(const char* pack_root) {
          join_path(proj_tc, sizeof(proj_tc), g_project_root, "toolchain")) {
          if (!pack_root_has_cmake(proj_tc) && !path_is_dir(proj_tc)) {
              char cmd[2800];
@@ -366,7 +562,7 @@ index a58ac230..c63339f1 100644
              (void)system(cmd);
          }
      }
-@@ -2847,9 +3027,9 @@ static int host_install_toolchain_from_zip(
+@@ -2847,9 +3096,9 @@ static int host_install_toolchain_from_zip(
  #else
          if (rename(staging, dest) != 0) {
              char cmd[3200];
@@ -378,7 +574,7 @@ index a58ac230..c63339f1 100644
                  (void)system(cmd);
                  rmtree_path(staging);
              }
-@@ -2872,9 +3052,9 @@ static int host_install_toolchain_from_zip(
+@@ -2872,9 +3121,9 @@ static int host_install_toolchain_from_zip(
  #else
          if (rename(pack, dest) != 0) {
              char cmd[3200];
@@ -390,7 +586,35 @@ index a58ac230..c63339f1 100644
                  (void)system(cmd);
              }
          }
-@@ -2935,10 +3115,13 @@ static int host_download_and_install_toolchain(
+@@ -2912,8 +3161,8 @@ static int host_download_and_install_toolchain(
+     char url[512], zip_path[1400], tmp_dir[1100];
+     const char* asset = toolchain_zip_asset_name();
+     snprintf(url, sizeof(url),
+-             "https://github.com/%s/releases/latest/download/%s", k_tc_repo,
+-             asset);
++             "https://github.com/%s/releases/download/%s/%s", k_tc_repo,
++             TOOLCHAIN_PACK_TAG, asset);
+ #if defined(_WIN32)
+     {
+         char tmp[512];
+@@ -2925,20 +3174,39 @@ static int host_download_and_install_toolchain(
+         snprintf(tmp_dir, sizeof(tmp_dir), "%spsxrecomp-tc-%lu", tmp,
+                  (unsigned long)GetCurrentProcessId());
+     }
++    mkdir_p(tmp_dir);
+ #else
+-    snprintf(tmp_dir, sizeof(tmp_dir), "/tmp/psxrecomp-tc-%d", (int)getpid());
++    /* A fresh private folder: a fixed /tmp name could be another user's link. */
++    snprintf(tmp_dir, sizeof(tmp_dir), "/tmp/psxrecomp-tc-XXXXXX");
++    if (!mkdtemp(tmp_dir)) {
++        snprintf(err_msg, err_cap, "Cannot make a temporary folder: %s", strerror(errno));
++        return 0;
++    }
+ #endif
+-    mkdir_p(tmp_dir);
+     if (!join_path(zip_path, sizeof(zip_path), tmp_dir, asset)) {
+         snprintf(err_msg, err_cap, "Temp path too long.");
+         return 0;
      }
      if (on_progress)
          on_progress(progress_ctx, 0.1f, "Downloading portable cmake/clang…");
@@ -401,10 +625,21 @@ index a58ac230..c63339f1 100644
          return 0;
      }
 +    g_tick_file[0] = '\0';
++    {
++        char got[65];
++        if (!file_sha256_hex(zip_path, got) || strcmp(got, toolchain_zip_sha256()) != 0) {
++            snprintf(err_msg, err_cap,
++                     "The downloaded toolchain (%s %s) is not the expected file; it was "
++                     "not installed. Try again, or install it from a zip you trust.",
++                     TOOLCHAIN_PACK_TAG, asset);
++            rmtree_path(tmp_dir);
++            return 0;
++        }
++    }
      if (!host_install_toolchain_from_zip(zip_path, on_progress, progress_ctx,
                                           err_msg, err_cap)) {
          rmtree_path(tmp_dir);
-@@ -2951,6 +3134,8 @@ static int host_download_and_install_toolchain(
+@@ -2951,6 +3219,8 @@ static int host_download_and_install_toolchain(
  /* Promote a usable legacy psxrecomp cache into the shared retcomm tree. */
  static int migrate_legacy_psxrecomp_toolchain(void) {
      char legacy[1400], dest[1400], parent[1400];
@@ -413,7 +648,7 @@ index a58ac230..c63339f1 100644
  #if defined(_WIN32)
      const char* local = getenv("LOCALAPPDATA");
      if (!local || !local[0])
-@@ -2999,10 +3184,10 @@ static int migrate_legacy_psxrecomp_toolchain(void) {
+@@ -2999,10 +3269,10 @@ static int migrate_legacy_psxrecomp_toolchain(void) {
  #else
      {
          char cmd[2800];
@@ -426,7 +661,7 @@ index a58ac230..c63339f1 100644
          if (system(cmd) == 0 && pack_root_has_cmake(dest))
              return 1;
      }
-@@ -3037,7 +3222,7 @@ static int cmake_path_runs(const char* cmake_path) {
+@@ -3037,7 +3307,7 @@ static int cmake_path_runs(const char* cmake_path) {
      snprintf(cmd, sizeof(cmd), "cmd.exe /C \"\"%s\" --version >NUL 2>&1\"",
               cmake_path);
  #else
@@ -435,7 +670,7 @@ index a58ac230..c63339f1 100644
  #endif
      return run_cmd_exit_zero(cmd);
  }
-@@ -3099,9 +3284,9 @@ static int toolchain_bin_compiler_works(const char* bin) {
+@@ -3099,9 +3369,9 @@ static int toolchain_bin_compiler_works(const char* bin) {
      /* Prefer the pack linker explicitly so PATH cannot hide a broken lld. */
      (void)lld; /* used via -fuse-ld when present; path already validated */
      snprintf(cmd, sizeof(cmd),
@@ -447,7 +682,7 @@ index a58ac230..c63339f1 100644
  #endif
      ok = run_cmd_exit_zero(cmd);
  #if defined(_WIN32)
-@@ -3221,6 +3406,82 @@ static void heal_broken_toolchain_pointers(void) {
+@@ -3221,6 +3491,82 @@ static void heal_broken_toolchain_pointers(void) {
      }
  }
  
@@ -530,7 +765,7 @@ index a58ac230..c63339f1 100644
  /* If the active resolution points at an unhealthy pack, drop stamp / latest
   * (or quarantine a versioned <tag>/ so resolve cannot keep re-selecting it). */
  static void discard_unhealthy_active_toolchain(void) {
-@@ -3295,6 +3556,7 @@ static int host_toolchain_is_ready(void) {
+@@ -3295,6 +3641,7 @@ static int host_toolchain_is_ready(void) {
      migrate_legacy_psxrecomp_toolchain();
      /* Wizard open: drop broken latest/ before treating the pack as ready. */
      heal_broken_toolchain_pointers();
@@ -538,27 +773,139 @@ index a58ac230..c63339f1 100644
      for (attempt = 0; attempt < 3; ++attempt) {
          activate_toolchain_path();
          if (host_portable_cmake_ready())
-@@ -3418,15 +3680,15 @@ static int host_remote_toolchain_version(char* out, size_t cap) {
-         snprintf(cmd, sizeof(cmd),
-                  "curl -fsSL --connect-timeout 5 --max-time 15 "
-                  "-A psxrecomp-codegen -H 'Accept: application/vnd.github+json' "
+@@ -3333,127 +3680,15 @@ static int host_local_toolchain_version(char* out, size_t cap) {
+     return read_pack_version(pack, out, cap);
+ }
+ 
+-/* Parse "tag_name":"…" or a …/releases/tag/<ver> URL into *out. */
+-static int parse_github_release_tag(const char* text, char* out, size_t cap) {
+-    const char* p;
+-    size_t i;
+-    if (!text || !out || cap < 2)
+-        return 0;
+-    out[0] = '\0';
+-    p = strstr(text, "\"tag_name\"");
+-    if (p) {
+-        p = strchr(p + 10, '"');
+-        if (!p)
+-            return 0;
+-        ++p;
+-        i = 0;
+-        while (*p && *p != '"' && i + 1 < cap)
+-            out[i++] = *p++;
+-        out[i] = '\0';
+-        return i > 0;
+-    }
+-    p = strstr(text, "/releases/tag/");
+-    if (!p)
+-        return 0;
+-    p += strlen("/releases/tag/");
+-    i = 0;
+-    while (*p && *p != '"' && *p != '\'' && *p != ' ' && *p != '\n' &&
+-           *p != '\r' && *p != '?' && *p != '#' && i + 1 < cap)
+-        out[i++] = *p++;
+-    out[i] = '\0';
+-    return i > 0;
+-}
+-
+-/* Query GitHub for the latest cmake-clang-v1 release tag (short timeout). */
++/* The version the setup installs: the pin (no network). */
+ static int host_remote_toolchain_version(char* out, size_t cap) {
+-    char url[320], tmp[1400], buf[8192];
+-    FILE* f;
+-    size_t n;
+-    char err[256];
+     if (!out || cap < 2)
+         return 0;
+-    out[0] = '\0';
+-    snprintf(url, sizeof(url),
+-             "https://api.github.com/repos/%s/releases/latest", k_tc_repo);
+-#if defined(_WIN32)
+-    {
+-        char tdir[512];
+-        DWORD tn = GetTempPathA(sizeof(tdir), tdir);
+-        if (tn == 0 || tn >= sizeof(tdir))
+-            return 0;
+-        snprintf(tmp, sizeof(tmp), "%spsxrecomp-tc-latest-%lu.json", tdir,
+-                 (unsigned long)GetCurrentProcessId());
+-    }
+-#else
+-    snprintf(tmp, sizeof(tmp), "/tmp/psxrecomp-tc-latest-%d.json", (int)getpid());
+-#endif
+-    /* GitHub API wants a UA; keep the request short so wizard open stays snappy. */
+-#if defined(_WIN32)
+-    {
+-        char cmd[4096];
+-        DWORD code = 1;
+-        DeleteFileA(tmp);
+-        snprintf(cmd, sizeof(cmd),
+-                 "curl.exe -fsSL --connect-timeout 5 --max-time 15 "
+-                 "-A psxrecomp-codegen -H \"Accept: application/vnd.github+json\" "
+-                 "-o \"%s\" \"%s\"",
+-                 tmp, url);
+-        if (!run_cmdline_wait(cmd, &code) || code != 0 || !path_is_file(tmp)) {
+-            /* Fallback via cmd so stdout redirect works under CreateProcess. */
+-            DeleteFileA(tmp);
+-            snprintf(cmd, sizeof(cmd),
+-                     "cmd.exe /C \"curl.exe -fsSIL --connect-timeout 5 "
+-                     "--max-time 15 -A psxrecomp-codegen -o NUL "
+-                     "-w %%{url_effective} "
+-                     "https://github.com/%s/releases/latest > \"%s\"\"",
+-                     k_tc_repo, tmp);
+-            if (!run_cmdline_wait(cmd, &code) || code != 0 || !path_is_file(tmp))
+-                return 0;
+-        }
+-    }
+-#else
+-    {
+-        char cmd[4096];
+-        unlink(tmp);
+-        snprintf(cmd, sizeof(cmd),
+-                 "curl -fsSL --connect-timeout 5 --max-time 15 "
+-                 "-A psxrecomp-codegen -H 'Accept: application/vnd.github+json' "
 -                 "-o '%s' '%s'",
 -                 tmp, url);
-+                 "-o %s %s",
-+                 host_qarg(tmp), host_qarg(url));
-         if (system(cmd) != 0 || !path_is_file(tmp)) {
-             unlink(tmp);
-             snprintf(cmd, sizeof(cmd),
-                      "curl -fsSIL --connect-timeout 5 --max-time 15 "
-                      "-A psxrecomp-codegen -o /dev/null -w '%%{url_effective}' "
+-        if (system(cmd) != 0 || !path_is_file(tmp)) {
+-            unlink(tmp);
+-            snprintf(cmd, sizeof(cmd),
+-                     "curl -fsSIL --connect-timeout 5 --max-time 15 "
+-                     "-A psxrecomp-codegen -o /dev/null -w '%%{url_effective}' "
 -                     "'https://github.com/%s/releases/latest' > '%s'",
 -                     k_tc_repo, tmp);
-+                     "'https://github.com/%s/releases/latest' > %s",
-+                     k_tc_repo, host_qarg(tmp));
-             if (system(cmd) != 0 || !path_is_file(tmp))
-                 return 0;
-         }
-@@ -3465,6 +3727,9 @@ static int host_toolchain_update_available(char* local_ver, size_t local_cap,
+-            if (system(cmd) != 0 || !path_is_file(tmp))
+-                return 0;
+-        }
+-    }
+-#endif
+-    (void)err;
+-    f = fopen(tmp, "rb");
+-    if (!f) {
+-#if defined(_WIN32)
+-        DeleteFileA(tmp);
+-#else
+-        unlink(tmp);
+-#endif
+-        return 0;
+-    }
+-    n = fread(buf, 1, sizeof(buf) - 1, f);
+-    fclose(f);
+-#if defined(_WIN32)
+-    DeleteFileA(tmp);
+-#else
+-    unlink(tmp);
+-#endif
+-    buf[n] = '\0';
+-    return parse_github_release_tag(buf, out, cap);
++    snprintf(out, cap, "%s", TOOLCHAIN_PACK_TAG);
++    return 1;
+ }
+ 
+-/* 1 = installed pack is older than GitHub /releases/latest (prompt to update).
++/* 1 = installed pack is older than the pinned release (prompt to update).
+  * 0 = up to date, not installed, offline, or RETCOMM_TOOLCHAIN_SKIP_UPDATE.
+  * Always fills local/remote when discoverable. */
+ static int host_toolchain_update_available(char* local_ver, size_t local_cap,
+@@ -3465,6 +3700,9 @@ static int host_toolchain_update_available(char* local_ver, size_t local_cap,
          remote_ver[0] = '\0';
      if (skip && skip[0] && skip[0] != '0')
          return 0;
@@ -568,7 +915,7 @@ index a58ac230..c63339f1 100644
      if (!g_project_root[0])
          return 0;
      migrate_legacy_psxrecomp_toolchain();
-@@ -3631,15 +3896,15 @@ static void host_update_disc_set(RecompLauncherCPrepareProgressFn on_progress,
+@@ -3631,15 +3869,15 @@ static void host_update_disc_set(RecompLauncherCPrepareProgressFn on_progress,
      if (!path_is_file(script))
          return;   /* older SDK checkout: nothing to run, single-disc as before */
  
@@ -588,7 +935,7 @@ index a58ac230..c63339f1 100644
      }
      if (off < 0 || (size_t)off >= sizeof(cmd))
          return;
-@@ -3992,6 +4257,13 @@ static int write_windows_deferred_rebuild_helper(int force_pgo,
+@@ -3992,6 +4230,13 @@ static int write_windows_deferred_rebuild_helper(int force_pgo,
      snprintf(pid_buf, sizeof(pid_buf), "%lu",
               (unsigned long)GetCurrentProcessId());
      fprintf(f, "@echo off\r\n");
@@ -602,7 +949,7 @@ index a58ac230..c63339f1 100644
      fprintf(f, "setlocal EnableExtensions\r\n");
      fprintf(f, "title %s - %s\r\n", g_display,
              force_pgo ? "PGO optimize" : "rebuilding");
-@@ -4073,7 +4345,11 @@ static int write_windows_deferred_rebuild_helper(int force_pgo,
+@@ -4073,7 +4318,11 @@ static int write_windows_deferred_rebuild_helper(int force_pgo,
              "if defined GEN_MARKER if not exist \"%%GEN_MARKER%%\" (\r\n"
              "  echo.\r\n"
              "  echo Build finished but the generated game code is missing:\r\n"
@@ -615,7 +962,7 @@ index a58ac230..c63339f1 100644
              "  echo Launching now would reopen setup in a loop. Please report\r\n"
              "  echo this to the port maintainer: the boot-EXE name in\r\n"
              "  echo game.toml disagrees with GEN_MARKER in CMakeLists.txt.\r\n"
-@@ -4083,7 +4359,7 @@ static int write_windows_deferred_rebuild_helper(int force_pgo,
+@@ -4083,7 +4332,7 @@ static int write_windows_deferred_rebuild_helper(int force_pgo,
              "if not exist \"%%EXE_FINAL%%\" (\r\n"
              "  echo.\r\n"
              "  echo Build finished but the game executable is missing:\r\n"
@@ -624,7 +971,7 @@ index a58ac230..c63339f1 100644
              "  pause\r\n"
              "  exit /b 1\r\n"
              ")\r\n"
-@@ -4131,6 +4407,10 @@ static int host_rebuild_game_ex(const char* disc_path, int force_pgo,
+@@ -4131,6 +4380,10 @@ static int host_rebuild_game_ex(const char* disc_path, int force_pgo,
      }
  
  #if defined(_WIN32)
@@ -635,7 +982,7 @@ index a58ac230..c63339f1 100644
      if (on_progress)
          on_progress(progress_ctx, 0.4f,
                      force_pgo ? "Scheduling Windows PGO optimize after exit…"
-@@ -4146,7 +4426,8 @@ static int host_rebuild_game_ex(const char* disc_path, int force_pgo,
+@@ -4146,7 +4399,8 @@ static int host_rebuild_game_ex(const char* disc_path, int force_pgo,
                          ? "Exiting so Windows can run PGO train + rebuild…"
                          : "Exiting so Windows can rebuild safely…");
      return 1;
@@ -645,7 +992,7 @@ index a58ac230..c63339f1 100644
      if (on_progress)
          on_progress(progress_ctx, 0.05f,
                      force_pgo ? "Starting FMV PGO optimize…"
-@@ -4184,10 +4465,31 @@ static int host_rebuild_game_ex(const char* disc_path, int force_pgo,
+@@ -4184,10 +4438,31 @@ static int host_rebuild_game_ex(const char* disc_path, int force_pgo,
      argv[argc++] = "--json-progress";
      argv[argc] = NULL;
  
@@ -677,7 +1024,7 @@ index a58ac230..c63339f1 100644
      if (!path_is_file(g_exe_path)) {
          snprintf(err_msg, err_cap, "Build succeeded but binary missing: %s",
                   g_exe_path);
-@@ -4198,7 +4500,6 @@ static int host_rebuild_game_ex(const char* disc_path, int force_pgo,
+@@ -4198,7 +4473,6 @@ static int host_rebuild_game_ex(const char* disc_path, int force_pgo,
          on_progress(progress_ctx, 1.0f,
                      force_pgo ? "FMV optimize complete" : "Build complete");
      return 1;
@@ -685,7 +1032,7 @@ index a58ac230..c63339f1 100644
  }
  
  static int host_rebuild_game(const char* disc_path, char* out_exe_path,
-@@ -4393,6 +4694,353 @@ static void host_selfcheck_or_return(const PsxrecompCodegenHostConfig* cfg,
+@@ -4393,6 +4667,359 @@ static void host_selfcheck_or_return(const PsxrecompCodegenHostConfig* cfg,
      exit(missing ? 2 : 0);
  }
  
@@ -836,7 +1183,13 @@ index a58ac230..c63339f1 100644
 +        if (len == 0 || len >= sizeof(name)) continue;
 +        memcpy(name, s, len);
 +        name[len] = '\0';
-+        if (name[0] == '/' || name[0] == '\\' || strchr(name, ':'))
++        if ((name[0] == '/' || name[0] == '\\') && (name[1] == '/' || name[1] == '\\')) {
++            /* another machine's folder: never opened, only its file name beside the cue */
++            const char* base = name;
++            for (const char* q = name; *q; ++q)
++                if (*q == '/' || *q == '\\') base = q + 1;
++            snprintf(path, sizeof(path), "%.*s%s", (int)dir_len, cue, base);
++        } else if (name[0] == '/' || name[0] == '\\' || strchr(name, ':'))
 +            snprintf(path, sizeof(path), "%s", name);
 +        else
 +            snprintf(path, sizeof(path), "%.*s%s", (int)dir_len, cue, name);
@@ -1039,7 +1392,7 @@ index a58ac230..c63339f1 100644
  /* Setup-host zip-root exe → build-release product (bios/mods/assets/settings). */
  void psxrecomp_codegen_host_forward_if_built(
      const PsxrecompCodegenHostConfig* cfg, int argc, char** argv) {
-@@ -4405,6 +5053,7 @@ void psxrecomp_codegen_host_forward_if_built(
+@@ -4405,6 +5032,7 @@ void psxrecomp_codegen_host_forward_if_built(
      return;
  #else
      char self[1100];
@@ -1047,7 +1400,7 @@ index a58ac230..c63339f1 100644
      const char* no_fwd;
      const char* force_env;
      const char* force;
-@@ -4464,7 +5113,10 @@ void psxrecomp_codegen_host_forward_if_built(
+@@ -4464,7 +5092,10 @@ void psxrecomp_codegen_host_forward_if_built(
              int has_launcher = 0;
              for (i = 1; i < argc && argv && argv[i]; ++i) {
                  int n;
@@ -1059,7 +1412,7 @@ index a58ac230..c63339f1 100644
                      has_launcher = 1;
                  n = snprintf(cmd + pos, sizeof(cmd) - pos, " \"%s\"", argv[i]);
                  if (n <= 0 || (size_t)n >= sizeof(cmd) - pos)
-@@ -4483,6 +5135,17 @@ void psxrecomp_codegen_host_forward_if_built(
+@@ -4483,6 +5114,17 @@ void psxrecomp_codegen_host_forward_if_built(
              return;
          }
          CloseHandle(pi.hThread);
@@ -1077,7 +1430,7 @@ index a58ac230..c63339f1 100644
          CloseHandle(pi.hProcess);
          ExitProcess(0);
      }
-@@ -4493,7 +5156,8 @@ void psxrecomp_codegen_host_forward_if_built(
+@@ -4493,7 +5135,8 @@ void psxrecomp_codegen_host_forward_if_built(
          int narg = (argc > 0) ? argc : 1;
          int has_launcher = 0;
          for (i = 1; i < argc && argv && argv[i]; ++i) {
@@ -1087,7 +1440,7 @@ index a58ac230..c63339f1 100644
                  has_launcher = 1;
                  break;
              }
-@@ -4626,6 +5290,9 @@ void psxrecomp_codegen_host_apply(RecompLauncherCGameInfo* gi,
+@@ -4626,6 +5269,9 @@ void psxrecomp_codegen_host_apply(RecompLauncherCGameInfo* gi,
          }
          return;
      }
@@ -1098,7 +1451,7 @@ index a58ac230..c63339f1 100644
          if (psxrecomp_codegen_host_sources_missing(cfg) || force_setup) {
              gi->needs_setup = 1;
 diff --git a/psxrecomp_cli.py b/psxrecomp_cli.py
-index cfde5f36..e8a2e3b3 100755
+index cfde5f36..b8c9ef15 100755
 --- a/psxrecomp_cli.py
 +++ b/psxrecomp_cli.py
 @@ -15,6 +15,7 @@ Exit codes: 0 ok · 1 runtime · 2 usage · 3 disc verify fail
@@ -1134,7 +1487,19 @@ index cfde5f36..e8a2e3b3 100755
                      n += 1
                  except OSError:
                      pass
-@@ -706,7 +715,8 @@ def _build_recompiler_targets(
+@@ -296,7 +305,10 @@ def resolve_cue_bin(cue_path: Path) -> Path:
+         m = re.search(r"FILE\s+(\S+)\s+BINARY", text, re.I)
+     if not m:
+         raise ValueError(f"no BINARY FILE in cue: {cue_path}")
+-    cand = Path(m.group(1))
++    name = m.group(1)
++    if re.match(r"[\\/]{2}", name):  # another machine's folder: never opened, looked for beside the cue
++        name = re.split(r"[\\/]", name)[-1]
++    cand = Path(name)
+     if not cand.is_absolute():
+         cand = cue_path.parent / cand
+     if not cand.is_file():
+@@ -706,7 +718,8 @@ def _build_recompiler_targets(
      for target in targets:
          build_cmd += ["--target", target]
      progress.log(" ".join(build_cmd))
@@ -1144,7 +1509,7 @@ index cfde5f36..e8a2e3b3 100755
      for stream in (proc.stdout, proc.stderr):
          if stream:
              for line in stream.splitlines():
-@@ -909,11 +919,15 @@ def _verify_chd(
+@@ -909,11 +922,15 @@ def _verify_chd(
      if layout is None:
          first = chd_digests.first_track
          whole = chd_digests.disc
@@ -1161,7 +1526,7 @@ index cfde5f36..e8a2e3b3 100755
      identity["verified"] = True
      return identity
  
-@@ -925,6 +939,7 @@ def verify_disc_path(
+@@ -925,6 +942,7 @@ def verify_disc_path(
      skip_hash: bool,
      progress: ProgressReporter,
      chd_lib: Optional[Path] = None,
@@ -1169,7 +1534,7 @@ index cfde5f36..e8a2e3b3 100755
  ) -> dict[str, Any]:
      path = disc.resolve()
      if path.suffix.lower() == ".cue":
-@@ -936,7 +951,15 @@ def verify_disc_path(
+@@ -936,7 +954,15 @@ def verify_disc_path(
          return _verify_chd(
              path, prep, skip_hash=skip_hash, progress=progress, chd_lib=chd_lib
          )
@@ -1186,7 +1551,7 @@ index cfde5f36..e8a2e3b3 100755
      try:
          subchannel, _ = inspect_companion(disc, size, sha1)
      except CompanionError as exc:
-@@ -962,10 +985,13 @@ def verify_disc_path(
+@@ -962,10 +988,13 @@ def verify_disc_path(
      if not ok and sizes and size in sizes and not md5s and not sha1s:
          ok = True
      if not ok:
@@ -1201,7 +1566,7 @@ index cfde5f36..e8a2e3b3 100755
      identity["verified"] = True
      return identity
  
-@@ -993,6 +1019,11 @@ def cmd_verify_disc(args: argparse.Namespace, progress: ProgressReporter) -> int
+@@ -993,6 +1022,11 @@ def cmd_verify_disc(args: argparse.Namespace, progress: ProgressReporter) -> int
      if not disc.is_file():
          progress.error(f"disc not found: {disc}", code=EXIT_USAGE)
          return EXIT_USAGE
@@ -1213,7 +1578,7 @@ index cfde5f36..e8a2e3b3 100755
      secs = load_sections(config)
      prep = secs.get("prepare_disc") or {}
      progress.phase("verify", pct=0.1, message=f"Verifying {disc.name}")
-@@ -1002,7 +1033,7 @@ def cmd_verify_disc(args: argparse.Namespace, progress: ProgressReporter) -> int
+@@ -1002,7 +1036,7 @@ def cmd_verify_disc(args: argparse.Namespace, progress: ProgressReporter) -> int
      try:
          identity = verify_disc_path(
              disc, prep, skip_hash=bool(args.skip_hash_check), progress=progress,
@@ -1222,7 +1587,7 @@ index cfde5f36..e8a2e3b3 100755
          )
      except DiscVerifyError as exc:
          progress.error(str(exc), code=EXIT_VERIFY, verify_failed=True)
-@@ -1037,6 +1068,9 @@ def run_prepare_disc(
+@@ -1037,6 +1071,9 @@ def run_prepare_disc(
      env = dict(os.environ)
      if chd_lib is not None:
          env[psx_chd.LIB_ENV] = str(chd_lib)
@@ -1232,7 +1597,7 @@ index cfde5f36..e8a2e3b3 100755
      proc = subprocess.run(
          cmd, cwd=str(project_root), capture_output=True, text=True,
          encoding="utf-8", errors="replace", env=env,
-@@ -1087,6 +1121,12 @@ def cmd_generate(args: argparse.Namespace, progress: ProgressReporter) -> int:
+@@ -1087,6 +1124,12 @@ def cmd_generate(args: argparse.Namespace, progress: ProgressReporter) -> int:
      else:
          disc = disc.resolve()
  
@@ -1245,7 +1610,7 @@ index cfde5f36..e8a2e3b3 100755
      progress.log(f"generate --disc {disc}")
      progress.phase("verify", pct=0.05, message=f"Checking disc {disc.name}")
      chd_lib = None
-@@ -1096,7 +1136,7 @@ def cmd_generate(args: argparse.Namespace, progress: ProgressReporter) -> int:
+@@ -1096,7 +1139,7 @@ def cmd_generate(args: argparse.Namespace, progress: ProgressReporter) -> int:
          if disc.is_file():
              verify_disc_path(
                  disc, prep, skip_hash=bool(args.skip_hash_check), progress=progress,
@@ -1254,7 +1619,7 @@ index cfde5f36..e8a2e3b3 100755
              )
      except DiscVerifyError as exc:
          progress.error(str(exc), code=EXIT_VERIFY, verify_failed=True)
-@@ -1487,11 +1527,49 @@ def _resolve_runtime_exe(build_dir: Path, target: str, exe_basename: str):
+@@ -1487,11 +1530,49 @@ def _resolve_runtime_exe(build_dir: Path, target: str, exe_basename: str):
      )
  
  
@@ -1304,7 +1669,7 @@ index cfde5f36..e8a2e3b3 100755
      jobs = os.environ.get("CMAKE_BUILD_PARALLEL_LEVEL") or str(
          os.cpu_count() or 4
      )
-@@ -1505,17 +1583,35 @@ def _cmake_build(
+@@ -1505,17 +1586,35 @@ def _cmake_build(
          target,
      ]
      progress.log(" ".join(cmd))
@@ -1350,7 +1715,7 @@ index cfde5f36..e8a2e3b3 100755
          if "still dirty after" in combined:
              err += (
                  " — Ninja reconfigure loop (often release-zip mtimes ahead of "
-@@ -1829,7 +1925,7 @@ def cmd_rebuild(args: argparse.Namespace, progress: ProgressReporter) -> int:
+@@ -1829,7 +1928,7 @@ def cmd_rebuild(args: argparse.Namespace, progress: ProgressReporter) -> int:
              _cmake_configure(
                  project_root, build_dir, pgo="", extra=cmake_extra + ["-DPSX_DEBUG_TOOLS=OFF"], progress=progress
              )
@@ -1359,7 +1724,7 @@ index cfde5f36..e8a2e3b3 100755
          else:
              # Framework defaults (60×2); game.toml / CLI may lengthen for hard titles.
              train_secs = int(getattr(args, "train_secs", 0) or 0)
-@@ -2368,6 +2464,10 @@ def _configure_stdio() -> None:
+@@ -2368,6 +2467,10 @@ def _configure_stdio() -> None:
  def main() -> int:
      _configure_stdio()
      args = build_parser().parse_args()
@@ -1419,6 +1784,26 @@ index cb2568a5..36eb0303 100644
      // LEFT-edge funnel bltz addresses in the current function (auto_screen_x,
      // signed min/max + center±halfwidth idioms — ws_cull_detect.h). Populated
      // per function alongside ws_auto_cull_func_; generate_branch_condition
+diff --git a/recompiler/include/host_path.h b/recompiler/include/host_path.h
+index a4a665ca..6e2fa6c5 100644
+--- a/recompiler/include/host_path.h
++++ b/recompiler/include/host_path.h
+@@ -19,6 +19,15 @@ inline bool host_path_is_absolute(const std::filesystem::path& path) {
+     return path.is_absolute();
+ }
+ 
++// Another machine's folder (\\server\share, //server/share) or a Windows device path (\\?\, \\.\).
++// Opening one makes Windows connect to that machine and offer it the user's login, so a
++// path read from a downloaded file (a .cue, an .m3u) must never be opened as written.
++inline bool host_path_is_network(const std::filesystem::path& path) {
++    const auto& s = path.native();
++    const auto separator = [](auto c) { return c == '\\' || c == '/'; };
++    return s.size() >= 2 && separator(s[0]) && separator(s[1]);
++}
++
+ inline std::filesystem::path host_absolute(const std::filesystem::path& path,
+                                           std::error_code& ec) {
+     if (host_path_is_absolute(path)) {
 diff --git a/recompiler/src/code_generator.cpp b/recompiler/src/code_generator.cpp
 index 24e0e692..f438b562 100644
 --- a/recompiler/src/code_generator.cpp
@@ -2193,10 +2578,24 @@ index f88df7df..fd08887b 100644
      angle_config.ws_cull_angle_sites.push_back(
          {0x80010000u, 0x24020155u});
 diff --git a/runtime/CMakeLists.txt b/runtime/CMakeLists.txt
-index 08f00e64..2038eca6 100644
+index 08f00e64..ae5f7f49 100644
 --- a/runtime/CMakeLists.txt
 +++ b/runtime/CMakeLists.txt
-@@ -372,6 +372,23 @@ if(BUILD_TESTING)
+@@ -196,6 +196,13 @@ if(BUILD_TESTING)
+     add_test(NAME sio_dualshock_rumble_test COMMAND sio_dualshock_rumble_test)
+     set_tests_properties(sio_dualshock_rumble_test PROPERTIES DISABLED TRUE)
+ 
++    # A save state's memory-card transfer position stays inside the card's sector buffer.
++    add_executable(snapshot_memcard_test
++        tests/test_snapshot_memcard.c
++        src/sio.c)
++    target_include_directories(snapshot_memcard_test PRIVATE include)
++    add_test(NAME snapshot_memcard_test COMMAND snapshot_memcard_test)
++
+     add_executable(gte_register_access_test
+         tests/test_gte_register_access.cpp
+         src/gte.cpp
+@@ -372,6 +379,23 @@ if(BUILD_TESTING)
      target_link_libraries(disc_path_resolve_test PRIVATE chdr-static)
      add_test(NAME disc_path_resolve_test COMMAND disc_path_resolve_test)
  
@@ -2220,7 +2619,7 @@ index 08f00e64..2038eca6 100644
      # Both BIOS filename conventions (bare vs region-qualified) resolve, in
      # both directions, so a config and a dump folder may disagree.
      add_executable(bios_rom_alias_test tests/test_bios_rom_alias.cpp)
-@@ -472,6 +489,17 @@ if(BUILD_TESTING)
+@@ -472,6 +496,17 @@ if(BUILD_TESTING)
          target_include_directories(autocompile_degraded_test PRIVATE include)
          add_test(NAME autocompile_degraded_test
                   COMMAND autocompile_degraded_test)
@@ -2238,7 +2637,18 @@ index 08f00e64..2038eca6 100644
      endif()
  
      # ---- previously-unregistered standalone tests -------------------------
-@@ -778,6 +806,33 @@ if(BUILD_TESTING)
+@@ -703,6 +738,10 @@ if(BUILD_TESTING)
+         add_test(NAME present_skip_cadence_guard_test
+                  COMMAND ${Python3_EXECUTABLE}
+                          ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_present_skip_cadence_guard.py)
++        # Local patch: every presenter draws the picture tag (host_osd.h), placed as measured.
++        add_test(NAME picture_tag_backends_test
++                 COMMAND ${Python3_EXECUTABLE}
++                         ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_picture_tag_backends.py)
+         add_test(NAME mod_bezel_test
+                  COMMAND ${Python3_EXECUTABLE}
+                          ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_mod_bezel.py)
+@@ -778,6 +817,33 @@ if(BUILD_TESTING)
               WORKING_DIRECTORY
                   ${CMAKE_CURRENT_BINARY_DIR}/sio_card_protocol_scratch)
  
@@ -2386,6 +2796,47 @@ index 32aa0b3a..02cc34ce 100644
  const char *host_keymap_label(HostKeymapAction action, char *out, size_t cap);
  
  #ifdef __cplusplus
+diff --git a/runtime/include/host_osd.h b/runtime/include/host_osd.h
+index e4e6f307..f7d28973 100644
+--- a/runtime/include/host_osd.h
++++ b/runtime/include/host_osd.h
+@@ -40,6 +40,36 @@ int host_osd_image(const uint32_t **pixels, int *w, int *h);          /* text */
+ int host_osd_volume_image(const uint32_t **pixels, int *w, int *h);   /* bar */
+ void host_osd_present_done(void);
+ 
++/* Local patch: the picture tag, a small image drawn ON the game picture in the
++ * picture's own pixels (a game's always-on mark, such as its version on loading
++ * screens). argb is w x h ARGB8888, alpha 0 see-through and any other alpha
++ * opaque, measured in native display pixels: its top-left at (x, y) of a
++ * disp_w x disp_h display (psx_mod_display_width/height). It scales and moves
++ * with the picture (window, internal resolution, 4:3 or wide: a picture wider
++ * than 4:3 keeps it in its 4:3 middle, where the native display sits). The
++ * pixels are copied. NULL, w or h <= 0 clears it. Every backend draws it,
++ * launcher build or not; it never touches guest RAM, VRAM or savestates. */
++void host_osd_set_picture_tag(const uint32_t *argb, int w, int h,
++                              int x, int y, int disp_w, int disp_h);
++/* Backends: where this present put the game picture, in the backend's own
++ * coordinates, y down (SDL logical pixels; GL and Vulkan window pixels). */
++void host_osd_note_picture(int x, int y, int w, int h);
++/* Backends: the tag for the last noted picture: its pixels (tw x th) and the
++ * rectangle they cover (dx, dy, dw x dh). 0 when there is no tag or picture. */
++int host_osd_picture_tag(const uint32_t **pixels, int *tw, int *th,
++                         int *dx, int *dy, int *dw, int *dh);
++/* Backends that cannot scale or blend (Vulkan): the tag scaled to dw x dh,
++ * nearest, rows of dw pixels; NULL if there is no tag. Valid until the next
++ * call. */
++const uint32_t *host_osd_picture_tag_scaled(int dw, int dh);
++/* The placement rule, pure (host_osd_picture_tag uses it; tests check it). */
++int host_osd_picture_tag_place(int px, int py, int pw, int ph,
++                               int x, int y, int w, int h,
++                               int disp_w, int disp_h,
++                               int *dx, int *dy, int *dw, int *dh);
++/* Debug server: the tag's state as a JSON object (no trailing newline). */
++int host_osd_picture_tag_json(char *out, int cap);
++
+ /* Software / SDL_Renderer path: draw overlays over the current backbuffer. */
+ struct SDL_Renderer;
+ void host_osd_draw_sdl(struct SDL_Renderer *renderer);
 diff --git a/runtime/include/iso_reader.h b/runtime/include/iso_reader.h
 index ff75e9c3..3bf93915 100644
 --- a/runtime/include/iso_reader.h
@@ -2714,6 +3165,27 @@ index ca31a29d..30d6b200 100644
      if (!tok[0] || !strchr(tok, '/')) return;
      if (access(tok, X_OK) == 0) {
          fprintf(stdout, "psxrecomp: overlay autocompile interpreter: %s\n", tok);
+diff --git a/runtime/src/cdrom.c b/runtime/src/cdrom.c
+index f12160a7..db87c1d2 100644
+--- a/runtime/src/cdrom.c
++++ b/runtime/src/cdrom.c
+@@ -3450,6 +3450,16 @@ static int cdrom_snap_parse(PstR *r) {
+ #undef RU
+ #undef R64
+ #undef RB
++    /* Counts off the wire index the FIFOs and buffers, and the rate divides: keep them in range. */
++    index_reg &= 3;
++    if (param_count < 0 || param_count > PARAM_FIFO_SIZE) param_count = 0;
++    if (response_count < 0 || response_count > RESPONSE_FIFO_SIZE) response_count = 0;
++    if (response_read < 0 || response_read > response_count) response_read = 0;
++    if (last_sector_size < 0 || last_sector_size > SECTOR_BUFFER_SIZE) last_sector_size = 0;
++    if (g_instant_max_per_frame < 1 || g_instant_max_per_frame > 4096)
++        g_instant_max_per_frame = CDROM_INSTANT_MAX_PER_FRAME_DEFAULT;
++    if (g_disc_speed_divisor < 0) g_disc_speed_divisor = 1;
++    if (g_game_divisor < 0) g_game_divisor = 1;
+     irq_present_set_remaining(present_rem);
+     if (pending.pending)
+         pending_set_remaining(pending_rem);
 diff --git a/runtime/src/crash_trace.c b/runtime/src/crash_trace.c
 index c9f8b04c..d75c503e 100644
 --- a/runtime/src/crash_trace.c
@@ -2972,11 +3444,117 @@ index c9f8b04c..d75c503e 100644
  #ifdef _WIN32
      /* Let access violations reach the SEH filter with their faulting CONTEXT.
       * MinGW's SIGSEGV bridge discards EXCEPTION_POINTERS, reducing the report
+diff --git a/runtime/src/cue_sheet.cpp b/runtime/src/cue_sheet.cpp
+index 340608a4..6fea57f1 100644
+--- a/runtime/src/cue_sheet.cpp
++++ b/runtime/src/cue_sheet.cpp
+@@ -95,6 +95,8 @@ fs::path resolve_cue_relative_file(const fs::path& dir, const std::string& name)
+         named = fs::path(slashed);
+     }
+ 
++    // A file on another machine is looked for beside the cue instead.
++    if (PSXRecompV4::host_path_is_network(named)) named = named.filename();
+     const fs::path literal = PSXRecompV4::host_path_is_absolute(named) ? named : (dir / named);
+     std::error_code ec;
+     if (fs::exists(literal, ec)) return literal;
+@@ -140,6 +142,7 @@ CueSheet parse_cue_sheet(const fs::path& cue_path) {
+ 
+         const size_t file_pos = upper.find("FILE");
+         if (file_pos != std::string::npos) {
++            if (sheet.files.size() >= 99) break;   // a CD holds at most 99 tracks
+             std::string name, type;
+             if (parse_file_line(line, file_pos, name, type)) {
+                 CueFileRef ref;
+@@ -192,6 +195,7 @@ CueSheet parse_cue_sheet(const fs::path& cue_path) {
+                 continue;
+             }
+             if (idx != 1) continue;
++            if (sheet.tracks.size() >= 99) break;
+             CueTrackRef t;
+             t.number      = cur_track_num;
+             t.is_audio    = cur_track_audio;
 diff --git a/runtime/src/debug_server.c b/runtime/src/debug_server.c
-index 12c86b3a..0a7162cf 100644
+index 12c86b3a..d5a88b91 100644
 --- a/runtime/src/debug_server.c
 +++ b/runtime/src/debug_server.c
-@@ -14111,8 +14111,18 @@ void debug_server_init(int port)
+@@ -17,6 +17,7 @@
+ #endif
+ #include <time.h>
+ #include "debug_server.h"
++#include "host_osd.h"
+ #include "psx_bss.h"
+ #include "nd_intro_ot.h"
+ #include "latency_ring.h"
+@@ -63,6 +64,7 @@
+ #  define WIN32_LEAN_AND_MEAN
+ #  include <winsock2.h>
+ #  include <ws2tcpip.h>
++#  include <direct.h>       /* _mkdir */
+ #  if defined(__x86_64__) || defined(_M_X64)
+ #    include <intrin.h>     /* __readgsqword — native stack-overflow guard */
+ #    define PSX_STACK_GUARD 1
+@@ -73,6 +75,7 @@
+    static int sock_error(void) { return WSAGetLastError(); }
+ #else
+ #  include <sys/socket.h>
++#  include <sys/stat.h>     /* mkdir */
+ #  include <netinet/in.h>
+ #  include <sys/time.h>     /* struct timeval — socket send/recv timeouts */
+ #  include <unistd.h>
+@@ -11938,6 +11941,19 @@ static void handle_turbo_loads(int id, const char *json)
+              (unsigned long long)g_turbo_loads_frames);
+ }
+ 
++/* picture_tag (local patch): the host OSD's picture tag, a game's always-on
++ * mark drawn on the picture (host_osd.h): whether it is set, its size and
++ * place in native pixels, the picture the backend last noted, the rectangle
++ * last drawn and how many presents drew it. */
++static void handle_picture_tag(int id, const char *json)
++{
++    char buf[512];
++    (void)json;
++    if (host_osd_picture_tag_json(buf, (int)sizeof buf) <= 0)
++        snprintf(buf, sizeof buf, "{}");
++    send_fmt("{\"id\":%d,\"ok\":true,\"tag\":%s}\n", id, buf);
++}
++
+ /* turbo_audio_sink: opt-in host-output discard while turbo loads run. Guest
+  * SPU state continues advancing; only accelerated playback samples are sunk. */
+ static void handle_turbo_audio_sink(int id, const char *json)
+@@ -12821,12 +12837,21 @@ static void handle_overlay_dump(int id, const char *json)
+     uint32_t lo_phys = lo_buf[0] ? (uint32_t)strtoul(lo_buf, NULL, 0) : 0x00098000u;
+     if (!dir_buf[0]) strncpy(dir_buf, "overlays", sizeof(dir_buf) - 1);
+ 
+-    /* Create output directory (best-effort). */
++    /* Create output directory (best-effort), each level in turn: never through a shell, where
++     * the name off the socket would be a command. */
++    {
++        char part[sizeof(dir_buf)];
++        for (size_t i = 1; i <= strlen(dir_buf); ++i) {
++            if (dir_buf[i] != '/' && dir_buf[i] != '\\' && dir_buf[i] != '\0') continue;
++            memcpy(part, dir_buf, i);
++            part[i] = '\0';
+ #ifdef _WIN32
+-    { char cmd[600]; snprintf(cmd, sizeof(cmd), "mkdir \"%s\" 2>nul", dir_buf); system(cmd); }
++            (void)_mkdir(part);
+ #else
+-    { char cmd[600]; snprintf(cmd, sizeof(cmd), "mkdir -p \"%s\"", dir_buf); system(cmd); }
++            (void)mkdir(part, 0755);
+ #endif
++        }
++    }
+ 
+     uint8_t *ram      = memory_get_ram_ptr();
+     uint32_t bw       = dirty_ram_get_bitmap_word_count();
+@@ -13984,6 +14009,7 @@ static const CmdEntry s_commands[] = {
+     { "cdrom_bursts",         handle_cdrom_bursts },
+     { "cdrom_timing",         handle_cdrom_timing },
+     { "turbo_loads",          handle_turbo_loads },
++    { "picture_tag",          handle_picture_tag },
+     { "turbo_audio_sink",     handle_turbo_audio_sink },
+     { "load_transitions",     handle_load_transitions },
+     { "autocompile_status",   handle_autocompile_status },
+@@ -14111,8 +14137,18 @@ void debug_server_init(int port)
          return;
      }
  
@@ -3077,7 +3655,7 @@ index 63ec5c63..6817ef0a 100644
                  v.crc_matches = v.crc == expected_crc;
              }
 diff --git a/runtime/src/disc_path.cpp b/runtime/src/disc_path.cpp
-index 50f466dc..ad9c795f 100644
+index 50f466dc..e1099813 100644
 --- a/runtime/src/disc_path.cpp
 +++ b/runtime/src/disc_path.cpp
 @@ -5,6 +5,8 @@
@@ -3089,7 +3667,7 @@ index 50f466dc..ad9c795f 100644
  #include <system_error>
  #include <vector>
  
-@@ -16,10 +18,84 @@ namespace {
+@@ -16,10 +18,85 @@ namespace {
  
  // Raw image extensions we are willing to mount on their own, in preference
  // order for the cue-fallback search.
@@ -3137,8 +3715,9 @@ index 50f466dc..ad9c795f 100644
 +
 +        const fs::path as_written = fs::path(entry);
 +        std::vector<fs::path> candidates;
-+        candidates.push_back(host_path_is_absolute(as_written) ? as_written
-+                                                      : m3u.parent_path() / as_written);
++        if (!host_path_is_network(as_written))  // another machine's: only its tail, below
++            candidates.push_back(host_path_is_absolute(as_written) ? as_written
++                                                          : m3u.parent_path() / as_written);
 +        for (size_t k = parts.size(); k-- > 1;) {
 +            fs::path tail = m3u.parent_path();
 +            for (size_t i = parts.size() - k; i < parts.size(); ++i)
@@ -3175,7 +3754,7 @@ index 50f466dc..ad9c795f 100644
  
  bool is_raw_image(const fs::path& p) {
      for (const char* ext : kImageExtensions) {
-@@ -123,9 +199,54 @@ DiscPathResolution resolve_disc_path(const fs::path& picked) {
+@@ -123,9 +200,54 @@ DiscPathResolution resolve_disc_path(const fs::path& picked) {
  
      if (r.picked.empty()) return r;
  
@@ -3430,7 +4009,7 @@ index ea63b272..a78fbfbf 100644
  
  /* JSON state dump for the debug server. Path uses forward slashes to stay valid
 diff --git a/runtime/src/gpu.c b/runtime/src/gpu.c
-index 3988c095..9d558e27 100644
+index 3988c095..93b2766f 100644
 --- a/runtime/src/gpu.c
 +++ b/runtime/src/gpu.c
 @@ -4564,6 +4564,8 @@ static void gp0_exec_textured_16x16(void) {
@@ -3514,13 +4093,44 @@ index 3988c095..9d558e27 100644
      if (word_count < 0) {
          /* Variable-length polyline command.
           * Mono  (0x48-0x4F): [cmd+color] [v0] [v1] ... [terminator]
-@@ -6225,3 +6258,4 @@ int gpu_snapshot_read(const uint8_t *p, uint32_t len) {
+@@ -6152,6 +6185,30 @@ static int gpu_snap_parse(PstR *r) {
+ #undef RU
+ #undef RI
+ #undef RH
++    /* Fields off the wire that index buffers or place drawing: keep them in range (the masks
++     * are the ones the GP0/GP1 commands apply). */
++    if ((unsigned)gp0_state > (unsigned)GP0_POLYLINE_SHADED) gp0_state = GP0_IDLE;
++    if (gp0_words_needed < 0 || gp0_words_needed > 12 || gp0_words_collected < 0 ||
++        gp0_words_collected > 12 ||
++        (gp0_state == GP0_COLLECTING &&
++         (gp0_words_collected < 1 || gp0_words_collected >= gp0_words_needed))) {
++        if (gp0_state == GP0_COLLECTING) gp0_state = GP0_IDLE;
++        gp0_words_collected = 0;
++        gp0_words_needed = 0;
++    }
++    if (vram_write_x > 0x3FFu || vram_write_y > 0x1FFu || vram_write_w > 0x400u ||
++        vram_write_h > 0x200u ||
++        vram_write_remaining > ((uint32_t)vram_write_w * vram_write_h + 1u) / 2u) {
++        if (gp0_state == GP0_VRAM_WRITE) gp0_state = GP0_IDLE;
++        vram_write_x = vram_write_y = vram_write_w = vram_write_h = 0;
++        vram_write_col = vram_write_row = 0;
++        vram_write_remaining = 0;
++    }
++    draw_area_left &= 0x3FFu; draw_area_top &= 0x3FFu;
++    draw_area_right &= 0x3FFu; draw_area_bottom &= 0x3FFu;
++    if (draw_offset_x < -1024 || draw_offset_x > 1023) draw_offset_x = 0;
++    if (draw_offset_y < -1024 || draw_offset_y > 1023) draw_offset_y = 0;
++    display_area_x &= 0x3FFu; display_area_y &= 0x1FFu;
+     return 1;
+ }
+ 
+@@ -6225,3 +6282,4 @@ int gpu_snapshot_read(const uint8_t *p, uint32_t len) {
  }
  uint16_t* gpu_get_vram_ptr(void){ return vram; }
  uint32_t  gpu_get_vram_bytes(void){ return (uint32_t)sizeof(vram); }
 +
 diff --git a/runtime/src/gpu_gl_renderer.c b/runtime/src/gpu_gl_renderer.c
-index 45f6c6ca..5204f927 100644
+index 45f6c6ca..77e81b6f 100644
 --- a/runtime/src/gpu_gl_renderer.c
 +++ b/runtime/src/gpu_gl_renderer.c
 @@ -315,6 +315,7 @@ static int           s_req_scale = 1;      /* requested before context init */
@@ -3531,7 +4141,23 @@ index 45f6c6ca..5204f927 100644
  static int           s_osd_tw = 0, s_osd_th = 0;
  static GLuint        s_present_prog = 0, s_present_vao = 0;
  static void          gl_swap_with_osd(void);
-@@ -2205,6 +2206,7 @@ static void gpu_flat_rect(int x,int y,int w,int h,uint16_t c,int semi) {
+@@ -861,6 +862,15 @@ static void pres_record(int path, int dx, int dy, int w, int h,
+     }
+     e->src_r = sp[0]; e->src_g = sp[1]; e->src_b = sp[2];
+     s_pres_seq++;
++    /* Local patch: the picture tag follows the picture (y down there); a
++     * blank frame has none. */
++    if (path == GL_PRES_BLANK) {
++        host_osd_note_picture(0, 0, 0, 0);
++    } else {
++        int ww = 0, wh = 0;
++        SDL_GL_GetDrawableSize(s_win, &ww, &wh);
++        host_osd_note_picture(lx, wh - ly - lh, lw, lh);
++    }
+ }
+ 
+ uint64_t gl_renderer_pres_total(void) { return s_pres_seq; }
+@@ -2205,6 +2215,7 @@ static void gpu_flat_rect(int x,int y,int w,int h,uint16_t c,int semi) {
      gpu_triangle(x,   y,   c, x+w, y,   c, x,   y+h, c, semi);
      gpu_triangle(x+w, y,   c, x,   y+h, c, x+w, y+h, c, semi);
      if (overlay) {
@@ -3539,7 +4165,7 @@ index 45f6c6ca..5204f927 100644
          s_wide_suppress = 0;
          /* The two canonical triangles drew into the hr FBO already (each
           * gpu_triangle ran its own hr_begin/hr_end). Re-open the bracket just
-@@ -3570,6 +3572,31 @@ static void glb_wide_clear(int base_x, int y, int h, uint16_t color) {
+@@ -3570,6 +3581,31 @@ static void glb_wide_clear(int base_x, int y, int h, uint16_t color) {
      s_cw_wide_ms += cw_ms() - t0;
  }
  
@@ -3571,7 +4197,7 @@ index 45f6c6ca..5204f927 100644
  /* Clear only the two synthetic reveal strips, preserving the centred canonical
   * framebuffer. This is an opt-in transition cleanup driven by gpu.c. */
  static void glb_wide_clear_margins(int base_x, int y, int h, uint16_t color, int sides) {
-@@ -3667,10 +3694,12 @@ static int glb_render_wide_display(uint32_t *out, int pitch, int base_x,
+@@ -3667,10 +3703,12 @@ static int glb_render_wide_display(uint32_t *out, int pitch, int base_x,
       * alpha = 0xFF (match SW). [An earlier reversal here made the frame
       * upside-down.] */
      int count = 0;
@@ -3585,7 +4211,7 @@ index 45f6c6ca..5204f927 100644
      }
      free(tmp);
      return count;
-@@ -4199,6 +4228,13 @@ static void gl_draw_osd_image(const uint32_t *px, int ow, int oh,
+@@ -4199,6 +4237,13 @@ static void gl_draw_osd_image(const uint32_t *px, int ow, int oh,
      if (p_glBlendEquationSeparate)
          p_glBlendEquationSeparate(PSXGL_FUNC_ADD, PSXGL_FUNC_ADD);
      /* GL viewport origin is bottom-left. */
@@ -3599,11 +4225,20 @@ index 45f6c6ca..5204f927 100644
      glViewport(vx, wh - vy - dh, dw, dh);
      p_glUseProgram(s_present_prog);
      p_glUniform1i(s_present_uTex, 0);
-@@ -4231,9 +4267,13 @@ static void gl_swap_with_osd(void) {
+@@ -4231,9 +4276,22 @@ static void gl_swap_with_osd(void) {
              if (ui < 1) ui = 1;
              if (ui > 8) ui = 8;
              margin = 8 * ui;
 -            if (host_osd_image(&px, &ow, &oh) && px)
++            {   /* Local patch: the picture tag, under every other overlay. */
++                int tx = 0, ty = 0, tw = 0, th = 0;
++                if (host_osd_picture_tag(&px, &ow, &oh, &tx, &ty, &tw, &th) && px) {
++                    s_osd_blend = 1;
++                    gl_draw_osd_image(px, ow, oh, tw, th, tx, ty, ww, wh);
++                    s_osd_blend = 0;
++                    glDisable(GL_BLEND);
++                }
++            }
 +            if (host_osd_image(&px, &ow, &oh) && px) {
 +                s_osd_blend = 1;
                  gl_draw_osd_image(px, ow, oh, ow * ui, oh * ui,
@@ -3614,7 +4249,7 @@ index 45f6c6ca..5204f927 100644
              if (host_osd_volume_image(&px, &ow, &oh) && px) {
                  const int dw = ow * ui, dh = oh * ui;
                  int vx = (ww > dw + margin) ? (ww - dw - margin) : margin;
-@@ -4648,3 +4688,5 @@ static const GpuRenderBackend GL_BACKEND = {
+@@ -4648,3 +4706,5 @@ static const GpuRenderBackend GL_BACKEND = {
  };
  
  const GpuRenderBackend *gl_backend_get(void) { return &GL_BACKEND; }
@@ -3705,6 +4340,157 @@ index ff40acee..e5f4cd28 100644
      for (int i = 0; i < W * H; i++) out[i] = rgb555_to_argb(surf[i]);
      if (ow) *ow = W;
      if (oh) *oh = H;
+diff --git a/runtime/src/gpu_vk_renderer.c b/runtime/src/gpu_vk_renderer.c
+index adc90521..5f9de011 100644
+--- a/runtime/src/gpu_vk_renderer.c
++++ b/runtime/src/gpu_vk_renderer.c
+@@ -1558,15 +1558,79 @@ static void vk_osd_copy_rect(VkCommandBuffer cb, VkImage sc,
+                              VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &bc);
+ }
+ 
++/* Local patch: the picture tag. A transfer copy cannot blend, so the tag goes
++ * in pre-scaled (host_osd_picture_tag_scaled) as one copy region per run of
++ * opaque pixels: what lies between the letters is never written. Rows that
++ * scale from the same tag row are identical, so a run spans all of them. */
++static VkBufferImageCopy *s_tag_regions;
++static uint32_t           s_tag_region_cap;
++
++static void vk_osd_copy_tag(VkCommandBuffer cb, VkImage sc, const uint32_t *px,
++                            int dx, int dy, int dw, int dh, VkDeviceSize buf_off) {
++    const int ew = (int)s_sc_extent.width, eh = (int)s_sc_extent.height;
++    uint32_t n = 0;
++    memcpy((uint8_t *)s_osd_map + (size_t)buf_off, px, (size_t)dw * (size_t)dh * 4u);
++    for (int j = 0; j < dh;) {
++        int k = j + 1;   /* rows j..k-1 are the same pixels */
++        while (k < dh && memcmp(px + (size_t)k * dw, px + (size_t)j * dw,
++                                (size_t)dw * 4u) == 0)
++            k++;
++        int y0 = dy + j, y1 = dy + k;
++        if (y0 < 0) y0 = 0;
++        if (y1 > eh) y1 = eh;
++        for (int i = 0; i < dw && y1 > y0;) {
++            if ((px[(size_t)j * dw + i] >> 24) == 0) { i++; continue; }
++            int e = i;
++            while (e < dw && (px[(size_t)j * dw + e] >> 24) != 0) e++;
++            int x0 = dx + i, x1 = dx + e;
++            if (x0 < 0) x0 = 0;
++            if (x1 > ew) x1 = ew;
++            if (x1 > x0) {
++                if (n == s_tag_region_cap) {
++                    uint32_t cap = s_tag_region_cap ? s_tag_region_cap * 2u : 256u;
++                    VkBufferImageCopy *r = (VkBufferImageCopy *)realloc(
++                        s_tag_regions, (size_t)cap * sizeof(*r));
++                    if (!r) break;
++                    s_tag_regions = r;
++                    s_tag_region_cap = cap;
++                }
++                VkBufferImageCopy *bc = &s_tag_regions[n++];
++                memset(bc, 0, sizeof(*bc));
++                bc->bufferOffset = buf_off +
++                    ((VkDeviceSize)(y0 - dy) * (VkDeviceSize)dw +
++                     (VkDeviceSize)(x0 - dx)) * 4u;
++                bc->bufferRowLength = (uint32_t)dw;
++                bc->imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
++                bc->imageSubresource.layerCount = 1;
++                bc->imageOffset.x = x0;
++                bc->imageOffset.y = y0;
++                bc->imageExtent.width = (uint32_t)(x1 - x0);
++                bc->imageExtent.height = (uint32_t)(y1 - y0);
++                bc->imageExtent.depth = 1;
++            }
++            i = e;
++        }
++        j = k;
++    }
++    if (n)
++        p_vkCmdCopyBufferToImage(cb, s_osd_buf, sc,
++                                 VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, n, s_tag_regions);
++}
++
+ static void vk_osd_blit(VkCommandBuffer cb, VkImage sc) {
+     const uint32_t *text_px = NULL, *vol_px = NULL, *rw_px = NULL, *ssm_px = NULL;
+     int tw = 0, th = 0, vw = 0, vh = 0, rw = 0, rh = 0, sw = 0, sh = 0;
++    const uint32_t *tag_px = NULL;
++    int tag_dx = 0, tag_dy = 0, tag_dw = 0, tag_dh = 0;
++    if (host_osd_picture_tag(NULL, NULL, NULL, &tag_dx, &tag_dy, &tag_dw, &tag_dh))
++        tag_px = host_osd_picture_tag_scaled(tag_dw, tag_dh);
++    const int have_tag = tag_px != NULL;
+     const int have_text = host_osd_image(&text_px, &tw, &th) && text_px;
+     const int have_vol = host_osd_volume_image(&vol_px, &vw, &vh) && vol_px;
+     const int have_rw = psx_rewind_overlay_image(&rw_px, &rw, &rh) && rw_px;
+     const int have_ssm =
+         psx_savestate_menu_overlay_image(&ssm_px, &sw, &sh) && ssm_px;
+-    if (!have_text && !have_vol && !have_rw && !have_ssm) {
++    if (!have_tag && !have_text && !have_vol && !have_rw && !have_ssm) {
+         host_osd_present_done();
+         return;
+     }
+@@ -1584,7 +1648,9 @@ static void vk_osd_blit(VkCommandBuffer cb, VkImage sc) {
+         have_rw ? (VkDeviceSize)rw * (VkDeviceSize)rh * 4u : 0;
+     VkDeviceSize ssm_bytes =
+         have_ssm ? (VkDeviceSize)sw * (VkDeviceSize)sh * 4u : 0;
+-    VkDeviceSize bytes = text_bytes + vol_bytes + rw_bytes + ssm_bytes;
++    VkDeviceSize tag_bytes =
++        have_tag ? (VkDeviceSize)tag_dw * (VkDeviceSize)tag_dh * 4u : 0;
++    VkDeviceSize bytes = text_bytes + vol_bytes + rw_bytes + ssm_bytes + tag_bytes;
+     if (bytes > s_osd_cap) {
+         p_vkQueueWaitIdle(s_queue);
+         osd_staging_free();
+@@ -1596,6 +1662,10 @@ static void vk_osd_blit(VkCommandBuffer cb, VkImage sc) {
+     }
+     const int margin = 8;
+     VkDeviceSize off = 0;
++    if (have_tag) {   /* local patch: under every other overlay */
++        vk_osd_copy_tag(cb, sc, tag_px, tag_dx, tag_dy, tag_dw, tag_dh, off);
++        off += tag_bytes;
++    }
+     if (have_text) {
+         vk_osd_copy_rect(cb, sc, text_px, tw, th, margin, margin, off);
+         off += text_bytes;
+@@ -1679,6 +1749,11 @@ static void letterbox(int sw, int sh, int aw, int ah, VkOffset3D off[2]) {
+     off[1].x = x + tw;  off[1].y = y + th;  off[1].z = 1;
+ }
+ 
++/* Local patch: the picture tag follows the picture this present drew. */
++static void vk_note_picture(const VkOffset3D dst[2]) {
++    host_osd_note_picture(dst[0].x, dst[0].y, dst[1].x - dst[0].x, dst[1].y - dst[0].y);
++}
++
+ int vk_renderer_present_vram(int disp_x, int disp_y, int w, int h,
+                              int linear, int force_4_3) {
+     if (!s_ctx_ok) return 0;
+@@ -1709,6 +1784,7 @@ int vk_renderer_present_vram(int disp_x, int disp_y, int w, int h,
+     blit.dstSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+     blit.dstSubresource.layerCount = 1;
+     blit.dstOffsets[0] = dst[0]; blit.dstOffsets[1] = dst[1];
++    vk_note_picture(dst);
+ 
+     /* VRAM image is parked in TRANSFER_SRC_OPTIMAL. */
+     p_vkCmdBlitImage(cb, s_vram_img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+@@ -1731,6 +1807,7 @@ void vk_renderer_present_blank(void) {
+     VkClearColorValue black = {{0,0,0,1}};
+     VkImageSubresourceRange rng = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
+     p_vkCmdClearColorImage(cb, sc, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &black, 1, &rng);
++    host_osd_note_picture(0, 0, 0, 0);   /* local patch: no picture, no tag */
+     finish_present(cb, sc, idx, fr);
+     perf_snapshot_present();
+ }
+@@ -1822,6 +1899,7 @@ void vk_renderer_present_cpu(const uint32_t *pixels, int src_w, int src_h,
+     blit.srcOffsets[1].x = src_w; blit.srcOffsets[1].y = src_h; blit.srcOffsets[1].z = 1;
+     blit.dstSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT; blit.dstSubresource.layerCount = 1;
+     blit.dstOffsets[0] = dst[0]; blit.dstOffsets[1] = dst[1];
++    vk_note_picture(dst);
+     p_vkCmdBlitImage(cb, img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, sc, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                      1, &blit, linear ? VK_FILTER_LINEAR : VK_FILTER_NEAREST);
+     finish_present(cb, sc, idx, fr);
+@@ -1877,6 +1955,7 @@ int vk_renderer_present_wide(int disp_x, int disp_y, int disp_h, int linear) {
+     blit.dstSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+     blit.dstSubresource.layerCount = 1;
+     blit.dstOffsets[0] = dst[0]; blit.dstOffsets[1] = dst[1];
++    vk_note_picture(dst);
+     p_vkCmdBlitImage(cb, s_wide_img[i], VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                      sc, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                      1, &blit, linear ? VK_FILTER_LINEAR : VK_FILTER_NEAREST);
 diff --git a/runtime/src/host_keymap.c b/runtime/src/host_keymap.c
 index b23a8386..efc05d70 100644
 --- a/runtime/src/host_keymap.c
@@ -3743,10 +4529,18 @@ index b23a8386..efc05d70 100644
      }
      b = &a->binds[0];
 diff --git a/runtime/src/host_osd.c b/runtime/src/host_osd.c
-index 62c387d0..93852c73 100644
+index 62c387d0..baffeb84 100644
 --- a/runtime/src/host_osd.c
 +++ b/runtime/src/host_osd.c
-@@ -18,6 +18,8 @@
+@@ -9,6 +9,7 @@
+ #include "psx_sdl.h"
+ 
+ #include <stdio.h>
++#include <stdlib.h>
+ #include <string.h>
+ 
+ #if defined(RECOMP_LAUNCHER)
+@@ -18,6 +19,8 @@
  #endif
  
  #define OSD_MAX_CHARS  64
@@ -3755,7 +4549,7 @@ index 62c387d0..93852c73 100644
  #define OSD_PAD_X      2
  #define OSD_PAD_Y      2
  #define OSD_SCALE      2
-@@ -130,7 +132,7 @@ static Uint32   s_expire_ms;
+@@ -130,7 +133,7 @@ static Uint32   s_expire_ms;
  static int      s_active;
  static int      s_img_dirty = 1;
  
@@ -3764,7 +4558,7 @@ index 62c387d0..93852c73 100644
  static int      s_status_active;
  static int      s_status_dirty = 1;
  
-@@ -143,7 +145,7 @@ static int      s_vol_dirty = 1;
+@@ -143,7 +146,7 @@ static int      s_vol_dirty = 1;
  static int      s_needs_clear;
  
  #define OSD_IMG_W  ((OSD_PAD_X * 2 + OSD_MAX_CHARS * OSD_GLYPH_W) * OSD_SCALE)
@@ -3773,7 +4567,32 @@ index 62c387d0..93852c73 100644
  static uint32_t s_img[OSD_IMG_W * OSD_IMG_H];
  static int      s_img_w;
  static int      s_img_h;
-@@ -202,20 +204,31 @@ static int vol_visible(void) {
+@@ -156,7 +159,24 @@ static uint32_t s_vol_img[VOL_BAR_W * VOL_BAR_H];
+ static int      s_vol_w = VOL_BAR_W;
+ static int      s_vol_h = VOL_BAR_H;
+ 
++/* Local patch: the picture tag (host_osd.h). Not gated on the launcher: a
++ * game's always-on mark shows in every build. */
++#define TAG_MAX_W 256
++#define TAG_MAX_H 64
++static uint32_t s_tag_px[TAG_MAX_W * TAG_MAX_H];
++static int      s_tag_w, s_tag_h, s_tag_x, s_tag_y, s_tag_disp_w, s_tag_disp_h;
++static int      s_tag_on;
++static int      s_tag_clear;             /* one more present once it goes */
++static int      s_pic_x, s_pic_y, s_pic_w, s_pic_h, s_pic_set;
++static int      s_tag_last[4];           /* the rectangle last drawn */
++static uint32_t s_tag_draws;             /* presents that drew it */
++static uint32_t *s_tag_scaled;
++static int      s_tag_sw, s_tag_sh, s_tag_scaled_ok;
++
+ #ifndef PSX_SDL_NO_RENDER
++static SDL_Texture *s_sdl_tag_tex;
++static int          s_sdl_tag_tw;
++static int          s_sdl_tag_th;
+ static SDL_Texture *s_sdl_tex;
+ static int          s_sdl_tw;
+ static int          s_sdl_th;
+@@ -202,20 +222,31 @@ static int vol_visible(void) {
  }
  
  static void rasterize_text(const char *msg) {
@@ -3812,7 +4631,7 @@ index 62c387d0..93852c73 100644
          if (ch < 32 || ch > 126) ch = '?';
          const uint8_t *g = FONT8X8[ch - 32];
          for (int row = 0; row < OSD_GLYPH_H; row++) {
-@@ -223,7 +236,7 @@ static void rasterize_text(const char *msg) {
+@@ -223,7 +254,7 @@ static void rasterize_text(const char *msg) {
              for (int col = 0; col < OSD_GLYPH_W; col++) {
                  if (!(bits & (1u << col))) continue;
                  int x0 = (OSD_PAD_X + ci * OSD_GLYPH_W + col) * OSD_SCALE;
@@ -3821,7 +4640,7 @@ index 62c387d0..93852c73 100644
                  for (int dy = 0; dy < OSD_SCALE; dy++) {
                      for (int dx = 0; dx < OSD_SCALE; dx++) {
                          int x = x0 + dx, y = y0 + dy;
-@@ -234,6 +247,24 @@ static void rasterize_text(const char *msg) {
+@@ -234,6 +265,24 @@ static void rasterize_text(const char *msg) {
                  }
              }
          }
@@ -3846,7 +4665,173 @@ index 62c387d0..93852c73 100644
      }
      s_img_dirty = 0;
  }
-@@ -410,20 +441,25 @@ int host_osd_image(const uint32_t **pixels, int *w, int *h) {
+@@ -267,9 +316,10 @@ static void rasterize_volume(void) {
+ }
+ 
+ #ifndef PSX_SDL_NO_RENDER
+-static void sdl_blit_argb(SDL_Renderer *renderer, SDL_Texture **tex,
+-                          int *tw, int *th, const uint32_t *px, int w, int h,
+-                          int dst_x, int dst_y, int dst_w, int dst_h) {
++static void sdl_blit_argb_mode(SDL_Renderer *renderer, SDL_Texture **tex,
++                               int *tw, int *th, const uint32_t *px, int w, int h,
++                               int dst_x, int dst_y, int dst_w, int dst_h,
++                               int nearest) {
+     if (!*tex || *tw != w || *th != h || renderer != s_sdl_ren) {
+         if (*tex) SDL_DestroyTexture(*tex);
+         *tex = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888,
+@@ -277,6 +327,8 @@ static void sdl_blit_argb(SDL_Renderer *renderer, SDL_Texture **tex,
+         *tw = w;
+         *th = h;
+         if (*tex) SDL_SetTextureBlendMode(*tex, SDL_BLENDMODE_BLEND);
++        /* Local patch: the picture tag keeps the game's pixel grid. */
++        if (*tex && nearest) SDL_SetTextureScaleMode(*tex, SDL_ScaleModeNearest);
+     }
+     if (!*tex) return;
+     void *locked = NULL;
+@@ -304,6 +356,13 @@ static void sdl_blit_argb(SDL_Renderer *renderer, SDL_Texture **tex,
+ #endif
+ }
+ 
++static void sdl_blit_argb(SDL_Renderer *renderer, SDL_Texture **tex,
++                          int *tw, int *th, const uint32_t *px, int w, int h,
++                          int dst_x, int dst_y, int dst_w, int dst_h) {
++    sdl_blit_argb_mode(renderer, tex, tw, th, px, w, h,
++                       dst_x, dst_y, dst_w, dst_h, 0);
++}
++
+ /* Present uses SDL_RenderSetLogicalSize — position/size in logical pixels,
+  * not window/output pixels (GetRenderOutputSize mixed spaces and broke scale). */
+ static void sdl_logical_size(SDL_Renderer *renderer, int *lw, int *lh) {
+@@ -326,6 +385,120 @@ static void sdl_logical_size(SDL_Renderer *renderer, int *lw, int *lh) {
+ }
+ #endif
+ 
++/* ---- Local patch: the picture tag (host_osd.h) ---- */
++void host_osd_set_picture_tag(const uint32_t *argb, int w, int h,
++                              int x, int y, int disp_w, int disp_h) {
++    if (!argb || w <= 0 || h <= 0 || w > TAG_MAX_W || h > TAG_MAX_H ||
++        disp_w <= 0 || disp_h <= 0) {
++        if (s_tag_on) s_tag_clear = 1;
++        s_tag_on = 0;
++        return;
++    }
++    /* Copy only when something changed: a backend may be reading it. */
++    if (w != s_tag_w || h != s_tag_h ||
++        memcmp(s_tag_px, argb, (size_t)w * (size_t)h * sizeof(uint32_t)) != 0) {
++        s_tag_on = 0;
++        memcpy(s_tag_px, argb, (size_t)w * (size_t)h * sizeof(uint32_t));
++        s_tag_w = w;
++        s_tag_h = h;
++        s_tag_scaled_ok = 0;
++    }
++    s_tag_x = x;
++    s_tag_y = y;
++    s_tag_disp_w = disp_w;
++    s_tag_disp_h = disp_h;
++    s_tag_on = 1;
++}
++
++void host_osd_note_picture(int x, int y, int w, int h) {
++    s_pic_x = x;
++    s_pic_y = y;
++    s_pic_w = w;
++    s_pic_h = h;
++    s_pic_set = (w > 0 && h > 0);
++}
++
++int host_osd_picture_tag_place(int px, int py, int pw, int ph,
++                               int x, int y, int w, int h,
++                               int disp_w, int disp_h,
++                               int *dx, int *dy, int *dw, int *dh) {
++    if (pw <= 0 || ph <= 0 || w <= 0 || h <= 0 || disp_w <= 0 || disp_h <= 0)
++        return 0;
++    /* The native display fills a 4:3 picture (SDL draws 235 lines 470 high
++     * in 640 x 480, GL and Vulkan 720 high in 960; measured 2026-12-13), and
++     * the 4:3 middle, full height, of a picture more than 5% wider (GL's wide
++     * present: the native display centred in black bands). */
++    long long w43 = pw;
++    if ((long long)pw * 3 * 20 > (long long)ph * 4 * 21)
++        w43 = ((long long)ph * 4 + 1) / 3;
++    const long long x43 = px + (pw - w43) / 2;
++    const long long x0 = x43 + (long long)x * w43 / disp_w;
++    const long long x1 = x43 + (long long)(x + w) * w43 / disp_w;
++    const long long y0 = py + (long long)y * ph / disp_h;
++    const long long y1 = py + (long long)(y + h) * ph / disp_h;
++    if (x1 <= x0 || y1 <= y0) return 0;
++    if (dx) *dx = (int)x0;
++    if (dy) *dy = (int)y0;
++    if (dw) *dw = (int)(x1 - x0);
++    if (dh) *dh = (int)(y1 - y0);
++    return 1;
++}
++
++int host_osd_picture_tag(const uint32_t **pixels, int *tw, int *th,
++                         int *dx, int *dy, int *dw, int *dh) {
++    int x = 0, y = 0, w = 0, h = 0;
++    if (!s_tag_on || !s_pic_set ||
++        !host_osd_picture_tag_place(s_pic_x, s_pic_y, s_pic_w, s_pic_h,
++                                    s_tag_x, s_tag_y, s_tag_w, s_tag_h,
++                                    s_tag_disp_w, s_tag_disp_h,
++                                    &x, &y, &w, &h))
++        return 0;
++    if (pixels) *pixels = s_tag_px;
++    if (tw) *tw = s_tag_w;
++    if (th) *th = s_tag_h;
++    if (dx) *dx = x;
++    if (dy) *dy = y;
++    if (dw) *dw = w;
++    if (dh) *dh = h;
++    s_tag_last[0] = x; s_tag_last[1] = y; s_tag_last[2] = w; s_tag_last[3] = h;
++    s_tag_draws++;
++    return 1;
++}
++
++const uint32_t *host_osd_picture_tag_scaled(int dw, int dh) {
++    if (!s_tag_on || dw <= 0 || dh <= 0 || s_tag_w <= 0 || s_tag_h <= 0)
++        return NULL;
++    if (s_tag_scaled_ok && dw == s_tag_sw && dh == s_tag_sh) return s_tag_scaled;
++    if (dw != s_tag_sw || dh != s_tag_sh || !s_tag_scaled) {
++        uint32_t *p = (uint32_t *)realloc(s_tag_scaled,
++                                          (size_t)dw * (size_t)dh * sizeof(uint32_t));
++        if (!p) return NULL;
++        s_tag_scaled = p;
++        s_tag_sw = dw;
++        s_tag_sh = dh;
++    }
++    for (int j = 0; j < dh; j++) {
++        const uint32_t *row = s_tag_px + (size_t)(j * s_tag_h / dh) * (size_t)s_tag_w;
++        uint32_t *out = s_tag_scaled + (size_t)j * (size_t)dw;
++        for (int i = 0; i < dw; i++) out[i] = row[i * s_tag_w / dw];
++    }
++    s_tag_scaled_ok = 1;
++    return s_tag_scaled;
++}
++
++int host_osd_picture_tag_json(char *out, int cap) {
++    if (!out || cap <= 0) return 0;
++    return snprintf(out, (size_t)cap,
++                    "{\"on\":%d,\"w\":%d,\"h\":%d,\"x\":%d,\"y\":%d,"
++                    "\"disp\":[%d,%d],\"picture\":[%d,%d,%d,%d],"
++                    "\"drawn\":[%d,%d,%d,%d],\"draws\":%u}",
++                    s_tag_on, s_tag_w, s_tag_h, s_tag_x, s_tag_y,
++                    s_tag_disp_w, s_tag_disp_h,
++                    s_pic_x, s_pic_y, s_pic_w, s_pic_h,
++                    s_tag_last[0], s_tag_last[1], s_tag_last[2], s_tag_last[3],
++                    (unsigned)s_tag_draws);
++}
++
+ void host_osd_push(const char *msg, int duration_ms) {
+ #if !HOST_OSD_VISUAL
+     (void)msg;
+@@ -395,6 +568,7 @@ int host_volume_adjust(int delta) {
+ int host_osd_needs_present(void) {
+     if (psx_rewind_needs_present()) return 1;
+     if (psx_savestate_menu_needs_present()) return 1;
++    if (s_tag_on || s_tag_clear) return 1;   /* local patch: the picture tag */
+ #if !HOST_OSD_VISUAL
+     return 0;
+ #else
+@@ -410,20 +584,25 @@ int host_osd_image(const uint32_t **pixels, int *w, int *h) {
      if (h) *h = 0;
      return 0;
  #else
@@ -3880,8 +4865,31 @@ index 62c387d0..93852c73 100644
      }
      if (pixels) *pixels = s_img;
      if (w) *w = s_img_w;
+@@ -454,6 +633,7 @@ int host_osd_volume_image(const uint32_t **pixels, int *w, int *h) {
+ }
+ 
+ void host_osd_present_done(void) {
++    s_tag_clear = 0;   /* local patch: the picture tag's last frame is out */
+ #if !HOST_OSD_VISUAL
+     return;
+ #else
+@@ -464,6 +644,14 @@ void host_osd_present_done(void) {
+ void host_osd_draw_sdl(struct SDL_Renderer *renderer) {
+ #ifndef PSX_SDL_NO_RENDER
+     if (!renderer) return;
++    /* Local patch: the picture tag first, so any overlay draws over it. */
++    {
++        const uint32_t *px = NULL;
++        int tw = 0, th = 0, dx = 0, dy = 0, dw = 0, dh = 0;
++        if (host_osd_picture_tag(&px, &tw, &th, &dx, &dy, &dw, &dh) && px)
++            sdl_blit_argb_mode(renderer, &s_sdl_tag_tex, &s_sdl_tag_tw,
++                               &s_sdl_tag_th, px, tw, th, dx, dy, dw, dh, 1);
++    }
+     s_sdl_ren = renderer;
+ #if HOST_OSD_VISUAL
+     {
 diff --git a/runtime/src/iso_reader.cpp b/runtime/src/iso_reader.cpp
-index af866320..3a21193f 100644
+index af866320..e4c7462c 100644
 --- a/runtime/src/iso_reader.cpp
 +++ b/runtime/src/iso_reader.cpp
 @@ -2,7 +2,13 @@
@@ -4205,8 +5213,29 @@ index af866320..3a21193f 100644
      return disc_sector_count_;
  }
  
+@@ -737,8 +970,8 @@ bool ISOReader::ParseDirectoryRecord(const uint8_t* data, ISOFileEntry& entry) c
+ 
+     // Extract filename length (offset 32)
+     uint8_t name_len = data[32];
+-    if (name_len == 0) {
+-        return false;  // Invalid record
++    if (name_len == 0 || 33u + name_len > record_len) {
++        return false;  // Invalid record (the name must fit inside it)
+     }
+ 
+     // Extract filename (offset 33)
+@@ -770,7 +1003,8 @@ bool ISOReader::ParseDirectoryRecord(const uint8_t* data, ISOFileEntry& entry) c
+ std::vector<ISOFileEntry> ISOReader::ListFilesByLBA(uint32_t lba, uint32_t dir_size) {
+     std::vector<ISOFileEntry> results;
+ 
+-    if (!is_open_ || lba == 0 || dir_size == 0) {
++    // A directory bigger than 4 MiB is a damaged record (and a size near 4 GiB wrapped below).
++    if (!is_open_ || lba == 0 || dir_size == 0 || dir_size > (4u << 20)) {
+         return results;
+     }
+ 
 diff --git a/runtime/src/main.cpp b/runtime/src/main.cpp
-index f8b352fe..81b7189b 100644
+index f8b352fe..bfbbcc9d 100644
 --- a/runtime/src/main.cpp
 +++ b/runtime/src/main.cpp
 @@ -404,6 +404,15 @@ static void apply_offline_pad_count(int game_players, bool multitap_enabled)
@@ -4337,7 +5366,22 @@ index f8b352fe..81b7189b 100644
  static std::filesystem::path resolve_existing_runtime_path(const char* requested,
                                                             const char* argv0) {
      namespace fs = std::filesystem;
-@@ -2198,6 +2271,24 @@ static std::filesystem::path resolve_existing_runtime_path(const char* requested
+@@ -2186,10 +2259,11 @@ static std::filesystem::path resolve_existing_runtime_path(const char* requested
+ 
+     std::error_code ec;
+     fs::path p(requested);
+-    if (fs::exists(p, ec)) return PSXRecompV4::host_absolute(p, ec);
+-    if (PSXRecompV4::host_path_is_absolute(p)) return {};
++    if (PSXRecompV4::host_path_is_absolute(p))
++        return fs::exists(p, ec) ? PSXRecompV4::host_absolute(p, ec) : fs::path{};
+ 
+-    // Anchor exclusively on the exe directory — never cwd (see exe_dir_from_argv).
++    // Anchor exclusively on the exe directory — never cwd (see exe_dir_from_argv): a
++    // game.toml there can name commands to run.
+     const fs::path root = exe_dir_from_argv(argv0);
+     fs::path direct = root / p;
+     if (fs::exists(direct, ec)) return PSXRecompV4::host_absolute(direct, ec);
+@@ -2198,6 +2272,24 @@ static std::filesystem::path resolve_existing_runtime_path(const char* requested
      return {};
  }
  
@@ -4362,7 +5406,7 @@ index f8b352fe..81b7189b 100644
  static std::filesystem::path sidecar_cfg_path(const char* argv0, const char* filename) {
      return exe_dir_from_argv(argv0) / filename;
  }
-@@ -2215,22 +2306,45 @@ static std::filesystem::path read_cached_path(const char* argv0, const char* fil
+@@ -2215,22 +2307,45 @@ static std::filesystem::path read_cached_path(const char* argv0, const char* fil
  
  static void write_cached_path(const char* argv0, const char* filename,
                                const std::filesystem::path& path) {
@@ -4414,7 +5458,7 @@ index f8b352fe..81b7189b 100644
  }
  
  /* Game display name for picker dialogs ("Tomba!"); set after the game
-@@ -2239,11 +2353,12 @@ static std::string s_picker_game_name = "PSXRecomp";
+@@ -2239,11 +2354,12 @@ static std::string s_picker_game_name = "PSXRecomp";
  
  static bool pick_runtime_file(const char* title, const char* filter,
                                std::filesystem::path& out, const char* cli_flag) {
@@ -4431,7 +5475,7 @@ index f8b352fe..81b7189b 100644
              "  Supply it on the command line:  %s <path>   (or set it in game.toml).\n",
              title, cli_flag);
          return false;
-@@ -3125,9 +3240,12 @@ static void teardown_game_session_keep_lobby(void) {
+@@ -3125,9 +3241,12 @@ static void teardown_game_session_keep_lobby(void) {
          g_gl_active = false;
      }
      if (sdl_texture) { SDL_DestroyTexture(sdl_texture); sdl_texture = nullptr; }
@@ -4444,7 +5488,7 @@ index f8b352fe..81b7189b 100644
      /* Rematch must re-run force_sw (and prefer CPU-auth GL present again). */
      s_netplay_sw_gpu_locked = 0;
      s_netplay_gl_present = 0;
-@@ -4201,15 +4319,14 @@ static void load_input_config(const char* argv0) {
+@@ -4201,15 +4320,14 @@ static void load_input_config(const char* argv0) {
      fs::path config_path = exe_dir_from_argv(argv0) / "input.ini";
      std::error_code ec;
      if (!fs::exists(config_path, ec)) {
@@ -4463,7 +5507,7 @@ index f8b352fe..81b7189b 100644
          return;
      }
  
-@@ -4277,7 +4394,7 @@ static void load_input_config(const char* argv0) {
+@@ -4277,7 +4395,7 @@ static void load_input_config(const char* argv0) {
       * from input.ini's gamepad map. Loads the user's map (or writes defaults on
       * first run). The launcher may have just edited+saved this file; we re-read
       * it here so the runtime always reflects the current bindings. */
@@ -4472,7 +5516,7 @@ index f8b352fe..81b7189b 100644
  }
  
  static void close_player(PlayerInput& p) {
-@@ -5590,6 +5707,12 @@ static void netplay_barrier_admit(int override) {
+@@ -5590,6 +5708,12 @@ static void netplay_barrier_admit(int override) {
  #ifndef PSX_NO_DEBUG_TOOLS
          debug_server_poll();
  #endif
@@ -4485,7 +5529,7 @@ index f8b352fe..81b7189b 100644
          if (!g_headless) {
              SDL_Event ev;
              while (SDL_PollEvent(&ev)) {
-@@ -6397,6 +6520,11 @@ static void rewind_pause_present(void) {
+@@ -6397,6 +6521,11 @@ static void rewind_pause_present(void) {
  static void rewind_host_pause_loop(void) {
      freeze_heartbeat_set_paused(1);
      while (psx_rewind_is_open()) {
@@ -4497,7 +5541,7 @@ index f8b352fe..81b7189b 100644
          SDL_Event ev;
          while (SDL_PollEvent(&ev)) {
              if (ev.type == SDL_QUIT) {
-@@ -6441,6 +6569,11 @@ static void rewind_host_pause_loop(void) {
+@@ -6441,6 +6570,11 @@ static void rewind_host_pause_loop(void) {
  static void savestate_menu_host_pause_loop(void) {
      freeze_heartbeat_set_paused(1);
      while (savestate_menu_open) {
@@ -4509,7 +5553,7 @@ index f8b352fe..81b7189b 100644
          SDL_Event ev;
          while (SDL_PollEvent(&ev)) {
              if (ev.type == SDL_QUIT) {
-@@ -6649,6 +6782,16 @@ static NetplayVblankEpilogue sdl_vblank_present_body(void) {
+@@ -6649,6 +6783,16 @@ static NetplayVblankEpilogue sdl_vblank_present_body(void) {
                                   &g_runtime_perf.provider_poll_ticks);
      }
  
@@ -4526,7 +5570,7 @@ index f8b352fe..81b7189b 100644
      if (!g_headless) {
          /* Pump SDL events to prevent window freeze. */
          SDL_Event ev;
-@@ -7367,8 +7510,10 @@ static NetplayVblankEpilogue sdl_vblank_present_body(void) {
+@@ -7367,8 +7511,10 @@ static NetplayVblankEpilogue sdl_vblank_present_body(void) {
              int base_x = local_viewport_wide
                  ? gpu_ws_netplay_local_viewport_base_x()
                  : (int)di.display_x;
@@ -4539,7 +5583,7 @@ index f8b352fe..81b7189b 100644
              if (n > 0) {
                  active_scale = s;
              } else {
-@@ -7497,9 +7642,12 @@ static NetplayVblankEpilogue sdl_vblank_present_body(void) {
+@@ -7497,9 +7643,12 @@ static NetplayVblankEpilogue sdl_vblank_present_body(void) {
          return ep;
      if (!sdl_renderer || !sdl_texture)
          return ep;
@@ -4553,7 +5597,7 @@ index f8b352fe..81b7189b 100644
      /* Short FMV bands only update [0..src_h). Linear sampling at the bottom
       * edge blends with uninitialized texels below (X11 SDL backends often
       * show that as a thin white strip; Wayland may not). Pad one black row
-@@ -7534,13 +7682,12 @@ static NetplayVblankEpilogue sdl_vblank_present_body(void) {
+@@ -7534,13 +7683,12 @@ static NetplayVblankEpilogue sdl_vblank_present_body(void) {
      /* Match GL depth24 nearest present — linear AA fringes short FMV bands
       * into the pad/unwritten row. Restore AA scale mode for 15-bit frames. */
      {
@@ -4569,7 +5613,15 @@ index f8b352fe..81b7189b 100644
          }
      }
      /* Always clear black: hot-path RenderClear used to inherit the backend
-@@ -7853,14 +8000,14 @@ namespace {
+@@ -7549,6 +7697,7 @@ static NetplayVblankEpilogue sdl_vblank_present_body(void) {
+     SDL_SetRenderDrawColor(sdl_renderer, 0, 0, 0, 255);
+     SDL_RenderClear(sdl_renderer);
+     SDL_RenderCopy(sdl_renderer, sdl_texture, &src, &dst);
++    host_osd_note_picture(dst.x, dst.y, dst.w, dst.h);   /* local patch: picture tag */
+     host_osd_draw_sdl(sdl_renderer);
+     /* Fulfil a staged present_shot here: after RenderCopy + OSD, before
+      * RenderPresent, the renderer holds exactly the composed frame the player
+@@ -7853,14 +8002,14 @@ namespace {
          /* On Windows `python` is the usual launcher; python3 may be absent. */
          py = "python";
  #endif
@@ -4588,7 +5640,7 @@ index f8b352fe..81b7189b 100644
              rc = std::system(cmd.c_str());
          }
  #else
-@@ -10443,7 +10590,7 @@ namespace {
+@@ -10443,7 +10592,7 @@ namespace {
              settings.netplay_lobby_url = lobby_url;
              settings.has_netplay_lobby_url = true;
          }
@@ -4597,7 +5649,7 @@ index f8b352fe..81b7189b 100644
      }
  
      void ae_np_set_lobby_url(void*, const char* url) {
-@@ -12284,7 +12431,7 @@ namespace {
+@@ -12284,7 +12433,7 @@ namespace {
          gi->assist_binding_count = PSX_ASSIST_BIND_COUNT;
          gi->has_skip_fmv = skip_fmv_offered_b ? 1 : 0;
          gi->has_turbo_loads = turbo_loads_offered_b ? 1 : 0;
@@ -4606,7 +5658,7 @@ index f8b352fe..81b7189b 100644
          gi->has_rewind_depth = 1;
          if (language_labels && num_languages > 0) {
              gi->language_labels = language_labels;
-@@ -12560,6 +12707,8 @@ int main(int argc, char** argv) {
+@@ -12560,6 +12709,8 @@ int main(int argc, char** argv) {
              force_no_launcher = true;
          }
      }
@@ -4615,7 +5667,7 @@ index f8b352fe..81b7189b 100644
  
      std::string default_game_config_storage;
      if (!game_config_path) {
-@@ -12683,6 +12832,9 @@ int main(int argc, char** argv) {
+@@ -12683,6 +12834,9 @@ int main(int argc, char** argv) {
      if (game_config_path) {
          try {
              const auto gc = PSXRecompV4::load_game_config(game_config_path);
@@ -4625,7 +5677,7 @@ index f8b352fe..81b7189b 100644
              game_name = gc.name;
              game_id   = gc.id;
              game_region = gc.region;
-@@ -12778,6 +12930,9 @@ int main(int argc, char** argv) {
+@@ -12778,6 +12932,9 @@ int main(int argc, char** argv) {
              for (uint32_t site : gc.vsync_event_horizon_extra_sites)
                  psx_vsync_query_hle_add_extra_event_horizon_site(site);
              g_video_scale      = gc.runtime.video_supersampling;
@@ -4635,7 +5687,7 @@ index f8b352fe..81b7189b 100644
              if (gc.runtime.video_window_width > 0) {
                  g_video_win_w = gc.runtime.video_window_width;
              }
-@@ -13581,9 +13736,7 @@ int main(int argc, char** argv) {
+@@ -13581,9 +13738,7 @@ int main(int argc, char** argv) {
              }
          }
          auto build_toolchain_cmd = [&](const char *compiler) {
@@ -4646,7 +5698,7 @@ index f8b352fe..81b7189b 100644
              std::string c =
                  cmd_quote(tk_py.string()) + " " +
                  cmd_quote((tk_dir / "compile_overlays.py").string()) +
-@@ -14219,7 +14372,8 @@ int main(int argc, char** argv) {
+@@ -14219,7 +14374,8 @@ int main(int argc, char** argv) {
                   * fields above), all gated on by the "psx" launcher_profile caps. */
                  seed.window_width          = ls.window_width;          seed.has_window_width          = true;
                  seed.renderer              = ls.renderer;              seed.has_renderer              = true;
@@ -4656,7 +5708,7 @@ index f8b352fe..81b7189b 100644
                  seed.antialiasing          = ls.antialiasing != 0;     seed.has_antialiasing          = true;
                  seed.geometry_correction   = ls.geometry_correction != 0;
                  seed.has_geometry_correction = true;
-@@ -14547,7 +14701,7 @@ int main(int argc, char** argv) {
+@@ -14547,7 +14703,7 @@ int main(int argc, char** argv) {
                  }
                  g_video_win_w = seed.window_width;
                  /* Persist the user's choices next to the exe. */
@@ -4665,7 +5717,7 @@ index f8b352fe..81b7189b 100644
                      exe_dir_from_argv(argv[0]) / "settings.toml", seed);
              }
          }
-@@ -14819,6 +14973,11 @@ session_reboot:
+@@ -14819,6 +14975,11 @@ session_reboot:
       * hold the effective factor at this point. */
      const int requested_scale = g_video_scale;
      g_video_scale = gr_scale(); /* reflect any clamp / alloc fallback */
@@ -4677,7 +5729,7 @@ index f8b352fe..81b7189b 100644
      gr_set_texture_filter(g_video_texfilter);
      /* Sub-pixel vertex precision + perspective-correct UVs. Both default off;
       * with both off every setter below leaves the tracking caches disabled and
-@@ -14827,15 +14986,24 @@ session_reboot:
+@@ -14827,15 +14988,24 @@ session_reboot:
       * corrections from process start so free-running (headless) boots can be
       * measured from the first projected vertex — a TCP toggle always arrives
       * after the interesting window. '0' = off, anything else = on. */
@@ -4705,7 +5757,7 @@ index f8b352fe..81b7189b 100644
      pgxp_set_tolerance(g_video_pgxp_tolerance);
      /* Scanlines: env override wins over config, same as the corrections above,
       * so a headless/free-run boot can be captured with the effect armed from the
-@@ -14849,12 +15017,12 @@ session_reboot:
+@@ -14849,12 +15019,12 @@ session_reboot:
      }
      gl_renderer_set_scanlines(g_video_scanlines ? 1 : 0,
                                g_video_scanline_strength);
@@ -4722,7 +5774,7 @@ index f8b352fe..81b7189b 100644
                           ? " (needs [video] supersampling >= 2 to be visible)" : "");
      }
      /* Display aspect. Identity at the default 4:3. The present letterbox uses
-@@ -15372,13 +15540,13 @@ session_reboot:
+@@ -15372,13 +15542,13 @@ session_reboot:
       * canvas, times the supersampling factor. Netplay: 1×. */
      {
          const int tex_scale = netplay_cpu_auth_gpu() ? 1 : g_video_scale;
@@ -4739,7 +5791,7 @@ index f8b352fe..81b7189b 100644
      }
  
    if (!g_gl_active && !g_vk_active) {
-@@ -15394,8 +15562,10 @@ session_reboot:
+@@ -15394,8 +15564,10 @@ session_reboot:
          std::fprintf(stderr, "SDL_CreateTexture failed: %s\n", SDL_GetError());
          return 1;
      }
@@ -4750,7 +5802,7 @@ index f8b352fe..81b7189b 100644
    }
      log_present_cadence();
    }
-@@ -16162,7 +16332,7 @@ soft_return_lobby:
+@@ -16162,7 +16334,7 @@ soft_return_lobby:
              /* The rematch launcher can rebind keys just like the first-boot
               * one; the first-boot path re-reads keybinds.ini after the
               * launcher returns, and so must this one. */
@@ -4759,7 +5811,7 @@ index f8b352fe..81b7189b 100644
              host_volume_set(ls.volume);
              if (rui_out_disc[0]) {
                  resolved_disc = normalize_disc_path_for_launch(rui_out_disc);
-@@ -16313,7 +16483,7 @@ soft_return_lobby:
+@@ -16313,7 +16485,7 @@ soft_return_lobby:
                  }
                  us.renderer = ls.renderer;
                  us.has_renderer = true;
@@ -4768,7 +5820,7 @@ index f8b352fe..81b7189b 100644
                  us.has_supersampling = true;
                  us.antialiasing = ls.antialiasing != 0;
                  us.has_antialiasing = true;
-@@ -16387,10 +16557,10 @@ soft_return_lobby:
+@@ -16387,10 +16559,10 @@ soft_return_lobby:
                      us.has_bios_path = false;
                      write_cached_path(argv[0], "bios.cfg", {});
                  }
@@ -4781,6 +5833,35 @@ index f8b352fe..81b7189b 100644
              g_video_aa = ls.antialiasing;
              g_video_texfilter = ls.texture_filter;
              g_video_fmv_filter = launcher_fmv_filter_to_cfg(ls.fmv_filter);
+diff --git a/runtime/src/mdec.c b/runtime/src/mdec.c
+index aecdcf12..3d1fc2aa 100644
+--- a/runtime/src/mdec.c
++++ b/runtime/src/mdec.c
+@@ -1159,6 +1159,10 @@ int mdec_snapshot_read(const uint8_t *p, uint32_t len) {
+         !pst_r_u8(&r, &mdec.enable_dma_in) ||
+         !pst_r_u8(&r, &mdec.enable_dma_out))
+         return 0;
++    if (mdec.expected_halfwords > 0x1FFFEu) {   /* off the wire: more than any command takes */
++        mdec.expected_halfwords = 0;
++        mdec.busy = 0;
++    }
+     if (!pst_r_bytes(&r, mdec.y_quant, 64u) ||
+         !pst_r_bytes(&r, mdec.uv_quant, 64u))
+         return 0;
+@@ -1175,7 +1179,12 @@ int mdec_snapshot_read(const uint8_t *p, uint32_t len) {
+     if ((size_t)(r.end - r.p) <
+         (size_t)input_count * 2u + (size_t)output_size)
+         return 0;
+-    if (!ensure_input_capacity(input_count ? input_count : 1u)) return 0;
++    /* The input is filled up to expected_halfwords: room for that, not only what was saved. */
++    uint32_t input_room = input_count > mdec.expected_halfwords ? input_count : mdec.expected_halfwords;
++    if (!ensure_input_capacity(input_room ? input_room : 1u)) {
++        mdec.busy = 0;
++        return 0;
++    }
+     if (!ensure_output_capacity(output_size ? output_size : 1u)) return 0;
+     mdec.input_count = input_count;
+     mdec.output_size = output_size;
 diff --git a/runtime/src/memcard.c b/runtime/src/memcard.c
 index c7c10afc..49846386 100644
 --- a/runtime/src/memcard.c
@@ -5034,7 +6115,7 @@ index c7c10afc..49846386 100644
          fclose(f);
      }
 diff --git a/runtime/src/mod_packages.cpp b/runtime/src/mod_packages.cpp
-index 150a5a3d..feece0f7 100644
+index 150a5a3d..da79c804 100644
 --- a/runtime/src/mod_packages.cpp
 +++ b/runtime/src/mod_packages.cpp
 @@ -22,7 +22,7 @@ namespace PSXRecompV4 {
@@ -5046,7 +6127,20 @@ index 150a5a3d..feece0f7 100644
  constexpr uint64_t kMaxArchiveBytes = 256ull * 1024ull * 1024ull;
  constexpr uint32_t kMaxArchiveFiles = 4096;
  
-@@ -2342,6 +2342,112 @@ bool ModPackageManager::read_manifest(const fs::path& path, ModPackage& out,
+@@ -196,6 +196,12 @@ SemVer parse_semver(const std::string& text) {
+     if (dash != std::string::npos) {
+         out.suffix = core.substr(dash + 1);
+         core.resize(dash);
++        /* The version names an install folder: the suffix may hold only [0-9A-Za-z.-]. */
++        if (out.suffix.empty() ||
++            !std::all_of(out.suffix.begin(), out.suffix.end(), [](unsigned char c) {
++                return std::isalnum(c) || c == '.' || c == '-';
++            }))
++            return out;
+     }
+     std::array<int64_t*, 3> parts = {&out.major, &out.minor, &out.patch};
+     size_t at = 0;
+@@ -2342,6 +2348,112 @@ bool ModPackageManager::read_manifest(const fs::path& path, ModPackage& out,
                  ++declaration_index;
              }
          }
@@ -5159,7 +6253,20 @@ index 150a5a3d..feece0f7 100644
          if (cfg.contains("derived_disc")) {
              if (feature_style)
                  throw std::runtime_error(
-@@ -3429,6 +3535,55 @@ ModResolution ModPackageManager::resolve(const std::string& game_id,
+@@ -2717,6 +2829,12 @@ bool ModPackageManager::install_archive(const fs::path& archive,
+     /* Player installs land in the launcher-owned root. They must never share
+      * a tree with the build-staged catalog, which every build wipes. */
+     const fs::path destination = installed_root() / package.id / package.version;
++    if (destination.parent_path().parent_path() != installed_root() ||
++        destination.filename().string() != package.version) {
++        fs::remove_all(staging, ec);
++        set_error(error, "package id or version is not a plain folder name");
++        return false;
++    }
+     if (fs::exists(destination)) {
+         fs::remove_all(staging, ec);
+         set_error(error, "package version is already installed");
+@@ -3429,6 +3547,55 @@ ModResolution ModPackageManager::resolve(const std::string& game_id,
              resolved.feature_id = plugin->feature_id;
              result.plugins.push_back(std::move(resolved));
          }
@@ -5216,10 +6323,18 @@ index 150a5a3d..feece0f7 100644
              const ModFeature* feature =
                  find_feature(*package, resource.feature_id);
 diff --git a/runtime/src/mod_runtime.cpp b/runtime/src/mod_runtime.cpp
-index 92e4ee97..6b2e1414 100644
+index 92e4ee97..3e055215 100644
 --- a/runtime/src/mod_runtime.cpp
 +++ b/runtime/src/mod_runtime.cpp
-@@ -67,6 +67,8 @@ struct RuntimeMods {
+@@ -1,6 +1,7 @@
+ #include "mod_runtime.h"
+ 
+ #include "disc_path.h"
++#include "host_path.h"
+ #include "iso_reader.h"
+ #include "mod_packages.h"
+ #include "mod_plugins.h"
+@@ -67,6 +68,8 @@ struct RuntimeMods {
      std::string disc_sha256;
      std::filesystem::path disc_path;
      std::filesystem::path effective_disc_path;
@@ -5228,7 +6343,7 @@ index 92e4ee97..6b2e1414 100644
      uint32_t entry_phys = 0;
      bool initialized = false;
      bool main_applied = false;
-@@ -128,6 +130,209 @@ bool option_is_disabled(const ModPackage& package, const ModOption& option) {
+@@ -128,6 +131,209 @@ bool option_is_disabled(const ModPackage& package, const ModOption& option) {
      return false;
  }
  
@@ -5438,7 +6553,19 @@ index 92e4ee97..6b2e1414 100644
  void build_disc_index(RuntimeMods& s) {
      s.raw_disc_index.clear();
      s.user_disc_index.clear();
-@@ -1205,11 +1410,18 @@ bool mod_runtime_commit(const std::filesystem::path& disc_path, std::string* err
+@@ -311,7 +517,10 @@ std::filesystem::path raw_image_path(const std::filesystem::path& path,
+             const size_t end = line.find_first_of(" \t", at);
+             name = line.substr(at, end - at);
+         }
+-        return (path.parent_path() / name).lexically_normal();
++        std::filesystem::path named(name);
++        // A file on another machine is looked for beside the cue instead.
++        if (PSXRecompV4::host_path_is_network(named)) named = named.filename();
++        return (path.parent_path() / named).lexically_normal();
+     }
+     if (error) *error = "disc CUE has no source file: " + path.string();
+     return {};
+@@ -1205,11 +1414,18 @@ bool mod_runtime_commit(const std::filesystem::path& disc_path, std::string* err
          if (error) *error = s.error;
          return false;
      }
@@ -5457,7 +6584,7 @@ index 92e4ee97..6b2e1414 100644
      build_disc_index(s);
      s.effective_disc_path = std::move(effective_disc);
      s.main_applied = false;
-@@ -1308,7 +1520,14 @@ extern "C" int psx_mod_read_disc_file(const char* path, void* buffer,
+@@ -1308,7 +1524,14 @@ extern "C" int psx_mod_read_disc_file(const char* path, void* buffer,
          if (mount.empty()) return 0;
          PS1::ISOReader reader;
          PS1::ISOFileEntry entry;
@@ -5473,7 +6600,7 @@ index 92e4ee97..6b2e1414 100644
              entry.is_directory || !entry.size || entry.size > 64u * 1024u * 1024u)
              return 0;
          if (!buffer) { *size = entry.size; return 1; }
-@@ -1334,7 +1553,64 @@ extern "C" int psx_mod_read_disc_file(const char* path, void* buffer,
+@@ -1334,7 +1557,64 @@ extern "C" int psx_mod_read_disc_file(const char* path, void* buffer,
      } catch (...) { return 0; }
  }
  
@@ -5538,7 +6665,7 @@ index 92e4ee97..6b2e1414 100644
      using namespace PSXRecompV4;
      RuntimeMods& s = state();
      if (!s.initialized || !s.plan.ok) return;
-@@ -1346,6 +1622,7 @@ extern "C" void mod_runtime_activate_plugins(void) {
+@@ -1346,6 +1626,7 @@ extern "C" void mod_runtime_activate_plugins(void) {
  }
  
  extern "C" void mod_runtime_on_vblank(void) {
@@ -5546,7 +6673,7 @@ index 92e4ee97..6b2e1414 100644
      using namespace PSXRecompV4;
      RuntimeMods& s = state();
      if (!s.initialized || !s.plan.ok) return;
-@@ -1582,3 +1859,4 @@ extern "C" void mod_runtime_patch_disc_sector(uint32_t lba, int raw_sector,
+@@ -1582,3 +1863,4 @@ extern "C" void mod_runtime_patch_disc_sector(uint32_t lba, int raw_sector,
      if (has_mode2_form1_user_data && !s.disc_guard_failed)
          mod_runtime_patch_disc_sector(lba, 0, bytes + 24, 2048);
  }
@@ -5806,6 +6933,69 @@ index 1004b944..69c047c6 100644
      draw_text(s_panel, 432, 18, buf, 0xFFB8BDC8u, 1);
  
      refresh_thumbs();
+diff --git a/runtime/src/sio.c b/runtime/src/sio.c
+index b1fb5eaf..849138b1 100644
+--- a/runtime/src/sio.c
++++ b/runtime/src/sio.c
+@@ -2699,6 +2699,12 @@ static int sio_w_mcslot(PstW *w, const McSlotState *s) {
+            pst_w_i32(w, (int32_t)s->data_idx) && pst_w_u8(w, s->checksum) &&
+            pst_w_u8(w, s->flag);
+ }
++/* A memory-card transfer off the wire: its index walks the 128-byte sector buffer. */
++static int mc_wire_ok(McState st, int idx) {
++    if ((unsigned)st > (unsigned)MC_GETID_4 || idx < 0 || idx > 128) return 0;
++    return idx < 128 || (st != MC_READ_DATA && st != MC_WRITE_LSB_ECHO && st != MC_WRITE_DATA);
++}
++
+ static int sio_r_mcslot(PstR *r, McSlotState *s) {
+     uint32_t st = 0;
+     int32_t di = 0;
+@@ -2709,6 +2715,10 @@ static int sio_r_mcslot(PstR *r, McSlotState *s) {
+         return 0;
+     s->state = (McState)st;
+     s->data_idx = (int)di;
++    if (!mc_wire_ok(s->state, s->data_idx)) {
++        s->state = MC_IDLE;
++        s->data_idx = 0;
++    }
+     return 1;
+ }
+ 
+@@ -2853,6 +2863,11 @@ static int sio_snap_parse(PstR *r) {
+     if (!pst_r_i32(r, &i) || !pst_r_u8(r, &mc_checksum) || !pst_r_u8(r, &mc_flag))
+         return 0;
+     mc_data_idx = (int)i;
++    if (!mc_wire_ok(mc_state, mc_data_idx)) {
++        mc_state = MC_IDLE;
++        mc_data_idx = 0;
++    }
++    if (mc_slot != 0 && mc_slot != 1) mc_slot = 0;
+     if (!sio_r_mcslot(r, &mc_slots[0]) || !sio_r_mcslot(r, &mc_slots[1]))
+         return 0;
+     if (!pst_r_u32(r, &u)) return 0;
+diff --git a/runtime/src/spu.c b/runtime/src/spu.c
+index 0e3c0340..c485c366 100644
+--- a/runtime/src/spu.c
++++ b/runtime/src/spu.c
+@@ -1713,6 +1713,8 @@ static int spu_r_voice(PstR *r, int idx) {
+         !pst_r_u32(r, &v->adsr_divider) || !pst_r_u8(r, &v->adsr_phase))
+         return 0;
+     v->sample_idx = (int)sample_idx;
++    if (v->sample_idx < 0 || v->sample_idx > SPU_BLOCK_SAMPLES)
++        v->sample_idx = SPU_BLOCK_SAMPLES;   /* off the wire: decode the next block */
+     for (int ch = 0; ch < 2; ch++)
+         if (!pst_r_i16(r, &sweep_voice_env[idx][ch].level) ||
+             !pst_r_u32(r, &sweep_voice_env[idx][ch].divider))
+@@ -1779,6 +1781,9 @@ int spu_snapshot_read(const uint8_t *p, uint32_t len) {
+         !pst_r_i32(&r, &rev_out_l) || !pst_r_i32(&r, &rev_out_r) ||
+         !pst_r_u32(&r, &capture_pos))
+         return 0;
++    /* Addresses off the wire index sound RAM: keep them where the hardware can put them. */
++    transfer_addr &= SPU_RAM_SIZE - 1u;
++    capture_pos &= 0x3FEu;
+     for (int ch = 0; ch < 2; ch++) {
+         if (!pst_r_i16(&r, &sweep_main_env[ch].level) ||
+             !pst_r_u32(&r, &sweep_main_env[ch].divider))
 diff --git a/runtime/tests/test_atomic_file.c b/runtime/tests/test_atomic_file.c
 new file mode 100644
 index 00000000..c82a765a
@@ -6101,10 +7291,10 @@ index 00000000..69bc7c98
 +}
 diff --git a/runtime/tests/test_disc_pointer_formats.cpp b/runtime/tests/test_disc_pointer_formats.cpp
 new file mode 100644
-index 00000000..5f243670
+index 00000000..fb7356fa
 --- /dev/null
 +++ b/runtime/tests/test_disc_pointer_formats.cpp
-@@ -0,0 +1,262 @@
+@@ -0,0 +1,280 @@
 +// test_disc_pointer_formats.cpp — every disc file a player may pick mounts the
 +// same disc and identifies the same way (disc_path.h, iso_reader.h,
 +// disc_identity.h):
@@ -6122,7 +7312,9 @@ index 00000000..5f243670
 +// dump its own Python side could read. Built with PSX_PBP_READER and zlib.
 +
 +#include "disc_identity.h"
++#include "cue_sheet.h"
 +#include "disc_path.h"
++#include "host_path.h"
 +#include "iso_reader.h"
 +
 +#include <zlib.h>
@@ -6329,6 +7521,22 @@ index 00000000..5f243670
 +    write_text(root / "Gone.m3u", "C:\\Games\\Gone.cue\n");
 +    check(!PSXRecompV4::resolve_disc_path(root / "Gone.m3u").note.empty(),
 +          "m3u naming a missing disc says so");
++
++    // Another machine's folder is never opened: the file is looked for beside the cue or playlist.
++    check(PSXRecompV4::host_path_is_network("\\\\server\\share\\x.bin") &&
++              PSXRecompV4::host_path_is_network("//server/share/x.bin") &&
++              !PSXRecompV4::host_path_is_network("C:\\Games\\x.bin") &&
++              !PSXRecompV4::host_path_is_network("discs/x.bin"),
++          "a share's path is told from a local one");
++    write_text(root / "Shared.cue",
++               "FILE \"\\\\localhost\\tpr-no-share\\Game.bin\" BINARY\n  TRACK 01 MODE2/2352\n"
++               "    INDEX 01 00:00:00\n");
++    check(PSXRecompV4::parse_cue_sheet(root / "Shared.cue").files.at(0).path.lexically_normal() ==
++              (root / "Game.bin").lexically_normal(),
++          "cue naming a share: the bin beside it");
++    expect_disc(root / "Shared.cue", disc);
++    write_text(root / "Shared.m3u", "\\\\localhost\\tpr-no-share\\Game.cue\n");
++    expect_disc(root / "Shared.m3u", disc);
 +
 +    // CloneCD: the .ccd leads to its .img.
 +    write_file(root / "Clone.img", disc.data(), disc.size());
@@ -6550,6 +7758,243 @@ index 00000000..6edc6091
 +    printf("%d checks, %d failed\n", g_checks, g_failed);
 +    return g_failed ? 1 : 0;
 +}
+diff --git a/runtime/tests/test_mod_packages.cpp b/runtime/tests/test_mod_packages.cpp
+index b86b15a3..e25a4dd8 100644
+--- a/runtime/tests/test_mod_packages.cpp
++++ b/runtime/tests/test_mod_packages.cpp
+@@ -1,5 +1,6 @@
+ #include "mod_packages.h"
+ #include "psx_sha256.h"
++#include "crc32.h"
+ 
+ #include <algorithm>
+ #include <filesystem>
+@@ -81,6 +82,35 @@ static void write_deflated_package(const fs::path& path) {
+     out.write((const char*)zip.data(), (std::streamsize)zip.size());
+ }
+ 
++/* A one-file stored (uncompressed) .psxmod holding manifest.toml. */
++static void write_stored_package(const fs::path& path, const std::string& text) {
++    std::vector<uint8_t> zip;
++    auto le16 = [&](uint16_t v) {
++        zip.push_back((uint8_t)v); zip.push_back((uint8_t)(v >> 8));
++    };
++    auto le32 = [&](uint32_t v) {
++        le16((uint16_t)v); le16((uint16_t)(v >> 16));
++    };
++    const std::string name = "manifest.toml";
++    const uint32_t crc = crc32_compute((const uint8_t*)text.data(), text.size());
++    const uint32_t size = (uint32_t)text.size();
++    le32(0x04034b50); le16(20); le16(0); le16(0); le16(0); le16(0);
++    le32(crc); le32(size); le32(size);
++    le16((uint16_t)name.size()); le16(0);
++    zip.insert(zip.end(), name.begin(), name.end());
++    zip.insert(zip.end(), text.begin(), text.end());
++    const uint32_t central_offset = (uint32_t)zip.size();
++    le32(0x02014b50); le16(20); le16(20); le16(0); le16(0); le16(0); le16(0);
++    le32(crc); le32(size); le32(size);
++    le16((uint16_t)name.size()); le16(0); le16(0); le16(0); le16(0);
++    le32(0); le32(0);
++    zip.insert(zip.end(), name.begin(), name.end());
++    const uint32_t central_size = (uint32_t)zip.size() - central_offset;
++    le32(0x06054b50); le16(0); le16(0); le16(1); le16(1);
++    le32(central_size); le32(central_offset); le16(0);
++    write_bytes(path, zip);
++}
++
+ static std::string manifest(const std::string& id, const std::string& version,
+                             const std::string& extra = {}) {
+     return
+@@ -162,6 +192,19 @@ int main() {
+           error.c_str());
+     check(manager.packages().count("zip.mod") == 1,
+           "deflated .psxmod must install");
++    /* A version is a folder name: separators in its suffix must not reach the install path. */
++    for (const char* bad : {"1.0.0-x/../../../escaped", "1.0.0-x\\\\..\\\\..\\\\escaped", "1.0.0-", "1.0.0-a:b"}) {
++        const std::string text = manifest("evil.mod", bad);
++        write_stored_package(root / "evil.psxmod", text);
++        check(!manager.install_archive(root / "evil.psxmod", nullptr, nullptr, &error),
++              "a version with path characters must be refused");
++    }
++    check(!fs::exists(root / "escaped") && !fs::exists(root.parent_path() / "escaped") &&
++              manager.packages().count("evil.mod") == 0,
++          "a refused version must leave nothing installed");
++    write_stored_package(root / "good.psxmod", manifest("good.mod", "1.2.3-rc.1"));
++    check(manager.install_archive(root / "good.psxmod", nullptr, nullptr, &error),
++          error.c_str());
+     if (const char* external = std::getenv("PSXMOD_TEST_ARCHIVE");
+         external && external[0]) {
+         std::string installed_id, installed_version;
+diff --git a/runtime/tests/test_picture_tag_backends.py b/runtime/tests/test_picture_tag_backends.py
+new file mode 100644
+index 00000000..aceb93ca
+--- /dev/null
++++ b/runtime/tests/test_picture_tag_backends.py
+@@ -0,0 +1,61 @@
++#!/usr/bin/env python3
++"""Local patch: every presenter draws the picture tag (host_osd.h), and places it right.
++
++A game's always-on mark (Treasure Planet Recompiled's version on its loading
++screens) is drawn by the host on top of the game picture, so each backend has
++to say where it put the picture (host_osd_note_picture) and draw the tag there
++(host_osd_picture_tag). A backend that forgets either shows no tag, silently.
++The tag also keeps presents from being skipped while it is up
++(host_osd_needs_present), and the placement is checked here against the
++pictures the presenters were seen to draw (2026-12-13: the software renderer's
++640 x 470 picture of a 512 x 235 display in a 640 x 480 window).
++"""
++
++from pathlib import Path
++
++
++ROOT = Path(__file__).resolve().parents[2]
++SRC = ROOT / "runtime" / "src"
++OSD = (SRC / "host_osd.c").read_text(encoding="utf-8")
++MAIN = (SRC / "main.cpp").read_text(encoding="utf-8")
++GL = (SRC / "gpu_gl_renderer.c").read_text(encoding="utf-8")
++VK = (SRC / "gpu_vk_renderer.c").read_text(encoding="utf-8")
++
++# Each presenter notes its picture, and draws the tag.
++assert "host_osd_note_picture(dst.x, dst.y, dst.w, dst.h);" in MAIN, "SDL: picture not noted"
++assert "host_osd_picture_tag(" in OSD.split("void host_osd_draw_sdl", 1)[1], "SDL: tag not drawn"
++assert GL.count("host_osd_note_picture(") >= 2, "GL: picture (and the blank present) not noted"
++assert "host_osd_picture_tag(" in GL.split("static void gl_swap_with_osd", 1)[1], "GL: tag not drawn"
++for start in ("\nint vk_renderer_present_vram(int disp_x", "\nvoid vk_renderer_present_cpu(const uint32_t *pixels",
++              "\nint vk_renderer_present_wide(int disp_x"):
++    assert VK.count(start) == 1, "Vulkan: %s not found" % start.strip()
++    body = VK.split(start, 1)[1].split("\n}", 1)[0]
++    assert "vk_note_picture(" in body, "Vulkan: %s... does not note its picture" % start.strip()
++assert "host_osd_note_picture(0, 0, 0, 0)" in VK, "Vulkan: a blank present keeps the last picture"
++assert "host_osd_picture_tag(" in VK.split("static void vk_osd_blit", 1)[1], "Vulkan: tag not drawn"
++
++# While it is up, presents are not skipped (or the tag would miss frames).
++needs = OSD.split("int host_osd_needs_present(void)", 1)[1].split("\n}", 1)[0]
++assert "s_tag_on" in needs, "host_osd_needs_present ignores the tag"
++
++
++# The placement, the same integer maths as host_osd_picture_tag_place.
++def place(px, py, pw, ph, x, y, w, h, dw, dh):
++    w43 = pw
++    if pw * 3 * 20 > ph * 4 * 21:
++        w43 = (ph * 4 + 1) // 3
++    x43 = px + (pw - w43) // 2
++    x0, x1 = x43 + x * w43 // dw, x43 + (x + w) * w43 // dw
++    y0, y1 = py + y * ph // dh, py + (y + h) * ph // dh
++    return (x0, y0, x1 - x0, y1 - y0)
++
++
++assert "if ((long long)pw * 3 * 20 > (long long)ph * 4 * 21)" in OSD, "placement changed: update this test"
++# The tag 94 x 13 at 414, 221 of the loading screen's 512 x 235 display, as each presenter drew it (2026-12-13,
++# the picture_tag command): SDL's 640 x 470 at y 5 of a 640 x 480 window, Vulkan's 960 x 720 at x 160 of
++# 1280 x 720, GL's 16:9 present (1280 x 720, the display in its 4:3 middle).
++assert place(0, 5, 640, 470, 414, 221, 94, 13, 512, 235) == (517, 447, 118, 26)
++assert place(160, 0, 960, 720, 414, 221, 94, 13, 512, 235) == (936, 677, 176, 39)
++assert place(0, 0, 1280, 720, 414, 221, 94, 13, 512, 235) == (936, 677, 176, 39)
++
++print("picture tag: every presenter notes its picture and draws the tag; placement as measured")
+diff --git a/runtime/tests/test_snapshot_memcard.c b/runtime/tests/test_snapshot_memcard.c
+new file mode 100644
+index 00000000..ec155d60
+--- /dev/null
++++ b/runtime/tests/test_snapshot_memcard.c
+@@ -0,0 +1,97 @@
++/* A memory card's transfer position off a save state must not walk past its 128-byte buffer. */
++#include "sio.h"
++#include <stdint.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++
++uint32_t sio_snapshot_bytes(void);
++void sio_snapshot_write(uint8_t *p);
++int sio_snapshot_read(const uint8_t *p, uint32_t len);
++
++uint32_t i_stat = 0;
++uint32_t i_mask = 0;
++uint32_t g_debug_current_func_addr = 0;
++uint32_t g_debug_last_store_pc = 0;
++int psx_get_in_exception(void) { return 0; }
++uint8_t psx_read_byte(uint32_t addr) { (void)addr; return 0; }
++uint32_t psx_read_word(uint32_t addr) { (void)addr; return 0; }
++uint64_t psx_get_cycle_count(void) { static uint64_t t; return t += 64; }
++uint32_t memory_get_sr(void) { return 0; }
++void debug_server_poll(void) {}
++void debug_server_log_sio_write(uint32_t a, uint32_t v, uint8_t w) { (void)a; (void)v; (void)w; }
++void starvation_ring_record(uint8_t k, uint8_t tx, uint8_t rx, uint16_t c, uint16_t st, uint8_t d,
++                            uint8_t ss, uint16_t ms, uint8_t mc, uint16_t sec, uint8_t di, uint32_t f) {
++    (void)k; (void)tx; (void)rx; (void)c; (void)st; (void)d; (void)ss; (void)ms; (void)mc; (void)sec;
++    (void)di; (void)f;
++}
++void card_read_summary_record(uint8_t s, uint8_t c, uint16_t sec, uint8_t e, uint8_t chk, uint8_t d0,
++                              uint8_t d1, uint32_t f) {
++    (void)s; (void)c; (void)sec; (void)e; (void)chk; (void)d0; (void)d1; (void)f;
++}
++void card_data_writes_arm(uint8_t v, uint16_t s, uint8_t i, uint8_t sl) { (void)v; (void)s; (void)i; (void)sl; }
++void event_ring_record_aux(uint16_t k, uint8_t d, uint32_t a) { (void)k; (void)d; (void)a; }
++void psx_irq_raise(uint32_t bit, uint32_t detail) { (void)detail; i_stat |= 1u << bit; }
++int memcard_is_present(int card) { return card == 0; }
++int memcard_read_sector(int card, int sector, uint8_t *buf) {
++    (void)card; memset(buf, (uint8_t)sector, 128); return 0;
++}
++int memcard_write_sector(int card, int sector, const uint8_t *buf) { (void)card; (void)sector; (void)buf; return 0; }
++void memcard_flush(int card) { (void)card; }
++
++#define SIO_DATA 0x1F801040u
++#define SIO_CTRL 0x1F80104Au
++static uint8_t xchg(uint8_t tx) {
++    const uint16_t ctrl = (uint16_t)((1u << 0) | (1u << 1) | (1u << 12));
++    sio_write(SIO_CTRL, ctrl);
++    sio_write(SIO_DATA, tx);
++    sio_tick(2000);
++    const uint8_t rx = (uint8_t)sio_read(SIO_DATA);
++    sio_write(SIO_CTRL, ctrl | (1u << 4));
++    return rx;
++}
++
++static int failures;
++static void check(int ok, const char *what) {
++    if (!ok) { fprintf(stderr, "FAIL: %s\n", what); failures++; }
++}
++static int32_t rd32(const uint8_t *p) { return (int32_t)((uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24); }
++static void wr32(uint8_t *p, int32_t v) { for (int i = 0; i < 4; i++) p[i] = (uint8_t)((uint32_t)v >> (8 * i)); }
++
++int main(void) {
++    sio_init();
++    /* Read sector 5: 81 52 00 00 | 00 05 | 00 00 00 00, then data bytes. */
++    const uint8_t head[] = {0x81, 0x52, 0x00, 0x00, 0x00, 0x05, 0x00, 0x00, 0x00, 0x00};
++    for (size_t i = 0; i < sizeof head; i++) (void)xchg(head[i]);
++    uint8_t got[4];
++    for (int i = 0; i < 4; i++) got[i] = xchg(0x00);
++    check(got[0] == 5 && got[3] == 5, "the card is mid-read (data bytes come back)");
++
++    const uint32_t n = sio_snapshot_bytes();
++    uint8_t *a = malloc(n), *b = malloc(n), *c = malloc(n);
++    sio_snapshot_write(a);
++    (void)xchg(0x00);
++    sio_snapshot_write(b);
++    /* The transfer position: the one 32-bit field that went from k to k+1. */
++    int at = -1;
++    for (uint32_t k = 0; k + 4 <= n; k++) {
++        const int32_t va = rd32(a + k), vb = rd32(b + k);
++        if (va >= 1 && va < 120 && vb == va + 1 && at < 0) at = (int)k;
++    }
++    check(at >= 0, "the transfer position is found in the state");
++    if (at < 0) return 1;
++    for (int32_t bad = 0; bad < 4; bad++) {
++        const int32_t vals[] = {128, 1000, -1, 0x7FFFFFFF};
++        memcpy(c, a, n);
++        wr32(c + at, vals[bad]);
++        check(sio_snapshot_read(c, n) == 1, "the state loads");
++        for (int i = 0; i < 200; i++) (void)xchg(0x00);   /* ASan stops here on an overflow */
++        sio_snapshot_write(c);
++        const int32_t now = rd32(c + at);
++        check(now >= 0 && now <= 128, "the loaded position stays inside the buffer");
++    }
++    free(a); free(b); free(c);
++    if (failures) { fprintf(stderr, "memcard snapshot: %d failure(s)\n", failures); return 1; }
++    fprintf(stderr, "memcard snapshot: passed\n");
++    return 0;
++}
 diff --git a/runtime/tests/test_stack_guard.c b/runtime/tests/test_stack_guard.c
 new file mode 100644
 index 00000000..82763ffe
@@ -6729,10 +8174,10 @@ index 00000000..82763ffe
 +}
 diff --git a/tools/disc_diagnose.py b/tools/disc_diagnose.py
 new file mode 100644
-index 00000000..3f9add97
+index 00000000..b3984108
 --- /dev/null
 +++ b/tools/disc_diagnose.py
-@@ -0,0 +1,241 @@
+@@ -0,0 +1,243 @@
 +"""What a picked disc file is, told in plain words, and the image behind a sidecar file.
 +
 +The setup accepts a dump by its digests (game.toml ``[prepare_disc] known_*``). When a file
@@ -6796,7 +8241,9 @@ index 00000000..3f9add97
 +                                f"Pick the disc file itself.")
 +    entry = entries[0]
 +    parts = [p for p in re.split(r"[\\/]", entry) if p]
-+    candidates = [Path(entry) if Path(entry).is_absolute() else path.parent / entry]
++    # another machine's folder (\\server\share) is never opened, only looked for beside the playlist
++    network = re.match(r"[\\/]{2}", entry) is not None
++    candidates = [] if network else [Path(entry) if Path(entry).is_absolute() else path.parent / entry]
 +    candidates += [path.parent.joinpath(*parts[-k:]) for k in range(len(parts) - 1, 0, -1)]
 +    for candidate in candidates:
 +        if candidate.is_file():
@@ -6974,8 +8421,24 @@ index 00000000..3f9add97
 +        return (f"This is {want}, but not a known good dump: a changed copy or a bad read. "
 +                f"{FULL_DUMP}")
 +    return f"This disc image isn't {want}, or it is damaged. {FULL_DUMP}"
+diff --git a/tools/extract_overlays.py b/tools/extract_overlays.py
+index 3558181f..00455977 100644
+--- a/tools/extract_overlays.py
++++ b/tools/extract_overlays.py
+@@ -85,7 +85,10 @@ def parse_cue(cue_path):
+         for line in f:
+             m = re.match(r'\s*FILE\s+"([^"]+)"\s+BINARY', line, re.IGNORECASE)
+             if m:
+-                bin_path = os.path.join(cue_dir, m.group(1))
++                name = m.group(1)
++                if re.match(r'[\\/]{2}', name):   # another machine's folder: looked for beside the cue
++                    name = re.split(r'[\\/]', name)[-1]
++                bin_path = os.path.join(cue_dir, name)
+             m = re.match(r'\s*TRACK\s+\d+\s+(MODE\d/(\d+))', line, re.IGNORECASE)
+             if m:
+                 is_raw = (int(m.group(2)) == SECTOR_RAW)
 diff --git a/tools/prepare_disc.py b/tools/prepare_disc.py
-index 92a321ca..5f7e962e 100644
+index 92a321ca..d71fb2cb 100644
 --- a/tools/prepare_disc.py
 +++ b/tools/prepare_disc.py
 @@ -11,7 +11,8 @@ Accepted inputs:
@@ -7047,7 +8510,16 @@ index 92a321ca..5f7e962e 100644
  def list_cue_bins(cue_path: Path) -> list[Path]:
      """Return every BINARY FILE referenced by a cue, in order."""
      text = cue_path.read_text(encoding="utf-8", errors="replace")
-@@ -283,15 +322,15 @@ def resolve_cue_bin(cue_path: Path) -> Path:
+@@ -266,6 +305,8 @@ def list_cue_bins(cue_path: Path) -> list[Path]:
+         raise SystemExit(f"no BINARY FILE in cue: {cue_path}")
+     out: list[Path] = []
+     for name in names:
++        if re.match(r"[\\/]{2}", name):  # another machine's folder: never opened, looked for beside the cue
++            name = re.split(r"[\\/]", name)[-1]
+         cand = Path(name)
+         if not cand.is_absolute():
+             cand = cue_path.parent / cand
+@@ -283,15 +324,15 @@ def resolve_cue_bin(cue_path: Path) -> Path:
  def stage_multitrack_cue(
      cue_src: Path, bins: list[Path], out_dir: Path, cue_name: str
  ) -> Path:
@@ -7066,7 +8538,7 @@ index 92a321ca..5f7e962e 100644
      cue_dest = out_dir / cue_name
      if cue_dest.resolve() != cue_src.resolve():
          # Rewrite FILE lines to basenames so the cue stays portable if the
-@@ -318,7 +357,9 @@ def detect_kind(path: Path, size: int) -> str:
+@@ -318,7 +359,9 @@ def detect_kind(path: Path, size: int) -> str:
      if suf == ".cue":
          return "cue"
      if suf == ".iso":
@@ -7077,7 +8549,7 @@ index 92a321ca..5f7e962e 100644
      # MotK-style 2448 before generic 2352 (some sizes divisible by both).
      if size % SRC_2448 == 0 and size > SRC_2448 and size % DST_SEC != 0:
          return "raw2448"
-@@ -518,6 +559,28 @@ def stage_from_chd(chd: Path, cfg: PrepareConfig, fw_root: Path) -> Path:
+@@ -518,6 +561,28 @@ def stage_from_chd(chd: Path, cfg: PrepareConfig, fw_root: Path) -> Path:
      return cue
  
  
@@ -7106,7 +8578,7 @@ index 92a321ca..5f7e962e 100644
  def matches_known(cfg: PrepareConfig, size: int, md5: str, sha1: str) -> bool:
      if not cfg.known:
          return False
-@@ -602,6 +665,11 @@ def main() -> int:
+@@ -602,6 +667,11 @@ def main() -> int:
          print(f"source not found: {src}", file=sys.stderr)
          return 1
  
@@ -7118,7 +8590,7 @@ index 92a321ca..5f7e962e 100644
      selected_image = src
      if src.suffix.lower() == ".chd":
          # The companion lookup and the receipt keep naming the CHD the player
-@@ -611,6 +679,12 @@ def main() -> int:
+@@ -611,6 +681,12 @@ def main() -> int:
          except ChdStageError as exc:
              print(str(exc), file=sys.stderr)
              return 1
@@ -7131,7 +8603,7 @@ index 92a321ca..5f7e962e 100644
      cue_src: Path | None = None
      cue_bins: list[Path] = []
      if src.suffix.lower() == ".cue":
-@@ -629,6 +703,10 @@ def main() -> int:
+@@ -629,6 +705,10 @@ def main() -> int:
          print(f"  game  {cfg.serial} boot={cfg.boot_exe}")
  
      kind = detect_kind(src, src_size)
@@ -7142,7 +8614,7 @@ index 92a321ca..5f7e962e 100644
  
      # Bind the selected CUE basename, not its first track's basename.
      try:
-@@ -725,8 +803,13 @@ def main() -> int:
+@@ -725,8 +805,13 @@ def main() -> int:
      bin_path = cfg.out_dir / cfg.bin_name
      if src.resolve() == bin_path.resolve() and kind == "bin2352":
          print(f"source already at {bin_path}")
@@ -8170,7 +9642,7 @@ index 00000000..58a24645
 +if __name__ == "__main__":
 +    unittest.main()
 diff --git a/tools/toolchain_pack.py b/tools/toolchain_pack.py
-index c2938cab..e8525a88 100644
+index c2938cab..2bf23e39 100644
 --- a/tools/toolchain_pack.py
 +++ b/tools/toolchain_pack.py
 @@ -8,6 +8,9 @@ Shared cache matches Retro / retcomm-toolchains install.sh:
@@ -8191,7 +9663,23 @@ index c2938cab..e8525a88 100644
  import subprocess
  import sys
  import tempfile
-@@ -133,10 +137,7 @@ def prune_old_toolchain_tags(keep_pack: Path, log=None) -> int:
+@@ -34,6 +38,15 @@ _ASSET = {
+     "macos-x64": "cmake-clang-v1-macos-universal.zip",
+ }
+ 
++# The pack is pinned to one release and checked by its SHA-256 before it is unpacked (the
++# setup host pins the same: host/psxrecomp_codegen_host.c TOOLCHAIN_PACK_TAG).
++PACK_TAG = "v1.0.14"
++_ASSET_SHA256 = {
++    "cmake-clang-v1-linux-x64.zip": "597c8d343a3cf02ba6f6b2ae7cf6fe2fef125dde8feff62a144e8dd3da3d484e",
++    "cmake-clang-v1-windows-x64.zip": "28da9742385e7ff875b3d9311e8ed89dbdc84f27b6ecba2bc0d0acc11f6d2b4d",
++    "cmake-clang-v1-macos-universal.zip": "9db2a9b6ede4162cb19850ee1a08d01147f3ea8bc9b2eefb3ffbdf8b20d389d7",
++}
++
+ 
+ def sys_platform_is_windows() -> bool:
+     return sys.platform == "win32"
+@@ -133,10 +146,7 @@ def prune_old_toolchain_tags(keep_pack: Path, log=None) -> int:
          if log:
              log(f"Removing old toolchain install: {child}")
          try:
@@ -8203,7 +9691,7 @@ index c2938cab..e8525a88 100644
              removed += 1
          except OSError as exc:
              if log:
-@@ -165,12 +166,7 @@ def heal_broken_toolchain_pointers(log=None) -> None:
+@@ -165,12 +175,7 @@ def heal_broken_toolchain_pointers(log=None) -> None:
          if log:
              log(f"Removing broken toolchain pointer: {latest}")
          try:
@@ -8217,7 +9705,7 @@ index c2938cab..e8525a88 100644
          except OSError as exc:
              if log:
                  log(f"Could not remove broken toolchain pointer: {exc}")
-@@ -211,13 +207,70 @@ def resolve_embedded_bin(project_root: Path) -> Optional[Path]:
+@@ -211,13 +216,70 @@ def resolve_embedded_bin(project_root: Path) -> Optional[Path]:
      return None
  
  
@@ -8291,7 +9779,7 @@ index c2938cab..e8525a88 100644
      return out
  
  
-@@ -241,6 +294,8 @@ def retcomm_data_homes() -> list[Path]:
+@@ -241,6 +303,8 @@ def retcomm_data_homes() -> list[Path]:
      env = (os.environ.get("RETCOMM_DATA_HOME") or "").strip()
      if env:
          homes.append(Path(env).expanduser())
@@ -8300,7 +9788,7 @@ index c2938cab..e8525a88 100644
      xdg = (os.environ.get("XDG_DATA_HOME") or "").strip()
      if xdg:
          homes.append(Path(xdg).expanduser() / "retcomm")
-@@ -269,6 +324,8 @@ def shared_cache_roots() -> list[Path]:
+@@ -269,6 +333,8 @@ def shared_cache_roots() -> list[Path]:
          roots.append(Path(cache).expanduser())
      for data in retcomm_data_homes():
          roots.append(data / "toolchains" / PACK_ID)
@@ -8309,7 +9797,7 @@ index c2938cab..e8525a88 100644
      # Legacy psxrecomp mirrors beside each retcomm root's parent share.
      for data in retcomm_data_homes():
          parent = data.parent  # …/share or LOCALAPPDATA
-@@ -397,6 +454,8 @@ def _best_pack_under(base: Path, min_version: str = "") -> Optional[Path]:
+@@ -397,6 +463,8 @@ def _best_pack_under(base: Path, min_version: str = "") -> Optional[Path]:
  
  def migrate_legacy_psxrecomp_cache(log=None) -> None:
      """Copy legacy psxrecomp cache into retcomm when retcomm has no usable pack."""
@@ -8318,7 +9806,7 @@ index c2938cab..e8525a88 100644
      retcomm = next((r for r in shared_cache_roots() if "retcomm" in r.parts), None)
      legacy = next((r for r in shared_cache_roots() if "psxrecomp" in r.parts), None)
      if retcomm is None or legacy is None or not legacy.is_dir():
-@@ -652,8 +711,121 @@ def _is_under(child: Path, parent: Path) -> bool:
+@@ -652,8 +720,121 @@ def _is_under(child: Path, parent: Path) -> bool:
          return c == p or c.startswith(p + sep)
  
  
@@ -8441,7 +9929,7 @@ index c2938cab..e8525a88 100644
  
      The C setup host unpacks cmake-clang-v1 *into* ``…/latest`` as a real
      directory. Do not delete that tree to create a self-pointer (WinError 3).
-@@ -670,15 +842,9 @@ def _set_latest_pointer(cache_root: Path, pack_root: Path) -> Path:
+@@ -670,15 +851,9 @@ def _set_latest_pointer(cache_root: Path, pack_root: Path) -> Path:
              unwrap_pack_root(latest)
          ) else root
  
@@ -8460,7 +9948,7 @@ index c2938cab..e8525a88 100644
      return latest
  
  
-@@ -782,8 +948,20 @@ def register_toolchain_user_env(pack_root: Path, log=None) -> Path:
+@@ -782,8 +957,20 @@ def register_toolchain_user_env(pack_root: Path, log=None) -> Path:
      root = unwrap_pack_root(pack_root)
      if not pack_root_looks_usable(root):
          raise RuntimeError(f"toolchain pack unusable for PATH register: {pack_root}")
@@ -8481,3 +9969,32 @@ index c2938cab..e8525a88 100644
      try:
          latest = _set_latest_pointer(cache_root, root)
      except OSError as exc:
+@@ -916,18 +1103,24 @@ def download_latest_pack(
+     asset = _ASSET.get(art)
+     if not asset:
+         raise RuntimeError(f"unknown toolchain artifact: {art}")
+-    token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN") or ""
+-    url = f"https://github.com/{repo}/releases/latest/download/{asset}"
++    url = f"https://github.com/{repo}/releases/download/{PACK_TAG}/{asset}"
+     if log:
+-        log(f"Downloading {asset} from {repo}...")
++        log(f"Downloading {asset} {PACK_TAG} from {repo}...")
+     with tempfile.TemporaryDirectory(prefix="psxrecomp-tc-") as tmp:
+         zpath = Path(tmp) / asset
+         try:
+-            download_url(url, zpath, token=token or None)
++            download_url(url, zpath)
+         except urllib.error.HTTPError as e:
+             raise RuntimeError(f"toolchain download failed ({e.code}): {url}") from e
+         except urllib.error.URLError as e:
+             raise RuntimeError(f"toolchain download failed: {e.reason}") from e
++        import hashlib
++        digest = hashlib.sha256()
++        with open(zpath, "rb") as f:
++            for chunk in iter(lambda: f.read(1 << 20), b""):
++                digest.update(chunk)
++        if digest.hexdigest() != _ASSET_SHA256.get(asset):
++            raise RuntimeError(f"the downloaded {asset} is not the {PACK_TAG} file; not installed")
+         # Tag fallback is "offline" — never install *into* latest/; latest is
+         # pointer-only (symlink/copy) matching retcomm-toolchains install.sh.
+         return install_from_zip(

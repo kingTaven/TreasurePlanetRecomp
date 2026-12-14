@@ -1,13 +1,9 @@
 /* tp_flycam.c - the developers' free camera (developer option "FlyCam").
- *
- * Click both sticks to fly the camera; both again to return to Jim; the right stick
- * alone (while flying) brings Jim to the camera. The game switches FlyCam only when the
- * pause menu closes (0x8006C660), with these calls, which we repeat from the frame hook
- * (inside the game's frame, registers saved and restored around them):
- *   enter: 0x80038D60(), then set game state 0x8005955C(3, 0, 0)
- *   exit:  0x80038E5C(), then set game state 0x8005955C(448, 0, 0)
- *   both:  0x8002CE34() - which also puts Jim back where FlyCam started, so the
- *          teleport writes his position after the whole exit sequence. */
+ * Both sticks: fly the camera, again to return to Jim; R3 alone while flying: Jim to the camera.
+ * The game switches FlyCam only when the pause menu closes (0x8006C660); the frame hook repeats
+ * its calls, registers saved around them: enter 0x80038D60() or exit 0x80038E5C(), the game state
+ * (3 or 448), then 0x8002CE34(), which also puts Jim back where FlyCam started, so the teleport
+ * writes his position after all of it. */
 #include "tp_flycam.h"
 #include "tp_game.h"
 #include "tp_guest.h"

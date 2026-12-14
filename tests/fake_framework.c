@@ -103,6 +103,38 @@ void psx_mod_set_world_scene_predicate(PSXModWorldScenePredicate p) { (void)p; }
 int psx_debug_display_aspect(int num, int den, int adaptive) { (void)num; (void)den; (void)adaptive; return 1; }
 
 void host_osd_push(const char *msg, int ms) { (void)msg; (void)ms; }
+
+/* the disc: its files as extracted next to the project (../../TPData/disc), skipped without them */
+int psx_mod_read_disc_file(const char *path, void *buffer, uint32_t capacity, uint32_t *size) {
+    char full[1100];
+    snprintf(full, sizeof full, "%s/../../TPData/disc/%s", tt_root, path);
+    if (size) *size = 0;
+    FILE *f = fopen(full, "rb");
+    if (!f) return 0;
+    fseek(f, 0, SEEK_END);
+    const long n = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    int ok = n > 0;
+    if (ok && buffer) ok = (uint32_t)n <= capacity && fread(buffer, 1, (size_t)n, f) == (size_t)n;
+    fclose(f);
+    if (ok && size) *size = (uint32_t)n;
+    return ok;
+}
+static uint32_t disp_w = 512u, disp_h = 240u;
+void fake_set_display(uint32_t w, uint32_t h) { disp_w = w; disp_h = h; }
+uint32_t psx_mod_display_width(void) { return disp_w; }
+uint32_t psx_mod_display_height(void) { return disp_h; }
+static const char *version = "0.1.4";
+void fake_set_version(const char *v) { version = v; }
+const char *psx_lobby_game_version(void) { return version; }
+static fake_tag tag;
+const fake_tag *fake_picture_tag(void) { return &tag; }
+void host_osd_set_picture_tag(const uint32_t *argb, int w, int h, int x, int y, int dw, int dh) {
+    tag.on = argb && w > 0 && h > 0;
+    tag.w = w; tag.h = h; tag.x = x; tag.y = y; tag.disp_w = dw; tag.disp_h = dh;
+    tag.first = tag.on ? argb[0] : 0u;
+    tag.sets++;
+}
 static char status[8192];
 void host_osd_set_status(const char *msg) { snprintf(status, sizeof status, "%s", msg ? msg : ""); }
 const char *fake_status(void) { return status; }

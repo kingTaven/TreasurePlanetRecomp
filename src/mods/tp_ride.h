@@ -1,13 +1,9 @@
-/* tp_ride.h - the character on the race vehicles (solar surfer, longboat).
- *
- * In a race the player is ONE model: board or boat, sail, and Jim, animated by raw
- * frame records. crash_ride.bin (tools/crash/crash_ride.py) holds one SET per rider
- * animation set: the character's triangles and colours for Jim's vertex block and his
- * position in every frame of every record. F11 in a race finds the rider by its shape
- * (a model plus 8+ raw-frame records), picks the set whose vertex count, anchors and
- * frame counts match, builds a copy of the model and records with Jim's block replaced
- * (ride arena) and points the rider at it. F11 again puts the originals back; a race
- * restart that puts the original model back gets the copy applied again. */
+/* tp_ride.h - the character on the race vehicles (solar surfer, longboat). In a race the player
+ * is ONE model (board or boat, sail and Jim) animated by raw frame records. crash_ride.bin
+ * (tools/crash/crash_ride.py) holds one set per rider animation set. F11 finds the rider by its
+ * shape (a model plus 8+ raw-frame records), picks the matching set, builds a copy with Jim's
+ * vertex block replaced (ride arena) and points the rider at it. F11 again puts the originals
+ * back; a race restart that puts the original model back gets the copy applied again. */
 #ifndef TP_RIDE_H
 #define TP_RIDE_H
 #include <stdint.h>
