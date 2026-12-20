@@ -20,7 +20,8 @@
     "done": [
       "{install}/build-release/.recomplauncher-build",
       "{install}/disc/Disney's Treasure Planet (USA).cue"
-    ]
+    ],
+    "keeps_copy": true
   },
   "start": {
     "program": ["TreasurePlanet_Recompiled.exe", "TreasurePlanet_Recompiled"],
@@ -37,6 +38,11 @@
       "id": "tp",
       "format": "ini",
       "file": [{ "path": "{install}/build-release/tp_settings.ini" }]
+    },
+    {
+      "id": "keys",
+      "format": "ini",
+      "file": [{ "path": "{install}/build-release/keybinds.ini" }]
     }
   ],
   "settings": [
@@ -174,13 +180,57 @@
     {
       "id": "controls",
       "label": "Player 1 plays with",
-      "help": "Controller: the first one plugged in. Keyboard: the keys from the game's own settings.",
+      "help": "Controller: the first one plugged in. Keyboard: the keys below.",
       "group": "Controls",
       "choices": [
         { "label": "Controller", "set": { "controller/p1_device": "\"auto\"" } },
         { "label": "Keyboard", "set": { "controller/p1_device": "\"keyboard\"" } }
       ],
       "defaults": { "controller/p1_device": "\"keyboard\"" }
+    },
+    {
+      "id": "keys",
+      "label": "Keyboard keys",
+      "help": "Player 1's keys. The arrow keys move both the D-pad and the left stick: change both to move with other keys. The mouse wheel can't be used.",
+      "group": "Controls",
+      "in": "keys",
+      "bindings": {
+        "separator": ", ",
+        "max": 2,
+        "names": {
+          "Shift": "Left Shift", "Ctrl": "Left Ctrl", "Alt": "Left Alt",
+          "Mouse Left": "Mouse1", "Mouse Middle": "Mouse2", "Mouse Right": "Mouse3", "Mouse 4": "Mouse4", "Mouse 5": "Mouse5"
+        },
+        "actions": [
+          { "label": "Up", "key": "player1/up" },
+          { "label": "Down", "key": "player1/down" },
+          { "label": "Left", "key": "player1/left" },
+          { "label": "Right", "key": "player1/right" },
+          { "label": "Cross", "key": "player1/cross" },
+          { "label": "Circle", "key": "player1/circle" },
+          { "label": "Square", "key": "player1/square" },
+          { "label": "Triangle", "key": "player1/triangle" },
+          { "label": "L1", "key": "player1/l1" },
+          { "label": "R1", "key": "player1/r1" },
+          { "label": "L2", "key": "player1/l2" },
+          { "label": "R2", "key": "player1/r2" },
+          { "label": "L3", "key": "player1/l3" },
+          { "label": "R3", "key": "player1/r3" },
+          { "label": "Start", "key": "player1/start" },
+          { "label": "Select", "key": "player1/select" },
+          { "label": "Left stick up", "key": "player1/ls_up" },
+          { "label": "Left stick down", "key": "player1/ls_down" },
+          { "label": "Left stick left", "key": "player1/ls_left" },
+          { "label": "Left stick right", "key": "player1/ls_right" }
+        ]
+      },
+      "defaults": {
+        "player1/up": "Up", "player1/down": "Down", "player1/left": "Left", "player1/right": "Right",
+        "player1/cross": "X", "player1/circle": "S", "player1/square": "Z", "player1/triangle": "A",
+        "player1/l1": "Q", "player1/r1": "W", "player1/l2": "E", "player1/r2": "R",
+        "player1/l3": "T", "player1/r3": "Y", "player1/start": "Return", "player1/select": "Right Shift",
+        "player1/ls_up": "Up", "player1/ls_down": "Down", "player1/ls_left": "Left", "player1/ls_right": "Right"
+      }
     }
   ],
   "saves": ["{install}/saves"],

@@ -94,7 +94,7 @@ index 17130b48..a7c5ff15 100644
  selector gains an **Adaptive** entry. The previously selected fixed aspect
  still determines the initial window shape. Once the game window exists,
 diff --git a/host/psxrecomp_codegen_host.c b/host/psxrecomp_codegen_host.c
-index a58ac230..b51fadb8 100644
+index a58ac230..bc2c6321 100644
 --- a/host/psxrecomp_codegen_host.c
 +++ b/host/psxrecomp_codegen_host.c
 @@ -3,6 +3,7 @@
@@ -1032,7 +1032,7 @@ index a58ac230..b51fadb8 100644
  }
  
  static int host_rebuild_game(const char* disc_path, char* out_exe_path,
-@@ -4393,6 +4667,359 @@ static void host_selfcheck_or_return(const PsxrecompCodegenHostConfig* cfg,
+@@ -4393,6 +4667,426 @@ static void host_selfcheck_or_return(const PsxrecompCodegenHostConfig* cfg,
      exit(missing ? 2 : 0);
  }
  
@@ -1221,6 +1221,71 @@ index a58ac230..b51fadb8 100644
 +    return NULL;
 +}
 +
++/* One `key = "value"` (or 'value') line of game.toml: the value, with a basic
++ * string's \\ and \" read back. Returns 1 when the line is that key. */
++static int prep_toml_string(const char* line, const char* key, char* out,
++                            size_t cap) {
++    const size_t n = strlen(key);
++    const char* s = line;
++    char q;
++    size_t j = 0;
++    while (*s == ' ' || *s == '\t') ++s;
++    if (strncmp(s, key, n) != 0)
++        return 0;
++    s += n;
++    while (*s == ' ' || *s == '\t') ++s;
++    if (*s++ != '=')
++        return 0;
++    while (*s == ' ' || *s == '\t') ++s;
++    q = *s++;
++    if (q != '"' && q != '\'')
++        return 0;
++    for (; *s && *s != q && j + 1 < cap; ++s) {
++        if (q == '"' && *s == '\\' && (s[1] == '\\' || s[1] == '"'))
++            ++s;
++        out[j++] = *s;
++    }
++    out[j] = '\0';
++    return *s == q;
++}
++
++/* The copy of the disc the last setup kept in the game folder ([prepare_disc]
++ * out_dir and cue_name in game.toml: disc/<name>.cue in a release), when it is
++ * there. Generate takes it as its own input (prepare_disc.py keeps a file that
++ * is already in place), and checks it against the known dumps as it would the
++ * player's file. RecompLauncher's keeps_copy runs --prepare without --disc
++ * after an update: the update drops the generated code (codegen_setup's
++ * version check), and this copy rebuilds it, so a player who moved or deleted
++ * their own file is not asked for it again (2026-12-19). */
++static int prep_kept_disc(char* out, size_t cap) {
++    char line[1200], dir[512], cue[512], folder[1100];
++    int in_section = 0;
++    FILE* f = fopen(g_game_toml, "r");
++    if (!f)
++        return 0;
++    dir[0] = cue[0] = '\0';
++    while (fgets(line, sizeof(line), f)) {
++        const char* s = line;
++        while (*s == ' ' || *s == '\t') ++s;
++        if (*s == '[') {
++            in_section = strncmp(s, "[prepare_disc]", 14) == 0;
++            continue;
++        }
++        if (in_section && !prep_toml_string(s, "out_dir", dir, sizeof(dir)))
++            prep_toml_string(s, "cue_name", cue, sizeof(cue));
++    }
++    fclose(f);
++    if (!dir[0] || !cue[0] || strstr(dir, "..") || strpbrk(cue, "/\\"))
++        return 0;
++    if (join_path(folder, sizeof(folder), g_project_root, dir) &&
++        join_path(out, cap, folder, cue) && path_is_file(out))
++        return 1;
++    /* Not there: leave no path behind, or the caller reads it as the player's
++     * and says "not there any more" (exit 3) instead of asking (exit 2). */
++    out[0] = '\0';
++    return 0;
++}
++
 +static int host_prepare_main(const PsxrecompCodegenHostConfig* cfg, int argc,
 +                             char** argv) {
 +    HostPrepProgress st;
@@ -1302,6 +1367,8 @@ index a58ac230..b51fadb8 100644
 +    }
 +    if (!host_preflight_project_root(err, sizeof(err)))
 +        return prep_fail(1, err);
++    if (need_generate && !disc[0] && prep_kept_disc(disc, sizeof(disc)))
++        prep_print(0.01f, "Using the copy of the disc kept by the last setup");
 +    if (need_generate && !disc[0])
 +        return prep_fail(2, "No disc image was given (--disc=<your .cue>).");
 +    if (disc[0] && !path_is_file(disc)) {
@@ -1392,7 +1459,7 @@ index a58ac230..b51fadb8 100644
  /* Setup-host zip-root exe → build-release product (bios/mods/assets/settings). */
  void psxrecomp_codegen_host_forward_if_built(
      const PsxrecompCodegenHostConfig* cfg, int argc, char** argv) {
-@@ -4405,6 +5032,7 @@ void psxrecomp_codegen_host_forward_if_built(
+@@ -4405,6 +5099,7 @@ void psxrecomp_codegen_host_forward_if_built(
      return;
  #else
      char self[1100];
@@ -1400,7 +1467,7 @@ index a58ac230..b51fadb8 100644
      const char* no_fwd;
      const char* force_env;
      const char* force;
-@@ -4464,7 +5092,10 @@ void psxrecomp_codegen_host_forward_if_built(
+@@ -4464,7 +5159,10 @@ void psxrecomp_codegen_host_forward_if_built(
              int has_launcher = 0;
              for (i = 1; i < argc && argv && argv[i]; ++i) {
                  int n;
@@ -1412,7 +1479,7 @@ index a58ac230..b51fadb8 100644
                      has_launcher = 1;
                  n = snprintf(cmd + pos, sizeof(cmd) - pos, " \"%s\"", argv[i]);
                  if (n <= 0 || (size_t)n >= sizeof(cmd) - pos)
-@@ -4483,6 +5114,17 @@ void psxrecomp_codegen_host_forward_if_built(
+@@ -4483,6 +5181,17 @@ void psxrecomp_codegen_host_forward_if_built(
              return;
          }
          CloseHandle(pi.hThread);
@@ -1430,7 +1497,7 @@ index a58ac230..b51fadb8 100644
          CloseHandle(pi.hProcess);
          ExitProcess(0);
      }
-@@ -4493,7 +5135,8 @@ void psxrecomp_codegen_host_forward_if_built(
+@@ -4493,7 +5202,8 @@ void psxrecomp_codegen_host_forward_if_built(
          int narg = (argc > 0) ? argc : 1;
          int has_launcher = 0;
          for (i = 1; i < argc && argv && argv[i]; ++i) {
@@ -1440,7 +1507,7 @@ index a58ac230..b51fadb8 100644
                  has_launcher = 1;
                  break;
              }
-@@ -4626,6 +5269,9 @@ void psxrecomp_codegen_host_apply(RecompLauncherCGameInfo* gi,
+@@ -4626,6 +5336,9 @@ void psxrecomp_codegen_host_apply(RecompLauncherCGameInfo* gi,
          }
          return;
      }
@@ -8945,6 +9012,37 @@ index 00000000..12eaf728
 +            offset += len(packed)
 +        f.seek(psar)
 +        f.write(bytes(iso) + bytes(table))
+diff --git a/tools/release_stage.py b/tools/release_stage.py
+index 1a6bc2d0..7aac1483 100644
+--- a/tools/release_stage.py
++++ b/tools/release_stage.py
+@@ -654,10 +654,23 @@ def stage_toolchain(stage, recomp_dir, recomp_tools, recomp_include, dl_cache,
+         # python-build-standalone: one `python/` top-level directory.
+         _extract_tar_top_level(py_archive, toolchain, 'python')
+ 
++    # tcc is the tier for a PC with no compiler; with the setup's compiler pack
++    # (compiler.txt) the runtime compiles with that instead, and Linux stages no
++    # tcc at all. So a tcc that can't be fetched leaves the rest of the toolchain
++    # standing: it used to take the whole stage with it, and every overlay stayed
++    # interpreted until the next rebuild (savannah answered 504 four times in a
++    # row in one install test, 2026-12-13). A digest that doesn't match is left
++    # out the same way: nothing unverified is ever unpacked.
++    tcc_archive = None
+     if pins['tcc_url']:
+-        tcc_archive = get_pinned_archive(
+-            pins['tcc_url'], pins['tcc_sha256'],
+-            os.path.join(dl_cache, _url_basename(pins['tcc_url'])), log=log)
++        try:
++            tcc_archive = get_pinned_archive(
++                pins['tcc_url'], pins['tcc_sha256'],
++                os.path.join(dl_cache, _url_basename(pins['tcc_url'])), log=log)
++        except StageError as e:
++            log('release_stage: tcc not staged (%s); overlays compile with the '
++                'compiler pack, or stay interpreted on a PC without one' % e)
++    if tcc_archive:
+         tcc_tmp = os.path.join(dl_cache, 'tcc_extract')
+         if os.path.isdir(tcc_tmp):
+             shutil.rmtree(tcc_tmp)
 diff --git a/tools/sdk_progress.py b/tools/sdk_progress.py
 index ef19930b..8586accb 100644
 --- a/tools/sdk_progress.py
