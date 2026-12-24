@@ -100,7 +100,7 @@ int32_t psx_mod_widescreen_x_margin(void) { return margin; }
 int psx_mod_option_value(const char *p, const char *f, const char *o, char *out, uint32_t n) { (void)p; (void)f; (void)o; if (n) out[0] = 0; return 0; }
 int psx_mod_set_fixed_display_aspect(uint32_t a, uint32_t b) { (void)a; (void)b; return 1; }
 void psx_mod_set_world_scene_predicate(PSXModWorldScenePredicate p) { (void)p; }
-int psx_debug_display_aspect(int num, int den, int adaptive) { (void)num; (void)den; (void)adaptive; return 1; }
+int psx_debug_display_aspect(int num, int den, int adaptive) { (void)adaptive; margin = num * 3 > den * 4 ? 85 : 0; return 1; }   /* a 512-wide picture */
 
 void host_osd_push(const char *msg, int ms) { (void)msg; (void)ms; }
 

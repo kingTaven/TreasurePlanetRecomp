@@ -1,8 +1,57 @@
+diff --git a/docs/MOD_PACKAGES.md b/docs/MOD_PACKAGES.md
+index 655f39cf..185f7eea 100644
+--- a/docs/MOD_PACKAGES.md
++++ b/docs/MOD_PACKAGES.md
+@@ -24,6 +24,8 @@ Two catalog roots sit beside the executable, split by who owns the files:
+   installed/   launcher-owned — .psxmod archives installed through the Mods
+                manager. No build ever touches this tree.
+   state.toml   user selection state (enabled features, option values).
++<exe>/mods.ini the on/off switches once more, flat, for an outside launcher
++               ("State and migration").
+ ```
+ 
+ Both roots use the same `<package-id>/<version>/manifest.toml` layout and are
+@@ -35,8 +37,8 @@ A bundled package is not removable from the Mods page: deleting build output
+ would succeed and then be undone by the next build. Remove it from the title's
+ `mods/preloaded/packages` instead.
+ 
+-Only `bundled/` ships in a release. `installed/` and `state.toml` are the local
+-machine's and are excluded by every packager.
++Only `bundled/` ships in a release. `installed/`, `state.toml` and `mods.ini`
++are the local machine's and stay out of every package.
+ 
+ **Migration.** A pre-split install has one `mods/packages/` tree holding both.
+ The first scan moves each package the current build did not also stage into
+@@ -493,6 +495,16 @@ Feature disc overlays require an exact `disc_sha256` on every target entry.
+ 
+ ## State and migration
+ 
++A launcher that edits settings files line by line can't reach `state.toml`'s
++arrays of tables, so the on/off switches also stand in `mods.ini` beside the
++program: a section a package, `feature = on` or `off` a line, a `[last start]`
++section with what was on when both files were last written. It is read after
++`state.toml` at every start, and both are written at every commit. A line that
++differs from `[last start]` was changed since and counts; where none does,
++`state.toml` has the newer word. So the last change wins, whichever file it
++was made in (`ModPackageManager::apply_switches`, `switches_text`). Options
++stay in `state.toml` alone.
++
+ `mods/state.toml` format 2 stores selected package versions separately from
+ per-feature enabled states and values:
+ 
 diff --git a/docs/TCP_COMMANDS.md b/docs/TCP_COMMANDS.md
-index d48e2174..f6099a22 100644
+index d48e2174..2a932d1f 100644
 --- a/docs/TCP_COMMANDS.md
 +++ b/docs/TCP_COMMANDS.md
-@@ -303,9 +303,9 @@ The TCP server is the canonical instrumentation surface. Rule 3 in `CLAUDE.md` i
+@@ -66,6 +66,7 @@ Columns: **N** = native, **D** = DuckStation oracle.
+ | `unwatch` | ✓ | ✓ | `addr` | Remove memory watchpoint |
+ | `set_input` | ✓ | ✓ | `buttons`, optional `frames`, optional `lx`, `ly`, `rx`, `ry` | Override pad1 buttons and optional analog axes (PS1 inverted bitmask, 0 = pressed; axes 0-255). Holds until `clear_input` on both backends; pass `frames=N` (beetle) to auto-release after N frames |
+ | `clear_input` | ✓ | ✓ | — | Remove input and analog axis overrides |
++| `virtual_pad` | ✓ |   | optional `lx`, `ly`, `rx`, `ry`, `l2`, `r2` (SDL units, -32768..32767, up is negative), `buttons` (hex, a bit each in SDL's gamepad order) | What the test controller holds, until the next call. It exists when the game was started with `PSX_VIRTUAL_PAD=1`, and is read like a player's own: dead zone, `stick_reach` and `input.ini` apply, unlike `set_input`. The window may need `SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS=1` |
+ | `turbo` | ✓ |   | `enabled` | Enable/disable TCP-controlled frontend turbo for fast-forward validation |
+ | `turbo_state` | ✓ |   | — | Query TCP-controlled turbo state |
+ | `pause` | ✓ |   | — | **REMOVED** — still registered, but always returns an error. Query a ring buffer (`fn_entry_tail`, `wtrace_dump`, `gpu_frame_dump`) instead of synthesizing a snapshot |
+@@ -303,9 +304,9 @@ The TCP server is the canonical instrumentation surface. Rule 3 in `CLAUDE.md` i
  
  ## Complete command index (generated)
  
@@ -14,7 +63,7 @@ index d48e2174..f6099a22 100644
  
  Regenerate with `python tools/gen_tcp_commands.py`; `--check` fails if this block has drifted from the code.
  
-@@ -338,6 +338,7 @@ Regenerate with `python tools/gen_tcp_commands.py`; `--check` fails if this bloc
+@@ -338,6 +339,7 @@ Regenerate with `python tools/gen_tcp_commands.py`; `--check` fails if this bloc
  | `card_txn_dump` | ✓ |  |  |
  | `cd_overwrite` | ✓ |  |  |
  | `cd_read_log` | ✓ |  |  |
@@ -22,7 +71,7 @@ index d48e2174..f6099a22 100644
  | `cdc_volume` |  | ✓ |  |
  | `cdrom_bursts` | ✓ |  |  |
  | `cdrom_cmd_dump` |  | ✓ |  |
-@@ -374,12 +375,14 @@ Regenerate with `python tools/gen_tcp_commands.py`; `--check` fails if this bloc
+@@ -374,12 +376,14 @@ Regenerate with `python tools/gen_tcp_commands.py`; `--check` fails if this bloc
  | `dirty_insn_dump_file` | ✓ |  |  |
  | `dirty_insn_gate` | ✓ |  |  |
  | `dirty_insn_log` | ✓ |  |  |
@@ -38,7 +87,7 @@ index d48e2174..f6099a22 100644
  | `display_ring_aux` | ✓ |  |  |
  | `display_ring_get` | ✓ |  |  |
  | `display_ring_stats` | ✓ |  |  |
-@@ -443,6 +446,7 @@ Regenerate with `python tools/gen_tcp_commands.py`; `--check` fails if this bloc
+@@ -443,6 +447,7 @@ Regenerate with `python tools/gen_tcp_commands.py`; `--check` fails if this bloc
  | `gte_latch_dump` | ✓ |  |  |
  | `gte_ring_dump` | ✓ |  |  |
  | `gte_state` | ✓ |  |  |
@@ -46,7 +95,7 @@ index d48e2174..f6099a22 100644
  | `history` | ✓ | ✓ | ✓ |
  | `hle_dump` | ✓ |  | ✓ |
  | `idle_skip` | ✓ |  |  |
-@@ -501,6 +505,7 @@ Regenerate with `python tools/gen_tcp_commands.py`; `--check` fails if this bloc
+@@ -501,6 +506,7 @@ Regenerate with `python tools/gen_tcp_commands.py`; `--check` fails if this bloc
  | `pgxp` | ✓ |  |  |
  | `phase_hot` | ✓ |  |  |
  | `phase_profile` | ✓ |  |  |
@@ -93,6 +142,39 @@ index 17130b48..a7c5ff15 100644
  When `adaptive_view` is enabled by the game, the launcher's **Aspect ratio**
  selector gains an **Adaptive** entry. The previously selected fixed aspect
  still determines the initial window shape. Once the game window exists,
+diff --git a/docs/config_schema.md b/docs/config_schema.md
+index 4fa6f861..473f8088 100644
+--- a/docs/config_schema.md
++++ b/docs/config_schema.md
+@@ -355,6 +355,28 @@ controller    = "digital"       # "digital" or "dualshock"
+ memcard_dir   = "."             # memcard files location, relative to project root
+ ```
+ 
++### Sticks
++
++```toml
++[controller]
++anti_deadzone = 0      # 0..32767: the least a push reads once it leaves the dead zone
++stick_reach   = 125    # percent, 100..200; 0 or absent = the stick's circle as it is
++dpad_keys_move_stick = false   # default true
++```
++
++A modern stick stops at a circle: pushed all the way into a corner, each axis
++reads 71 percent. The PlayStation's own pad reads close to full there, and games
++count on it (one that runs only when an axis is over 78 percent walks in every
++corner). With `stick_reach` the longer axis reads that many percent of the push,
++full travel at most, and the other axis follows it: the direction stays exact and
++a push counts the same in every direction. 125 is about the original pad.
++
++The keyboard also plays on a controller's seat, and the arrow keys are bound to
++the D-pad and the left stick. On an analog pad they then do both at once, which
++no pad can, and a game may answer the two differently (a D-pad starts to aim
++slowly, a stick at full tilt at full speed). `dpad_keys_move_stick = false` makes
++such a key the D-pad alone. Leave it on for a game that reads only the sticks.
++
+ ### Opt-in warm CD routes
+ 
+ Per-game read acceleration is disabled unless the game explicitly declares
 diff --git a/host/psxrecomp_codegen_host.c b/host/psxrecomp_codegen_host.c
 index a58ac230..bc2c6321 100644
 --- a/host/psxrecomp_codegen_host.c
@@ -1918,7 +2000,7 @@ index 24e0e692..f438b562 100644
      // tangent is the geometric counterpart of widening the horizontal
      // projection; adding screen pixels directly to 12-bit angle units is not.
 diff --git a/recompiler/src/config_loader.cpp b/recompiler/src/config_loader.cpp
-index b4ee4147..b6ce405d 100644
+index b4ee4147..64b94e6e 100644
 --- a/recompiler/src/config_loader.cpp
 +++ b/recompiler/src/config_loader.cpp
 @@ -118,6 +118,21 @@ uint32_t overlay_codegen_config_hash(const GameConfig& c) {
@@ -1969,7 +2051,24 @@ index b4ee4147..b6ce405d 100644
          if (video.contains("geometry_correction")) {
              rt.video_geometry_correction =
                  toml::find<bool>(video, "geometry_correction");
-@@ -1241,14 +1268,19 @@ GameConfig load_game_config(const fs::path& config_path_in) {
+@@ -814,6 +841,16 @@ static RuntimeConfig parse_runtime_block(const toml::value& cfg, const fs::path&
+             rt.anti_deadzone = static_cast<int>(n);
+             rt.has_anti_deadzone = true;
+         }
++        if (ct.contains("stick_reach")) {
++            const auto n = toml::find<int64_t>(ct, "stick_reach");
++            if (n != 0 && (n < 100 || n > 200))
++                throw std::runtime_error(fmt::format(
++                    "[controller] stick_reach must be 0 or 100..200, got {}", n));
++            rt.stick_reach = static_cast<int>(n);
++            rt.has_stick_reach = true;
++        }
++        if (ct.contains("dpad_keys_move_stick"))
++            rt.dpad_keys_move_stick = toml::find<bool>(ct, "dpad_keys_move_stick");
+     }
+ 
+     return rt;
+@@ -1241,14 +1278,19 @@ GameConfig load_game_config(const fs::path& config_path_in) {
                     ? auto_hdr.stack_base
                     : 0x801FFFF0u);
  
@@ -1991,7 +2090,7 @@ index b4ee4147..b6ce405d 100644
      }
      /* Per-disc serials, parallel to `discs`. Absent => no per-disc gate. */
      std::vector<std::string> disc_serials;
-@@ -1718,6 +1750,7 @@ GameConfig load_game_config(const fs::path& config_path_in) {
+@@ -1718,6 +1760,7 @@ GameConfig load_game_config(const fs::path& config_path_in) {
      std::vector<uint32_t> ws_cull_nclip_exact_sites;
      std::vector<uint32_t> ws_cull_branch_keep_sites;
      std::vector<WidescreenCullKeepSite> ws_cull_keep_sites;
@@ -1999,7 +2098,7 @@ index b4ee4147..b6ce405d 100644
      std::vector<WidescreenAngleSite> ws_cull_angle_sites;
      WidescreenAspectConeConfig ws_aspect_cone;
      int ws_cull_guard_pixels = 0;
-@@ -1784,6 +1817,59 @@ GameConfig load_game_config(const fs::path& config_path_in) {
+@@ -1784,6 +1827,59 @@ GameConfig load_game_config(const fs::path& config_path_in) {
                      ws_cull_keep_sites.push_back(site);
                  }
              }
@@ -2059,7 +2158,7 @@ index b4ee4147..b6ce405d 100644
              if (cull.contains("angle")) {
                  std::set<uint32_t> seen;
                  for (const auto& item :
-@@ -2118,7 +2204,7 @@ GameConfig load_game_config(const fs::path& config_path_in) {
+@@ -2118,7 +2214,7 @@ GameConfig load_game_config(const fs::path& config_path_in) {
          }
      }
  
@@ -2068,7 +2167,7 @@ index b4ee4147..b6ce405d 100644
          /*config_path*/      config_path,
          /*project_root*/     root,
          /*name*/             name,
-@@ -2234,6 +2320,8 @@ GameConfig load_game_config(const fs::path& config_path_in) {
+@@ -2234,6 +2330,8 @@ GameConfig load_game_config(const fs::path& config_path_in) {
          /*ws_bg2d_init_func*/     ws_bg2d_init_func,
          /*ws_bg2d_packet_cap*/    ws_bg2d_packet_cap,
      };
@@ -2077,7 +2176,7 @@ index b4ee4147..b6ce405d 100644
  }
  
  // ---- GameOptions (game_options.toml) — the game's own native settings ----
-@@ -2279,6 +2367,34 @@ static bool valid_user_audio_freq(int n) {
+@@ -2279,6 +2377,34 @@ static bool valid_user_audio_freq(int n) {
      return n == 32040 || n == 32000 || n == 44100 || n == 48000;
  }
  
@@ -2112,7 +2211,7 @@ index b4ee4147..b6ce405d 100644
  UserSettings load_user_settings(const fs::path& path) {
      UserSettings s;
      std::error_code ec;
-@@ -2524,15 +2640,15 @@ UserSettings load_user_settings(const fs::path& path) {
+@@ -2524,15 +2650,15 @@ UserSettings load_user_settings(const fs::path& path) {
          const toml::value& m = toml::find(doc, "memcard");
          if (m.contains("dir")) try_get([&]{
              const auto p = toml::find<std::string>(m, "dir");
@@ -2131,7 +2230,7 @@ index b4ee4147..b6ce405d 100644
          });
          if (m.contains("enable1")) try_get([&]{
              s.memcard1_enabled = toml::find<bool>(m, "enable1"); s.has_memcard1_enabled = true;
-@@ -2639,13 +2755,44 @@ UserSettings load_user_settings(const fs::path& path) {
+@@ -2639,13 +2765,44 @@ UserSettings load_user_settings(const fs::path& path) {
      return s;
  }
  
@@ -2178,7 +2277,7 @@ index b4ee4147..b6ce405d 100644
  
      // TOML strings use forward slashes so backslash escaping is never an issue.
      auto fwd = [](const fs::path& p) {
-@@ -2761,11 +2908,11 @@ bool save_user_settings(const fs::path& path, const UserSettings& s) {
+@@ -2761,11 +2918,11 @@ bool save_user_settings(const fs::path& path, const UserSettings& s) {
          s.has_memcard1_enabled || s.has_memcard2_enabled) {
          f << "\n[memcard]\n";
          if (s.has_memcard_dir)
@@ -2193,7 +2292,7 @@ index b4ee4147..b6ce405d 100644
          if (s.has_memcard1_enabled)
              f << "enable1 = " << (s.memcard1_enabled ? "true" : "false") << "\n";
          if (s.has_memcard2_enabled)
-@@ -2826,7 +2973,7 @@ bool save_user_settings(const fs::path& path, const UserSettings& s) {
+@@ -2826,7 +2983,7 @@ bool save_user_settings(const fs::path& path, const UserSettings& s) {
              f << "extra_late = " << s.parappa_timing_extra_late << "\n";
      }
  
@@ -2202,7 +2301,7 @@ index b4ee4147..b6ce405d 100644
  }
  
  bool upsert_game_toml_controller_bool(const std::filesystem::path& path,
-@@ -2921,10 +3068,7 @@ bool upsert_game_toml_controller_bool(const std::filesystem::path& path,
+@@ -2921,10 +3078,7 @@ bool upsert_game_toml_controller_bool(const std::filesystem::path& path,
          text = out.str();
      }
  
@@ -2215,7 +2314,7 @@ index b4ee4147..b6ce405d 100644
  
  } // namespace PSXRecompV4
 diff --git a/recompiler/src/config_loader.h b/recompiler/src/config_loader.h
-index 4dbde78b..af3827f3 100644
+index 4dbde78b..9121e7a0 100644
 --- a/recompiler/src/config_loader.h
 +++ b/recompiler/src/config_loader.h
 @@ -99,6 +99,49 @@ struct WidescreenCullKeepSite {
@@ -2295,7 +2394,23 @@ index 4dbde78b..af3827f3 100644
      // low_latency_input: re-sample the pad after the wall-clock pacer (just
      // before present) so the next CPU frame reads near-fresh input instead of
      // input ~one frame stale. Default on. vsync: present/swap mode —
-@@ -1170,6 +1226,9 @@ struct GameConfig {
+@@ -634,6 +690,15 @@ struct RuntimeConfig {
+     // to compensate a title's own internal stick deadzone. Absent => 0.
+     bool                  has_anti_deadzone = false;
+     int                   anti_deadzone     = 0;
++    // stick_reach: how far a push reads on the pad's longer axis, in percent
++    // (psx_stick.h). 0 or absent: a modern stick's circle as it is, 71 percent
++    // an axis in a corner. 100 to 200: every direction reads alike and a corner
++    // full travel on both axes; 125 is about the PlayStation's own pad.
++    bool                  has_stick_reach   = false;
++    int                   stick_reach       = 0;
++    // dpad_keys_move_stick: on a controller's seat a key bound to the D-pad and
++    // a stick (the arrows, by default) does both. false: the D-pad alone.
++    bool                  dpad_keys_move_stick = true;
+ 
+ };
+ 
+@@ -1170,6 +1235,9 @@ struct GameConfig {
      //   reveal pixels once before the new stage background is submitted.
      uint32_t ws_bg2d_init_func    = 0;
      uint32_t ws_bg2d_packet_cap       = 1000;
@@ -2305,7 +2420,7 @@ index 4dbde78b..af3827f3 100644
  };
  
  // UserSettings — the launcher-written, user-editable override layer.
-@@ -1370,9 +1429,22 @@ GameOptions load_game_options(const std::filesystem::path& path);
+@@ -1370,9 +1438,22 @@ GameOptions load_game_options(const std::filesystem::path& path);
  // never throws.
  UserSettings load_user_settings(const std::filesystem::path& path);
  
@@ -2645,10 +2760,38 @@ index f88df7df..fd08887b 100644
      angle_config.ws_cull_angle_sites.push_back(
          {0x80010000u, 0x24020155u});
 diff --git a/runtime/CMakeLists.txt b/runtime/CMakeLists.txt
-index 08f00e64..ae5f7f49 100644
+index 08f00e64..8aba5cc8 100644
 --- a/runtime/CMakeLists.txt
 +++ b/runtime/CMakeLists.txt
-@@ -196,6 +196,13 @@ if(BUILD_TESTING)
+@@ -168,6 +168,27 @@ if(BUILD_TESTING)
+     target_link_libraries(keyboard_pad_chord_test PRIVATE ${PSX_SDL_LIBRARIES})
+     add_test(NAME keyboard_pad_chord_test COMMAND keyboard_pad_chord_test)
+ 
++    # input.ini: the button words, the shared and the per-controller sections, and presses on SDL3's
++    # virtual controllers (Xbox, Nintendo, DualSense) coming out as the right PlayStation buttons.
++    add_executable(padmap_test
++        tests/test_padmap.cpp
++        src/psx_padmap.cpp)
++    target_include_directories(padmap_test PRIVATE
++        include ${PSX_SDL_INCLUDE_DIRS})
++    target_compile_definitions(padmap_test PRIVATE
++        SDL_MAIN_HANDLED
++        $<$<BOOL:${PSX_SDL3}>:PSX_SDL3=1>)
++    target_link_libraries(padmap_test PRIVATE ${PSX_SDL_LIBRARIES})
++    add_test(NAME padmap_test COMMAND padmap_test)
++
++    # A stick's push as the pad's two bytes: the plain circle, and [controller] stick_reach.
++    add_executable(stick_test tests/test_stick.c src/psx_stick.c)
++    target_include_directories(stick_test PRIVATE include)
++    if(NOT WIN32)
++        target_link_libraries(stick_test PRIVATE m)
++    endif()
++    add_test(NAME stick_test COMMAND stick_test)
++
+     # Generic external replacement-pack core. The renderer integration is a
+     # separate consumer; this target pins pack discovery, deterministic keying,
+     # VRAM residency, portable tracking state, and bounded asynchronous decode.
+@@ -196,6 +217,13 @@ if(BUILD_TESTING)
      add_test(NAME sio_dualshock_rumble_test COMMAND sio_dualshock_rumble_test)
      set_tests_properties(sio_dualshock_rumble_test PROPERTIES DISABLED TRUE)
  
@@ -2662,7 +2805,7 @@ index 08f00e64..ae5f7f49 100644
      add_executable(gte_register_access_test
          tests/test_gte_register_access.cpp
          src/gte.cpp
-@@ -372,6 +379,23 @@ if(BUILD_TESTING)
+@@ -372,6 +400,23 @@ if(BUILD_TESTING)
      target_link_libraries(disc_path_resolve_test PRIVATE chdr-static)
      add_test(NAME disc_path_resolve_test COMMAND disc_path_resolve_test)
  
@@ -2686,7 +2829,7 @@ index 08f00e64..ae5f7f49 100644
      # Both BIOS filename conventions (bare vs region-qualified) resolve, in
      # both directions, so a config and a dump folder may disagree.
      add_executable(bios_rom_alias_test tests/test_bios_rom_alias.cpp)
-@@ -472,6 +496,17 @@ if(BUILD_TESTING)
+@@ -472,6 +517,17 @@ if(BUILD_TESTING)
          target_include_directories(autocompile_degraded_test PRIVATE include)
          add_test(NAME autocompile_degraded_test
                   COMMAND autocompile_degraded_test)
@@ -2704,7 +2847,7 @@ index 08f00e64..ae5f7f49 100644
      endif()
  
      # ---- previously-unregistered standalone tests -------------------------
-@@ -703,6 +738,10 @@ if(BUILD_TESTING)
+@@ -703,6 +759,10 @@ if(BUILD_TESTING)
          add_test(NAME present_skip_cadence_guard_test
                   COMMAND ${Python3_EXECUTABLE}
                           ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_present_skip_cadence_guard.py)
@@ -2715,7 +2858,7 @@ index 08f00e64..ae5f7f49 100644
          add_test(NAME mod_bezel_test
                   COMMAND ${Python3_EXECUTABLE}
                           ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_mod_bezel.py)
-@@ -778,6 +817,33 @@ if(BUILD_TESTING)
+@@ -778,6 +838,38 @@ if(BUILD_TESTING)
               WORKING_DIRECTORY
                   ${CMAKE_CURRENT_BINARY_DIR}/sio_card_protocol_scratch)
  
@@ -2729,6 +2872,11 @@ index 08f00e64..ae5f7f49 100644
 +    add_test(NAME memcard_writes_test COMMAND memcard_writes_test
 +             WORKING_DIRECTORY
 +                 ${CMAKE_CURRENT_BINARY_DIR}/memcard_writes_scratch)
++
++    # What a player reads when a save state can't be loaded (savestate_refusal.h).
++    add_executable(savestate_refusal_test tests/test_savestate_refusal.c)
++    target_include_directories(savestate_refusal_test PRIVATE include)
++    add_test(NAME savestate_refusal_test COMMAND savestate_refusal_test)
 +
 +    # Settings files are replaced whole or not at all (psx_atomic_file.h): never emptied by a crash mid-write.
 +    add_executable(atomic_file_test tests/test_atomic_file.c)
@@ -2781,6 +2929,22 @@ index 2c6b8a87..1244ffef 100644
  /* Terminal stop for deliberate fatal sites (unhandled MMIO access,
   * trap_crash, fail-fast unknown dispatch). Writes the structured crash
   * report AND a full freeze-style ring dump, then:
+diff --git a/runtime/include/debug_server.h b/runtime/include/debug_server.h
+index c4b512f5..f3fed5e9 100644
+--- a/runtime/include/debug_server.h
++++ b/runtime/include/debug_server.h
+@@ -200,6 +200,11 @@ int debug_server_get_input_override(void);
+  * 0 when the injection is buttons-only. */
+ int debug_server_get_axis_override(unsigned char st[4]);
+ 
++/* The virtual_pad command's controller (attached by main.cpp under PSX_VIRTUAL_PAD=1): what it holds now, sticks and
++ * triggers in SDL's units, buttons a bit each. Returns 0 when there is none. */
++void debug_server_virtual_pad_attached(void);
++int debug_server_get_virtual_pad(int16_t axes[6], uint32_t *buttons);
++
+ /* TCP-controlled turbo mode. When enabled the frontend skips presentation and
+  * wall-clock pacing at vblank, matching the keyboard TAB turbo path. */
+ int debug_server_turbo_enabled(void);
 diff --git a/runtime/include/disc_path.h b/runtime/include/disc_path.h
 index 6b141842..d0149927 100644
 --- a/runtime/include/disc_path.h
@@ -2934,8 +3098,49 @@ index ff75e9c3..3bf93915 100644
      std::unordered_map<uint32_t, std::array<uint8_t, 12>> subq_replacements_;
  };
  
+diff --git a/runtime/include/launcher_device.h b/runtime/include/launcher_device.h
+index 5d57a793..ee27aee4 100644
+--- a/runtime/include/launcher_device.h
++++ b/runtime/include/launcher_device.h
+@@ -44,6 +44,21 @@ inline std::string launcher_device_from_source(
+     return "gamepad";
+ }
+ 
++// The same with the controller the menu's page names. It names one even where the setting says "the
++// first one there" (auto). With only that one connected the name adds nothing, so the setting stays:
++// the next controller plugged in plays too, and an outside launcher that shows settings.toml's value
++// still finds the word it wrote there, not a GUID.
++inline std::string launcher_device_from_source(
++    int source, const std::string& previous_device,
++    const std::string& guid, int connected_controllers) {
++    if (source == 2 && !guid.empty()) {
++        const std::string before = normalize_launcher_device(previous_device);
++        const bool first_one = before == "auto" || before == "gamepad" || before == "controller";
++        if (!first_one || connected_controllers != 1) return guid;
++    }
++    return launcher_device_from_source(source, previous_device);
++}
++
+ // Pad mode for one seat on the way OUT of the launcher.
+ //
+ // Three sources of truth have to be reconciled, and they have a strict
+@@ -73,6 +88,14 @@ inline std::string launcher_device_from_source(
+ // SCPH-1080: sio.c took the 4-byte pad_response_len branch, right stick dead
+ // and left stick folded onto the D-pad. The matching launcher-side coercion is
+ // fixed in recomp-ui's launcher_model.c.
++//
++// launcher_seat_mode() comes first: the menu shows a keyboard seat as D-Pad (a keyboard has no sticks) and hands that
++// back. It is no choice of the player's, so the seat keeps the mode it was set up with; written into settings.toml it
++// took the sticks from the controller that got the seat later (an outside launcher sets p1_device only).
++inline int launcher_seat_mode(int player_src, int launcher_mode, int configured_mode) {
++    return player_src == 1 ? configured_mode : launcher_mode;
++}
++
+ inline int resolve_player_mode_after_launcher(int launcher_mode,
+                                               bool lock_mode,
+                                               int locked_mode,
 diff --git a/runtime/include/mod_packages.h b/runtime/include/mod_packages.h
-index b4860c92..03d64c74 100644
+index b4860c92..8bbd5141 100644
 --- a/runtime/include/mod_packages.h
 +++ b/runtime/include/mod_packages.h
 @@ -194,6 +194,33 @@ struct ModPlugin {
@@ -3009,6 +3214,38 @@ index b4860c92..03d64c74 100644
      struct Resource {
          std::string package_id;
          std::string feature_id;
+@@ -379,6 +429,17 @@ public:
+     bool load_state(std::string* error = nullptr);
+     bool save_state(std::string* error = nullptr) const;
+ 
++    /* The on/off switches once more, as a flat ini file: a section a package, a
++     * line a feature. A launcher that edits settings files line by line can
++     * set those, and can't reach state.toml's arrays of tables. The last change
++     * wins, whichever of the two files it was made in: [last start] says what
++     * was on when both were written, so a line that differs from it was
++     * changed since, and where none differs the state has the newer word. A
++     * line that fits nothing here changes nothing and is told in notes. */
++    void apply_switches(const std::string& text,
++                        std::vector<std::string>* notes = nullptr);
++    std::string switches_text() const;
++
+     bool install_archive(const std::filesystem::path& archive,
+                          std::string* installed_id = nullptr,
+                          std::string* installed_version = nullptr,
+@@ -422,9 +483,12 @@ public:
+         const std::string& feature_id,
+         const std::string& resource_id) const;
+ 
++    /* A package that is on but made for another game or disc image is an error,
++     * or with `unfit` given, left out of the plan and named there. */
+     ModResolution resolve(const std::string& game_id,
+                           const std::string& exe_sha256 = {},
+-                          const std::string& disc_sha256 = {}) const;
++                          const std::string& disc_sha256 = {},
++                          std::vector<std::string>* unfit = nullptr) const;
+ 
+     static bool read_manifest(const std::filesystem::path& path, ModPackage& out,
+                               std::string* error = nullptr);
 diff --git a/runtime/include/mod_plugins.h b/runtime/include/mod_plugins.h
 index 30887ac5..e6226a35 100644
 --- a/runtime/include/mod_plugins.h
@@ -3027,6 +3264,42 @@ index 30887ac5..e6226a35 100644
  /* Experimental retained-texture service (currently OpenGL only). IDs are
   * nonzero, stable game-owned identities, NOT GL names. Banks are immutable
   * 16-bit PS1 texels/indices with a caller-selected row pitch (width).
+diff --git a/runtime/include/mod_runtime.h b/runtime/include/mod_runtime.h
+index 20a3b847..b2c99059 100644
+--- a/runtime/include/mod_runtime.h
++++ b/runtime/include/mod_runtime.h
+@@ -5,19 +5,29 @@
+ #ifdef __cplusplus
+ #include <filesystem>
+ #include <string>
++#include <vector>
+ #if defined(RECOMP_LAUNCHER)
+ #include "recomp_launcher.h"
+ #endif
+ 
+ namespace PSXRecompV4 {
+ 
++/* switches_file: the on/off switches as a flat ini file for an outside launcher
++ * (ModPackageManager::apply_switches), read here and kept up to date by every
++ * commit; empty = none. */
+ bool mod_runtime_initialize(const std::filesystem::path& root,
+                             const std::string& game_id,
+                             uint32_t game_entry_pc,
+                             const std::filesystem::path& exe_path = {},
+-                            std::string* error = nullptr);
++                            std::string* error = nullptr,
++                            const std::filesystem::path& switches_file = {});
++/* unfit: given, packages made for another game or disc image are left out of the
++ * session and named here instead of refusing it. For the start itself: a menu
++ * refuses with a reason beside the switch, a start without one can only not
++ * start. */
+ bool mod_runtime_commit(const std::filesystem::path& disc_path = {},
+-                        std::string* error = nullptr);
++                        std::string* error = nullptr,
++                        std::vector<std::string>* unfit = nullptr);
+ /* Drop the in-session mod plan for a netplay launch without rewriting the
+  * user's persisted offline selection on disk. Netplay is always vanilla for
+  * now (no synced mod plans). */
 diff --git a/runtime/include/psx_atomic_file.h b/runtime/include/psx_atomic_file.h
 new file mode 100644
 index 00000000..b5c180a9
@@ -3133,6 +3406,124 @@ index bce986a8..03730872 100644
  #ifdef __cplusplus
  }
  #endif
+diff --git a/runtime/include/psx_keybinds.h b/runtime/include/psx_keybinds.h
+index 9d9072bd..1fef48f2 100644
+--- a/runtime/include/psx_keybinds.h
++++ b/runtime/include/psx_keybinds.h
+@@ -81,6 +81,11 @@ uint16_t psx_keybinds_pad_word(const uint8_t *keys, int player);
+  * Only overwrites axes that have a live bound press, so callers can pre-seed. */
+ void psx_keybinds_sticks(const uint8_t *keys, int player, uint8_t out[4]);
+ 
++/* The same, but a key that is bound to a D-pad direction as well (the arrows, by default) is the D-pad alone and
++ * pushes no stick. One press on a pad is never both, and a game may answer them differently: a D-pad aims slowly
++ * first, a stick at full tilt at full speed. [controller] dpad_keys_move_stick = false. */
++void psx_keybinds_sticks_apart(const uint8_t *keys, int player, uint8_t out[4]);
++
+ /* True if any of the player's D-pad direction binds is currently held (used by
+  * the hybrid pad-mode auto-switch: a D-pad press flips the pad to digital). */
+ int psx_keybinds_dpad_active(const uint8_t *keys, int player);
+diff --git a/runtime/include/psx_padmap.h b/runtime/include/psx_padmap.h
+new file mode 100644
+index 00000000..6db3861b
+--- /dev/null
++++ b/runtime/include/psx_padmap.h
+@@ -0,0 +1,96 @@
++#pragma once
++
++/*
++ * input.ini: which button of a controller presses which PlayStation button.
++ *
++ *   [controller]       enabled, device, deadzone
++ *   [mapping]          the buttons of every controller (a launcher's settings page edits these lines)
++ *   [mapping.<guid>]   one controller's own buttons (recomp-ui's Controls page), by SDL GUID
++ *   [mapping_last]     what [mapping] held at the last start, only where it wasn't the default;
++ *                      there only while some controller has buttons of its own
++ *
++ * A controller's own buttons win over [mapping], and recomp-ui writes a full copy of them at every
++ * Play. Left at that, a button changed in [mapping] afterwards would do nothing on that controller
++ * and nobody would say why. So the last change wins: input_ini_settle() carries every button that
++ * changed in [mapping] since the last start into the controllers' own sections.
++ */
++
++#include "psx_sdl.h"
++
++#include <array>
++#include <cstdint>
++#include <string>
++#include <unordered_map>
++#include <vector>
++
++namespace PSXRecompV4 {
++
++struct ControllerSource {
++    enum class Kind {
++        None,
++        Button,
++        AxisPositive,
++        AxisNegative,
++    };
++
++    Kind kind = Kind::None;
++    int id = -1;
++    /* 'A', 'B', 'X' or 'Y': the button with this letter printed on it, wherever it sits (a Nintendo
++     * pad's A is on the right). `id` is where an Xbox pad has it, for a pad without these letters.
++     * 0: the button at `id`'s place. */
++    char letter = 0;
++};
++
++struct PsxButtonMap {
++    uint16_t bit;               /* 0 = stick-direction slot (no digital bit alone) */
++    const char* ini_name;
++    std::vector<ControllerSource> sources;
++    /* When set, a pressed stick-direction source also contributes this d-pad
++     * bit in digital mode (ls_* -> Up/Down/Left/Right). */
++    uint16_t fold_bit = 0;
++};
++
++constexpr int kControllerMapN = 24;
++using ControllerMap = std::array<PsxButtonMap, kControllerMapN>;
++
++/* The built-in buttons, and the text input.ini holds for one of them ("a", "LB", "DPadUp"). */
++ControllerMap controller_map_defaults();
++const char* controller_map_default_text(const std::string& ini_name);
++
++/* One value of [mapping]: a comma list. Words are read in any case, with or without spaces and
++ * hyphens: SDL's, Xbox's and PlayStation's names ("dpup", "D-Pad Up", "LB", "L1", "Cross"). */
++enum class PadValue {
++    Buttons,    /* at least one word was placed: `sources` */
++    NoButton,   /* empty or "none": the button is switched off */
++    Unplaced,   /* words, but none we know: the button stays as it was */
++};
++PadValue controller_map_parse_value(const std::string& value,
++                                    std::vector<ControllerSource>& sources,
++                                    std::vector<std::string>& unknown);
++
++struct InputIni {
++    bool enabled = true;
++    int  device = -1;           /* -1: not in the file */
++    int  deadzone = -1;         /* -1: not in the file */
++    ControllerMap shared;       /* [mapping] over the built-in buttons */
++    std::unordered_map<std::string, ControllerMap> own;   /* [mapping.<guid>] over `shared` */
++    std::vector<std::string> notes;   /* a line for each word that isn't a controller button */
++};
++InputIni input_ini_parse(const std::string& text);
++
++/* The file a first start writes. */
++std::string input_ini_default_text();
++
++/* Brings the file's sections together and returns the new text (the same text when there is nothing
++ * to do; comments, order and line ends stay). `carry` true, at a start: what changed in [mapping]
++ * since the last start goes to every [mapping.<guid>]. False, after our own menu closed: what it
++ * wrote is only remembered as seen. SDL's older words become today's ("leftshoulder" -> "LB"). */
++std::string input_ini_settle(const std::string& text, bool carry);
++
++/* A controller's live state through a map. */
++bool controller_source_pressed(SDL_GameController* h, const ControllerSource& source, int deadzone);
++bool controller_source_is_stick_axis(const ControllerSource& source);
++uint16_t controller_map_buttons(const ControllerMap& map, SDL_GameController* h,
++                                bool suppress_stick_axes, int deadzone);
++
++} // namespace PSXRecompV4
 diff --git a/runtime/include/psx_rewind.h b/runtime/include/psx_rewind.h
 index 23cf98b3..61edd755 100644
 --- a/runtime/include/psx_rewind.h
@@ -3146,11 +3537,91 @@ index 23cf98b3..61edd755 100644
   * While open: D-pad / left-stick Left/Right, Cross load, Circle/Back close.
   *
   * OFF by default. The ring holds up to 200 whole-machine snapshots (2 MB RAM +
+diff --git a/runtime/include/psx_stick.h b/runtime/include/psx_stick.h
+index 6349dfb8..bf7cda68 100644
+--- a/runtime/include/psx_stick.h
++++ b/runtime/include/psx_stick.h
+@@ -19,6 +19,24 @@ void psx_stick_to_dualshock(int16_t x, int16_t y,
+                             int deadzone, int anti_deadzone,
+                             uint8_t *out_x, uint8_t *out_y);
+ 
++/*
++ * The same with a reach. Today's sticks stop at a circle that only touches full
++ * travel: pushed all the way into a corner, each axis reads 71 percent. The
++ * PlayStation's own pad moves past what its axes can say on all four sides and
++ * only just misses the corners (drawn in psx-spx, "Analog Joypad Range";
++ * Mednafen's manual puts the difference at 1.20 to 1.33, dualshock.axis_scale).
++ * A game that wants one axis over 71 percent (to run and not walk, say) never
++ * gets it in a corner of a circle.
++ *
++ * reach is in percent. 0: the circle as it is, what the function above does.
++ * 100 or more: the longer axis reads reach percent of the push, full travel at
++ * most, and the shorter one follows it, so the direction stays exact and a push
++ * counts the same in every direction.
++ */
++void psx_stick_to_dualshock_reach(int16_t x, int16_t y,
++                                  int deadzone, int anti_deadzone, int reach,
++                                  uint8_t *out_x, uint8_t *out_y);
++
+ #ifdef __cplusplus
+ }
+ #endif
+diff --git a/runtime/include/savestate_refusal.h b/runtime/include/savestate_refusal.h
+new file mode 100644
+index 00000000..125cdd22
+--- /dev/null
++++ b/runtime/include/savestate_refusal.h
+@@ -0,0 +1,37 @@
++/* savestate_refusal.h -- what to tell the player when a save state can't be loaded.
++ *
++ * savestate_slot_compatible() lists its reasons for the log ("enhancement_memory_layout",
++ * "codegen_hash=...(want ...)", "bios=...", ...); the player gets one plain sentence, on two short
++ * lines (host_osd draws them) so it fits a small window.
++ *
++ * enhancement_memory_layout: the mods that keep something in the game's memory give a state its
++ * size, so it only loads with the same ones on. An older version can differ in the same way. */
++#ifndef PSX_SAVESTATE_REFUSAL_H
++#define PSX_SAVESTATE_REFUSAL_H
++
++#include <stddef.h>
++#include <stdio.h>
++#include <string.h>
++
++/* `shown`: the slot's number as the player sees it. `reason`: NULL or "" when the slot itself is
++ * fine and loading failed for something else. */
++static inline void savestate_refusal_text(char *out, size_t cap, int shown, const char *reason) {
++    static const char *const version_parts[] = {"version=", "entry=", "codegen_", "abi_tag="};
++    const char *why = NULL;
++    size_t i;
++    if (!out || !cap) return;
++    if (reason && reason[0]) {
++        if (strcmp(reason, "missing") == 0) why = "is empty";
++        else if (strstr(reason, "magic=")) why = "is damaged";   /* no save state at all: whatever else it says means nothing */
++        else if (strstr(reason, "enhancement_memory_layout"))
++            why = "was made with other mods on,\nor an older version";
++        for (i = 0; !why && i < sizeof(version_parts) / sizeof(version_parts[0]); ++i)
++            if (strstr(reason, version_parts[i])) why = "was made with\nanother version of the game";
++        if (!why && strstr(reason, "bios=")) why = "was made with another BIOS";
++        if (!why && strcmp(reason, "not_configured") != 0) why = "is damaged";
++    }
++    if (why) snprintf(out, cap, "Slot %d %s", shown, why);
++    else     snprintf(out, cap, "Load failed slot %d", shown);
++}
++
++#endif /* PSX_SAVESTATE_REFUSAL_H */
 diff --git a/runtime/runtime.cmake b/runtime/runtime.cmake
-index 109d5c66..6c6e0166 100644
+index 109d5c66..50c8f4f5 100644
 --- a/runtime/runtime.cmake
 +++ b/runtime/runtime.cmake
-@@ -1700,6 +1700,9 @@ function(psxrecomp_add_runtime_target target)
+@@ -419,6 +419,7 @@ set(PSXRECOMP_RUNTIME_SOURCES
+     ${PSXRECOMP_ROOT}/runtime/src/mod_runtime.cpp
+     ${PSXRECOMP_ROOT}/runtime/src/mod_texture_banks.c
+     ${PSXRECOMP_ROOT}/runtime/src/psx_keybinds.c
++    ${PSXRECOMP_ROOT}/runtime/src/psx_padmap.cpp
+     ${PSXRECOMP_ROOT}/runtime/src/psx_bios_backend.c
+     ${PSXRECOMP_ROOT}/runtime/src/psx_netplay.c
+     ${PSXRECOMP_ROOT}/runtime/src/psx_lobby_client.c
+@@ -1700,6 +1701,9 @@ function(psxrecomp_add_runtime_target target)
      # fetch a pinned release when find_package fails (same pattern as SDL3).
      psxrecomp_ensure_zlib()
      target_link_libraries(${target} PRIVATE ZLIB::ZLIB)
@@ -3232,6 +3703,78 @@ index ca31a29d..30d6b200 100644
      if (!tok[0] || !strchr(tok, '/')) return;
      if (access(tok, X_OK) == 0) {
          fprintf(stdout, "psxrecomp: overlay autocompile interpreter: %s\n", tok);
+diff --git a/runtime/src/boot_state.c b/runtime/src/boot_state.c
+index 0a644f4d..e248e0ff 100644
+--- a/runtime/src/boot_state.c
++++ b/runtime/src/boot_state.c
+@@ -732,6 +732,42 @@ static void boot_state_append_reason(char* reason, size_t reason_cap,
+     snprintf(reason + n, reason_cap - n, "%s", part);
+ }
+ 
++static uint32_t boot_state_required_sections(void) {
++    return (1u<<BS_SEC_CPU)|(1u<<BS_SEC_RAM)|(1u<<BS_SEC_SPAD)|(1u<<BS_SEC_IRQ)|
++           (1u<<BS_SEC_TIMER)|(1u<<BS_SEC_CLOCK)|(1u<<BS_SEC_GPU)|(1u<<BS_SEC_VRAM)|
++           (1u<<BS_SEC_SPU)|(1u<<BS_SEC_SPURAM)|(1u<<BS_SEC_CDROM)|(1u<<BS_SEC_DMA)|
++           (1u<<BS_SEC_SIO)|(1u<<BS_SEC_MDEC)|(1u<<BS_SEC_DIRTY)|
++           (psx_mod_memory_snapshot_bytes() ? (1u<<BS_SEC_MODMEM) : 0u);
++}
++
++/* TPR local: every section's header and length, before anything goes into the running game. A file cut
++ * off while it was written used to stop the load half way, with the game half overwritten. The same tests
++ * as in boot_state_load_buffer's loop, so nothing that loads is refused; a damage only unpacking shows
++ * is still found there. */
++static int boot_state_sections_whole(const uint8_t* file, size_t file_len,
++                                     const BootStateHeader* h) {
++    const uint8_t* cur = file + BOOT_STATE_HEADER_WIRE_BYTES;
++    const uint8_t* end = file + file_len;
++    const uint32_t required = boot_state_required_sections();
++    uint32_t seen = 0;
++    for (uint32_t i = 0; i < h->section_count; i++) {
++        PstR r;
++        uint32_t tag = 0, pad = 0;
++        uint64_t len = 0;
++        if ((size_t)(end - cur) < 16u) return 0;
++        pst_r_init(&r, cur, 16);
++        if (!pst_r_u32(&r, &tag) || !pst_r_u32(&r, &pad) || !pst_r_u64(&r, &len))
++            return 0;
++        cur += 16;
++        if (len > 64u * 1024u * 1024u || (uint64_t)(end - cur) < len) return 0;
++        if (pad != 0u && (h->version < 4u || pad != BOOT_STATE_SEC_ZLIB || len < 4u))
++            return 0;
++        cur += (size_t)len;
++        if (tag < 32) seen |= (1u << tag);
++    }
++    return (seen & required) == required;
++}
++
+ int boot_state_check_buffer(const uint8_t* file, size_t file_len,
+                             uint32_t bios_checksum, uint32_t entry_pc,
+                             char* reason, size_t reason_cap) {
+@@ -799,6 +835,10 @@ int boot_state_check_buffer(const uint8_t* file, size_t file_len,
+ 
+     if (reason && reason_cap && reason[0])
+         return 0;
++    if (!boot_state_sections_whole(file, file_len, &h)) {
++        boot_state_append_reason(reason, reason_cap, "cut_off");
++        return 0;
++    }
+     return 1;
+ }
+ 
+@@ -809,12 +849,7 @@ int boot_state_load_buffer(const uint8_t* file, size_t file_len,
+     const uint8_t* end;
+     BootStateHeader h;
+     char reject[256];
+-    const uint32_t required =
+-        (1u<<BS_SEC_CPU)|(1u<<BS_SEC_RAM)|(1u<<BS_SEC_SPAD)|(1u<<BS_SEC_IRQ)|
+-        (1u<<BS_SEC_TIMER)|(1u<<BS_SEC_CLOCK)|(1u<<BS_SEC_GPU)|(1u<<BS_SEC_VRAM)|
+-        (1u<<BS_SEC_SPU)|(1u<<BS_SEC_SPURAM)|(1u<<BS_SEC_CDROM)|(1u<<BS_SEC_DMA)|
+-        (1u<<BS_SEC_SIO)|(1u<<BS_SEC_MDEC)|(1u<<BS_SEC_DIRTY)|
+-        (psx_mod_memory_snapshot_bytes() ? (1u<<BS_SEC_MODMEM) : 0u);
++    const uint32_t required = boot_state_required_sections();
+     uint32_t seen = 0;
+     int ok = 1;
+     const double t0 = boot_state_mono_ms();
 diff --git a/runtime/src/cdrom.c b/runtime/src/cdrom.c
 index f12160a7..db87c1d2 100644
 --- a/runtime/src/cdrom.c
@@ -3541,7 +4084,7 @@ index 340608a4..6fea57f1 100644
              t.number      = cur_track_num;
              t.is_audio    = cur_track_audio;
 diff --git a/runtime/src/debug_server.c b/runtime/src/debug_server.c
-index 12c86b3a..d5a88b91 100644
+index 12c86b3a..ed49b925 100644
 --- a/runtime/src/debug_server.c
 +++ b/runtime/src/debug_server.c
 @@ -17,6 +17,7 @@
@@ -3568,7 +4111,48 @@ index 12c86b3a..d5a88b91 100644
  #  include <netinet/in.h>
  #  include <sys/time.h>     /* struct timeval — socket send/recv timeouts */
  #  include <unistd.h>
-@@ -11938,6 +11941,19 @@ static void handle_turbo_loads(int id, const char *json)
+@@ -7693,6 +7696,40 @@ static void handle_clear_input(int id, const char *json)
+     send_ok(id);
+ }
+ 
++/* virtual_pad: a controller that isn't there, for tests. main.cpp attaches it through SDL when the game is started
++ * with PSX_VIRTUAL_PAD=1, so it is found, opened and read like a player's own: the dead zone, stick_reach and
++ * input.ini all work on it. set_input starts behind every one of those. */
++static int      s_vpad_attached;
++static int16_t  s_vpad_axes[6];         /* lx, ly, rx, ry, l2, r2 as SDL's gamepad gives them: up is negative */
++static uint32_t s_vpad_buttons;         /* a bit each, in SDL's gamepad order */
++
++static void handle_virtual_pad(int id, const char *json)
++{
++    static const char *const names[6] = { "lx", "ly", "rx", "ry", "l2", "r2" };
++    char buttons[32];
++
++    if (!s_vpad_attached) { send_err(id, "no virtual pad: start the game with PSX_VIRTUAL_PAD=1"); return; }
++    for (int i = 0; i < 6; i++) {
++        const int v = json_get_int(json, names[i], 0);
++        s_vpad_axes[i] = (int16_t)(v < -32768 ? -32768 : v > 32767 ? 32767 : v);
++    }
++    s_vpad_buttons = json_get_str(json, "buttons", buttons, sizeof(buttons)) ? hex_to_u32(buttons) : 0;
++    send_ok(id);
++}
++
++void debug_server_virtual_pad_attached(void)
++{
++    s_vpad_attached = 1;
++}
++
++int debug_server_get_virtual_pad(int16_t axes[6], uint32_t *buttons)
++{
++    if (!s_vpad_attached) return 0;
++    memcpy(axes, s_vpad_axes, sizeof(s_vpad_axes));
++    *buttons = s_vpad_buttons;
++    return 1;
++}
++
+ static void handle_input_route_clear(int id, const char *json)
+ {
+     (void)json;
+@@ -11938,6 +11975,19 @@ static void handle_turbo_loads(int id, const char *json)
               (unsigned long long)g_turbo_loads_frames);
  }
  
@@ -3588,7 +4172,7 @@ index 12c86b3a..d5a88b91 100644
  /* turbo_audio_sink: opt-in host-output discard while turbo loads run. Guest
   * SPU state continues advancing; only accelerated playback samples are sunk. */
  static void handle_turbo_audio_sink(int id, const char *json)
-@@ -12821,12 +12837,21 @@ static void handle_overlay_dump(int id, const char *json)
+@@ -12821,12 +12871,21 @@ static void handle_overlay_dump(int id, const char *json)
      uint32_t lo_phys = lo_buf[0] ? (uint32_t)strtoul(lo_buf, NULL, 0) : 0x00098000u;
      if (!dir_buf[0]) strncpy(dir_buf, "overlays", sizeof(dir_buf) - 1);
  
@@ -3613,7 +4197,15 @@ index 12c86b3a..d5a88b91 100644
  
      uint8_t *ram      = memory_get_ram_ptr();
      uint32_t bw       = dirty_ram_get_bitmap_word_count();
-@@ -13984,6 +14009,7 @@ static const CmdEntry s_commands[] = {
+@@ -13887,6 +13946,7 @@ static const CmdEntry s_commands[] = {
+     { "press",             handle_press },
+     { "pad_status",        handle_pad_status },
+     { "clear_input",       handle_clear_input },
++    { "virtual_pad",       handle_virtual_pad },
+     { "input_route_clear", handle_input_route_clear },
+     { "input_route_append",handle_input_route_append },
+     { "input_route_start", handle_input_route_start },
+@@ -13984,6 +14044,7 @@ static const CmdEntry s_commands[] = {
      { "cdrom_bursts",         handle_cdrom_bursts },
      { "cdrom_timing",         handle_cdrom_timing },
      { "turbo_loads",          handle_turbo_loads },
@@ -3621,7 +4213,7 @@ index 12c86b3a..d5a88b91 100644
      { "turbo_audio_sink",     handle_turbo_audio_sink },
      { "load_transitions",     handle_load_transitions },
      { "autocompile_status",   handle_autocompile_status },
-@@ -14111,8 +14137,18 @@ void debug_server_init(int port)
+@@ -14111,8 +14172,18 @@ void debug_server_init(int port)
          return;
      }
  
@@ -5302,10 +5894,26 @@ index af866320..e4c7462c 100644
      }
  
 diff --git a/runtime/src/main.cpp b/runtime/src/main.cpp
-index f8b352fe..bfbbcc9d 100644
+index f8b352fe..910e6b03 100644
 --- a/runtime/src/main.cpp
 +++ b/runtime/src/main.cpp
-@@ -404,6 +404,15 @@ static void apply_offline_pad_count(int game_players, bool multitap_enabled)
+@@ -23,6 +23,7 @@
+ #include "starvation_ring.h"
+ #include "load_accel.h"
+ #include "savestate.h"
++#include "savestate_refusal.h"
+ #include "psx_rewind.h"
+ #include "psx_savestate_menu.h"
+ #include "host_osd.h"
+@@ -90,6 +91,7 @@ extern "C" void psx_event_step_conservative_env_init(void);
+ #include "disc_path.h"
+ #include "iso_reader.h"      /* text-image guard: extract the boot EXE from the disc */
+ #include "psx_keybinds.h"    /* configurable keyboard->DualShock keybinds (keybinds.ini) */
++#include "psx_padmap.h"      /* controller buttons (input.ini) */
+ #include "psx_window_icon.h"
+ 
+ #if defined(RECOMP_LAUNCHER)
+@@ -404,6 +406,15 @@ static void apply_offline_pad_count(int game_players, bool multitap_enabled)
  /* ARGB8888 staging buffer. The 576-row maximum preserves the full interlaced
   * PAL active canvas. Allocated once the supersampling scale is known. */
  static uint32_t*     sdl_pixel_buf = nullptr;
@@ -5321,7 +5929,42 @@ index f8b352fe..bfbbcc9d 100644
  
  typedef void (*ModFrameHook)(void);
  
-@@ -1161,6 +1170,18 @@ extern "C" EMSCRIPTEN_KEEPALIVE void psx_web_set_smooth_60fps(int enabled) {
+@@ -993,8 +1004,9 @@ static void post_load_probe_on_vblank(int turbo_active, int present_reached) {
+  * restored VRAM — including a blank if display was disabled in the snapshot. */
+ static void savestate_input_guard_arm(void);
+ extern "C" void psx_frontend_on_savestate_notify(int is_load, int slot, int ok) {
+-    char buf[64];
++    char buf[96];
+     const int disp = slot + 1;
++    int show_ms = 2000;
+     if (!is_load && ok)
+         psx_savestate_menu_note_slots_changed();
+     if (is_load && ok)
+@@ -1002,15 +1014,20 @@ extern "C" void psx_frontend_on_savestate_notify(int is_load, int slot, int ok)
+     if (is_load) {
+         if (ok)
+             snprintf(buf, sizeof(buf), "Loaded slot %d", disp);
+-        else
+-            snprintf(buf, sizeof(buf), "Load failed slot %d", disp);
++        else {   /* say why, when the slot itself is the reason */
++            char reason[256];
++            if (savestate_slot_compatible(slot, reason, sizeof(reason)))
++                reason[0] = '\0';
++            savestate_refusal_text(buf, sizeof(buf), disp, reason);
++            show_ms = 5000;
++        }
+     } else {
+         if (ok)
+             snprintf(buf, sizeof(buf), "Saved slot %d", disp);
+         else
+             snprintf(buf, sizeof(buf), "Save failed slot %d", disp);
+     }
+-    host_osd_push(buf, 2000);
++    host_osd_push(buf, show_ms);
+ }
+ 
+ extern "C" void psx_frontend_on_savestate_loaded(void) {
+@@ -1161,6 +1178,18 @@ extern "C" EMSCRIPTEN_KEEPALIVE void psx_web_set_smooth_60fps(int enabled) {
  
  /* [video] options, resolved from the game config (defaults: native + AA). */
  static int           g_video_scale = 1;     /* internal-resolution SSAA factor */
@@ -5340,7 +5983,7 @@ index f8b352fe..bfbbcc9d 100644
  static bool          g_video_aa    = true;  /* linear present filtering */
  /* FMV present reconstruction (VIDEO_FMV_FILTER_*), pushed to the GL renderer
   * once the config is resolved. Only consulted while g_video_aa is on. */
-@@ -1936,23 +1957,55 @@ static int ensure_sw_sdl_present(void) {
+@@ -1936,23 +1965,55 @@ static int ensure_sw_sdl_present(void) {
                           SDL_GetError());
              return -1;
          }
@@ -5399,7 +6042,7 @@ index f8b352fe..bfbbcc9d 100644
  /* Rollback/delay netplay: guest VRAM must be CPU-authoritative. Prefer
   * dual-raster OpenGL: SW@1× writes snaps/digests/GPUREAD; GL@settings-scale
   * hr FBO is present-only (g_gl_fbo_present=1, never glReadPixels). Fallback
-@@ -2169,6 +2222,15 @@ static std::filesystem::path exe_dir_from_argv(const char* argv0) {
+@@ -2169,6 +2230,15 @@ static std::filesystem::path exe_dir_from_argv(const char* argv0) {
              if (ec) exe_dir.clear();
          }
      }
@@ -5415,7 +6058,7 @@ index f8b352fe..bfbbcc9d 100644
      if (exe_dir.empty() && argv0 && argv0[0]) {
          exe_dir = PSXRecompV4::host_absolute(argv0, ec).parent_path();
          if (ec) exe_dir.clear();
-@@ -2179,6 +2241,17 @@ static std::filesystem::path exe_dir_from_argv(const char* argv0) {
+@@ -2179,6 +2249,17 @@ static std::filesystem::path exe_dir_from_argv(const char* argv0) {
      return exe_dir;
  }
  
@@ -5433,7 +6076,7 @@ index f8b352fe..bfbbcc9d 100644
  static std::filesystem::path resolve_existing_runtime_path(const char* requested,
                                                             const char* argv0) {
      namespace fs = std::filesystem;
-@@ -2186,10 +2259,11 @@ static std::filesystem::path resolve_existing_runtime_path(const char* requested
+@@ -2186,10 +2267,11 @@ static std::filesystem::path resolve_existing_runtime_path(const char* requested
  
      std::error_code ec;
      fs::path p(requested);
@@ -5448,7 +6091,7 @@ index f8b352fe..bfbbcc9d 100644
      const fs::path root = exe_dir_from_argv(argv0);
      fs::path direct = root / p;
      if (fs::exists(direct, ec)) return PSXRecompV4::host_absolute(direct, ec);
-@@ -2198,6 +2272,24 @@ static std::filesystem::path resolve_existing_runtime_path(const char* requested
+@@ -2198,6 +2280,24 @@ static std::filesystem::path resolve_existing_runtime_path(const char* requested
      return {};
  }
  
@@ -5473,7 +6116,7 @@ index f8b352fe..bfbbcc9d 100644
  static std::filesystem::path sidecar_cfg_path(const char* argv0, const char* filename) {
      return exe_dir_from_argv(argv0) / filename;
  }
-@@ -2215,22 +2307,45 @@ static std::filesystem::path read_cached_path(const char* argv0, const char* fil
+@@ -2215,22 +2315,45 @@ static std::filesystem::path read_cached_path(const char* argv0, const char* fil
  
  static void write_cached_path(const char* argv0, const char* filename,
                                const std::filesystem::path& path) {
@@ -5525,7 +6168,7 @@ index f8b352fe..bfbbcc9d 100644
  }
  
  /* Game display name for picker dialogs ("Tomba!"); set after the game
-@@ -2239,11 +2354,12 @@ static std::string s_picker_game_name = "PSXRecomp";
+@@ -2239,11 +2362,12 @@ static std::string s_picker_game_name = "PSXRecomp";
  
  static bool pick_runtime_file(const char* title, const char* filter,
                                std::filesystem::path& out, const char* cli_flag) {
@@ -5542,7 +6185,7 @@ index f8b352fe..bfbbcc9d 100644
              "  Supply it on the command line:  %s <path>   (or set it in game.toml).\n",
              title, cli_flag);
          return false;
-@@ -3125,9 +3241,12 @@ static void teardown_game_session_keep_lobby(void) {
+@@ -3125,9 +3249,12 @@ static void teardown_game_session_keep_lobby(void) {
          g_gl_active = false;
      }
      if (sdl_texture) { SDL_DestroyTexture(sdl_texture); sdl_texture = nullptr; }
@@ -5555,35 +6198,570 @@ index f8b352fe..bfbbcc9d 100644
      /* Rematch must re-run force_sw (and prefer CPU-auth GL present again). */
      s_netplay_sw_gpu_locked = 0;
      s_netplay_gl_present = 0;
-@@ -4201,15 +4320,14 @@ static void load_input_config(const char* argv0) {
-     fs::path config_path = exe_dir_from_argv(argv0) / "input.ini";
+@@ -3831,62 +3958,23 @@ static void sdl_audio_update(int hard_mute_active, int turbo_sink_active) {
+ #define PAD_CROSS    (1 << 14)
+ #define PAD_SQUARE   (1 << 15)
+ 
+-struct ControllerSource {
+-    enum class Kind {
+-        None,
+-        Button,
+-        AxisPositive,
+-        AxisNegative,
+-    };
+-
+-    Kind kind = Kind::None;
+-    int id = -1;
+-};
+-
+-struct PsxButtonMap {
+-    uint16_t bit;               /* 0 = stick-direction slot (no digital bit alone) */
+-    const char* ini_name;
+-    std::vector<ControllerSource> sources;
+-    /* When set, a pressed stick-direction source also contributes this d-pad
+-     * bit in digital mode (ls_* -> Up/Down/Left/Right). */
+-    uint16_t fold_bit = 0;
+-};
++/* Which button of a controller is which bit: input.ini, psx_padmap.h. */
++using PSXRecompV4::ControllerSource;
++using PSXRecompV4::ControllerMap;
++using PSXRecompV4::PsxButtonMap;
+ 
+ static int controller_device_index = 0;
+ /* Default ~10% of SDL axis range (32767). Overridden per-player via settings. */
+ static int controller_deadzone = 3277;
+ /* [controller] anti_deadzone (game.toml). 0 = off, the historical behaviour. */
+ static int controller_anti_deadzone = 0;
++/* [controller] stick_reach (game.toml), percent. 0 = the stick's circle as it is (psx_stick.h). */
++static int controller_stick_reach = 0;
++/* [controller] dpad_keys_move_stick (game.toml): a key bound to the D-pad and the stick does both on a controller's
++ * seat. false: the D-pad alone, as one press on a pad is (psx_keybinds.h). */
++static bool controller_dpad_keys_move_stick = true;
+ static constexpr int kDefaultDeadzoneRaw = 3277;
+-static constexpr int kControllerMapN = 24;
+-using ControllerMap = std::array<PsxButtonMap, kControllerMapN>;
+-static ControllerMap controller_map = {{
+-    { PAD_UP,       "up",       {}, 0 },
+-    { PAD_DOWN,     "down",     {}, 0 },
+-    { PAD_LEFT,     "left",     {}, 0 },
+-    { PAD_RIGHT,    "right",    {}, 0 },
+-    { PAD_CROSS,    "cross",    {}, 0 },
+-    { PAD_CIRCLE,   "circle",   {}, 0 },
+-    { PAD_SQUARE,   "square",   {}, 0 },
+-    { PAD_TRIANGLE, "triangle", {}, 0 },
+-    { PAD_L1,       "l1",       {}, 0 },
+-    { PAD_R1,       "r1",       {}, 0 },
+-    { PAD_L2,       "l2",       {}, 0 },
+-    { PAD_R2,       "r2",       {}, 0 },
+-    { PAD_L3,       "l3",       {}, 0 },
+-    { PAD_R3,       "r3",       {}, 0 },
+-    { PAD_START,    "start",    {}, 0 },
+-    { PAD_SELECT,   "select",   {}, 0 },
+-    /* Stick directions (analog axes by default; fold onto d-pad digitally). */
+-    { 0, "ls_up",    {}, PAD_UP },
+-    { 0, "ls_down",  {}, PAD_DOWN },
+-    { 0, "ls_left",  {}, PAD_LEFT },
+-    { 0, "ls_right", {}, PAD_RIGHT },
+-    { 0, "rs_up",    {}, 0 },
+-    { 0, "rs_down",  {}, 0 },
+-    { 0, "rs_left",  {}, 0 },
+-    { 0, "rs_right", {}, 0 },
+-}};
++static ControllerMap controller_map = PSXRecompV4::controller_map_defaults();
+ /* Per-GUID overrides from input.ini [mapping.<guid>]. Absent GUID => global. */
+ static std::unordered_map<std::string, ControllerMap> controller_maps_by_guid;
+ 
+@@ -3987,299 +4075,88 @@ static std::string lower_copy(std::string s) {
+     return s;
+ }
+ 
+-static bool parse_bool_value(const std::string& value, bool fallback) {
+-    std::string v = lower_copy(trim_copy(value));
+-    if (v == "1" || v == "true" || v == "yes" || v == "on") return true;
+-    if (v == "0" || v == "false" || v == "no" || v == "off") return false;
+-    return fallback;
+-}
+-
+-static ControllerSource parse_controller_source(const std::string& raw) {
+-    std::string s = lower_copy(trim_copy(raw));
+-    ControllerSource out;
+-    if (s.empty() || s == "none" || s == "disabled") return out;
+-
+-    // recomp-ui pad capture persists axes as "name+" / "name-" (see
+-    // source_from_bind). Defaults historically omit the suffix for triggers
+-    // ("lefttrigger"). Accept both; strip the sign before name lookup.
+-    int dir = 0; // -1, 0 (unspecified), +1
+-    if (s.size() >= 2) {
+-        const char last = s.back();
+-        const char prev = s[s.size() - 2];
+-        if ((last == '+' || last == '-') &&
+-            (std::isalnum(static_cast<unsigned char>(prev)) || prev == '_')) {
+-            dir = (last == '+') ? +1 : -1;
+-            s.pop_back();
+-        }
+-    }
+-
+-    auto as_button = [&](SDL_GameControllerButton b) -> ControllerSource {
+-        out.kind = ControllerSource::Kind::Button;
+-        out.id = b;
+-        return out;
+-    };
+-    auto as_axis = [&](SDL_GameControllerAxis a, int d) -> ControllerSource {
+-        // Unspecified direction → positive (triggers / capture default).
+-        out.kind = (d < 0) ? ControllerSource::Kind::AxisNegative
+-                           : ControllerSource::Kind::AxisPositive;
+-        out.id = a;
+-        return out;
+-    };
+-
+-    if (s == "a") return as_button(SDL_CONTROLLER_BUTTON_A);
+-    if (s == "b") return as_button(SDL_CONTROLLER_BUTTON_B);
+-    if (s == "x") return as_button(SDL_CONTROLLER_BUTTON_X);
+-    if (s == "y") return as_button(SDL_CONTROLLER_BUTTON_Y);
+-    if (s == "back" || s == "view" || s == "select")
+-        return as_button(SDL_CONTROLLER_BUTTON_BACK);
+-    if (s == "start" || s == "menu")
+-        return as_button(SDL_CONTROLLER_BUTTON_START);
+-    if (s == "guide") return as_button(SDL_CONTROLLER_BUTTON_GUIDE);
+-    if (s == "leftstick") return as_button(SDL_CONTROLLER_BUTTON_LEFTSTICK);
+-    if (s == "rightstick") return as_button(SDL_CONTROLLER_BUTTON_RIGHTSTICK);
+-    // Shoulders are digital buttons. A trailing +/- from axis-style capture is
+-    // ignored so "leftshoulder+" still maps to L1 instead of becoming unbound.
+-    if (s == "leftshoulder" || s == "lb" || s == "l1")
+-        return as_button(SDL_CONTROLLER_BUTTON_LEFTSHOULDER);
+-    if (s == "rightshoulder" || s == "rb" || s == "r1")
+-        return as_button(SDL_CONTROLLER_BUTTON_RIGHTSHOULDER);
+-    if (s == "dpup" || s == "dpadup")
+-        return as_button(SDL_CONTROLLER_BUTTON_DPAD_UP);
+-    if (s == "dpdown" || s == "dpaddown")
+-        return as_button(SDL_CONTROLLER_BUTTON_DPAD_DOWN);
+-    if (s == "dpleft" || s == "dpadleft")
+-        return as_button(SDL_CONTROLLER_BUTTON_DPAD_LEFT);
+-    if (s == "dpright" || s == "dpadright")
+-        return as_button(SDL_CONTROLLER_BUTTON_DPAD_RIGHT);
+-
+-    // Triggers: default "lefttrigger" and capture "lefttrigger+" both work.
+-    if (s == "lefttrigger" || s == "lt" || s == "l2")
+-        return as_axis(SDL_CONTROLLER_AXIS_TRIGGERLEFT, dir == 0 ? +1 : dir);
+-    if (s == "righttrigger" || s == "rt" || s == "r2")
+-        return as_axis(SDL_CONTROLLER_AXIS_TRIGGERRIGHT, dir == 0 ? +1 : dir);
+-
+-    // Stick axes (suffix required unless using a directional alias).
+-    if (s == "leftx") {
+-        if (dir == 0) return out;
+-        return as_axis(SDL_CONTROLLER_AXIS_LEFTX, dir);
+-    }
+-    if (s == "lefty") {
+-        if (dir == 0) return out;
+-        return as_axis(SDL_CONTROLLER_AXIS_LEFTY, dir);
+-    }
+-    if (s == "rightx") {
+-        if (dir == 0) return out;
+-        return as_axis(SDL_CONTROLLER_AXIS_RIGHTX, dir);
+-    }
+-    if (s == "righty") {
+-        if (dir == 0) return out;
+-        return as_axis(SDL_CONTROLLER_AXIS_RIGHTY, dir);
+-    }
+-    if (s == "lsright") return as_axis(SDL_CONTROLLER_AXIS_LEFTX, +1);
+-    if (s == "lsleft") return as_axis(SDL_CONTROLLER_AXIS_LEFTX, -1);
+-    if (s == "lsdown") return as_axis(SDL_CONTROLLER_AXIS_LEFTY, +1);
+-    if (s == "lsup") return as_axis(SDL_CONTROLLER_AXIS_LEFTY, -1);
+-    if (s == "rsright") return as_axis(SDL_CONTROLLER_AXIS_RIGHTX, +1);
+-    if (s == "rsleft") return as_axis(SDL_CONTROLLER_AXIS_RIGHTX, -1);
+-    if (s == "rsdown") return as_axis(SDL_CONTROLLER_AXIS_RIGHTY, +1);
+-    if (s == "rsup") return as_axis(SDL_CONTROLLER_AXIS_RIGHTY, -1);
+-
+-    SDL_GameControllerButton button = SDL_GameControllerGetButtonFromString(s.c_str());
+-    if (button != SDL_CONTROLLER_BUTTON_INVALID)
+-        return as_button(button);
+-
+-    SDL_GameControllerAxis axis = SDL_GameControllerGetAxisFromString(s.c_str());
+-    if (axis != SDL_CONTROLLER_AXIS_INVALID)
+-        return as_axis(axis, dir == 0 ? +1 : dir);
+-
+-    return out;
+-}
+-
+-static std::vector<ControllerSource> parse_source_list(const std::string& value) {
+-    std::vector<ControllerSource> sources;
+-    std::stringstream ss(value);
+-    std::string item;
+-    while (std::getline(ss, item, ',')) {
+-        ControllerSource source = parse_controller_source(item);
+-        if (source.kind != ControllerSource::Kind::None) {
+-            sources.push_back(source);
+-        }
+-    }
+-    return sources;
+-}
+-
+-static void apply_sources_to_map(ControllerMap& map, const char* name,
+-                                 const char* sources) {
+-    for (auto& entry : map) {
+-        if (std::strcmp(entry.ini_name, name) == 0) {
+-            entry.sources = parse_source_list(sources);
+-            return;
+-        }
+-    }
+-}
+-
+-static void set_default_controller_mapping_into(ControllerMap& map) {
+-    for (auto& entry : map) entry.sources.clear();
+-    /* D-pad and sticks are separate (launcher Gamepad Bindings layout). Digital
+-     * mode still folds ls_* onto d-pad bits via fold_bit. */
+-    apply_sources_to_map(map, "up",       "dpup");
+-    apply_sources_to_map(map, "down",     "dpdown");
+-    apply_sources_to_map(map, "left",     "dpleft");
+-    apply_sources_to_map(map, "right",    "dpright");
+-    apply_sources_to_map(map, "cross",    "a");
+-    apply_sources_to_map(map, "circle",   "b");
+-    apply_sources_to_map(map, "square",   "x");
+-    apply_sources_to_map(map, "triangle", "y");
+-    apply_sources_to_map(map, "l1",       "leftshoulder");
+-    apply_sources_to_map(map, "r1",       "rightshoulder");
+-    apply_sources_to_map(map, "l2",       "lefttrigger");
+-    apply_sources_to_map(map, "r2",       "righttrigger");
+-    apply_sources_to_map(map, "l3",       "leftstick");
+-    apply_sources_to_map(map, "r3",       "rightstick");
+-    apply_sources_to_map(map, "start",    "start");
+-    apply_sources_to_map(map, "select",   "back");
+-    apply_sources_to_map(map, "ls_up",    "lefty-");
+-    apply_sources_to_map(map, "ls_down",  "lefty+");
+-    apply_sources_to_map(map, "ls_left",  "leftx-");
+-    apply_sources_to_map(map, "ls_right", "leftx+");
+-    apply_sources_to_map(map, "rs_up",    "righty-");
+-    apply_sources_to_map(map, "rs_down",  "righty+");
+-    apply_sources_to_map(map, "rs_left",  "rightx-");
+-    apply_sources_to_map(map, "rs_right", "rightx+");
+-}
+-
+-static void set_default_controller_mapping(void) {
+-    set_default_controller_mapping_into(controller_map);
+-    controller_maps_by_guid.clear();
++static bool read_input_ini(const std::filesystem::path& path, std::string* text) {
++    std::ifstream in(path, std::ios::binary);
++    if (!in) return false;
++    text->assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
++    return true;
+ }
+ 
+-static std::string default_input_ini_text(void) {
+-    return
+-        "; PSXRecomp input mapping. PSX buttons are active when any listed source is pressed.\n"
+-        "; Sources use SDL/Xbox names: a,b,x,y,back,start,leftshoulder,rightshoulder,\n"
+-        "; lefttrigger[/+],righttrigger[/+],leftstick,rightstick (stick clicks -> L3/R3),\n"
+-        "; dpup,dpdown,dpleft,dpright,leftx-/leftx+/lefty-/lefty+.\n"
+-        "; Axis capture may append +/−; both forms are accepted. PSX slots are digital.\n"
+-        "; Optional per-device overrides: [mapping.<sdl-guid>].\n"
+-        "\n"
+-        "[controller]\n"
+-        "enabled = true\n"
+-        "device = 0\n"
+-        "deadzone = 3277\n"
+-        "\n"
+-        "[mapping]\n"
+-        "up = dpup\n"
+-        "down = dpdown\n"
+-        "left = dpleft\n"
+-        "right = dpright\n"
+-        "cross = a\n"
+-        "circle = b\n"
+-        "square = x\n"
+-        "triangle = y\n"
+-        "l1 = leftshoulder\n"
+-        "r1 = rightshoulder\n"
+-        "l2 = lefttrigger\n"
+-        "r2 = righttrigger\n"
+-        "l3 = leftstick\n"
+-        "r3 = rightstick\n"
+-        "start = start\n"
+-        "select = back\n"
+-        "ls_up = lefty-\n"
+-        "ls_down = lefty+\n"
+-        "ls_left = leftx-\n"
+-        "ls_right = leftx+\n"
+-        "rs_up = righty-\n"
+-        "rs_down = righty+\n"
+-        "rs_left = rightx-\n"
+-        "rs_right = rightx+\n";
++/* Brings input.ini up to date (input_ini_settle). `carry` before our own menu or the game reads it, false once
++ * that menu closed. A missing file is left to whoever writes it first. */
++static void settle_input_ini(const char* argv0, bool carry) {
++    const std::filesystem::path path = exe_dir_from_argv(argv0) / "input.ini";
++    std::string text;
++    if (!read_input_ini(path, &text)) return;
++    const std::string now = PSXRecompV4::input_ini_settle(text, carry);
++    if (now != text) (void)PSXRecompV4::write_file_replacing(path, now, /*text=*/false);
+ }
+ 
+ static void load_input_config(const char* argv0) {
+-    set_default_controller_mapping();
+-
+-    namespace fs = std::filesystem;
+-    fs::path config_path = exe_dir_from_argv(argv0) / "input.ini";
++    const std::filesystem::path path = exe_dir_from_argv(argv0) / "input.ini";
      std::error_code ec;
-     if (!fs::exists(config_path, ec)) {
+-    if (!fs::exists(config_path, ec)) {
 -        std::ofstream out(config_path, std::ios::binary);
 -        if (out) out << default_input_ini_text();
 -        psx_keybinds_init(argv0);
-+        (void)PSXRecompV4::write_file_replacing(config_path, default_input_ini_text(), /*text=*/false);
-+        keybinds_init_beside_exe(argv0);
-         return;
-     }
- 
-     std::ifstream in(config_path);
-     if (!in) {
+-        return;
+-    }
+-
+-    std::ifstream in(config_path);
+-    if (!in) {
 -        psx_keybinds_init(argv0);
-+        keybinds_init_beside_exe(argv0);
-         return;
-     }
+-        return;
+-    }
+-
+-    bool controller_enabled = true;
+-    std::string section;
+-    std::string line;
+-    ControllerMap* guid_target = nullptr;
+-    while (std::getline(in, line)) {
+-        size_t comment = line.find_first_of(";#");
+-        if (comment != std::string::npos) line.resize(comment);
+-        line = trim_copy(line);
+-        if (line.empty()) continue;
+-        if (line.front() == '[' && line.back() == ']') {
+-            section = lower_copy(trim_copy(line.substr(1, line.size() - 2)));
+-            guid_target = nullptr;
+-            if (section.rfind("mapping.", 0) == 0) {
+-                const std::string guid = section.substr(8);
+-                if (!guid.empty()) {
+-                    /* Seed from the current global map (defaults + any
+-                     * [mapping] keys already parsed), then overlay GUID keys. */
+-                    if (!controller_maps_by_guid.count(guid))
+-                        controller_maps_by_guid[guid] = controller_map;
+-                    guid_target = &controller_maps_by_guid[guid];
+-                }
+-            }
+-            continue;
+-        }
+-        size_t eq = line.find('=');
+-        if (eq == std::string::npos) continue;
+-
+-        std::string key = lower_copy(trim_copy(line.substr(0, eq)));
+-        std::string value = trim_copy(line.substr(eq + 1));
+-        if (section == "controller") {
+-            if (key == "enabled") {
+-                controller_enabled = parse_bool_value(value, controller_enabled);
+-            } else if (key == "device") {
+-                controller_device_index = std::max(0, std::atoi(value.c_str()));
+-            } else if (key == "deadzone") {
+-                controller_deadzone = std::max(0, std::min(32767, std::atoi(value.c_str())));
+-            }
+-        } else if (section == "mapping") {
+-            for (auto& entry : controller_map) {
+-                if (key == entry.ini_name) {
+-                    entry.sources = parse_source_list(value);
+-                    break;
+-                }
+-            }
+-        } else if (guid_target) {
+-            for (auto& entry : *guid_target) {
+-                if (key == entry.ini_name) {
+-                    entry.sources = parse_source_list(value);
+-                    break;
+-                }
+-            }
+-        }
+-    }
+-
+-    if (!controller_enabled) {
+-        for (auto& entry : controller_map) entry.sources.clear();
+-        for (auto& kv : controller_maps_by_guid)
+-            for (auto& entry : kv.second) entry.sources.clear();
+-    }
++    if (!std::filesystem::exists(path, ec))
++        (void)PSXRecompV4::write_file_replacing(path, PSXRecompV4::input_ini_default_text(), /*text=*/false);
++    settle_input_ini(argv0, /*carry=*/true);
++
++    std::string text;   /* a file that can't be read: the built-in buttons */
++    if (!read_input_ini(path, &text)) text.clear();
++    PSXRecompV4::InputIni ini = PSXRecompV4::input_ini_parse(text);
++    controller_map = std::move(ini.shared);
++    controller_maps_by_guid = std::move(ini.own);
++    if (ini.device >= 0) controller_device_index = ini.device;
++    if (ini.deadzone >= 0) controller_deadzone = ini.deadzone;
++    for (const std::string& note : ini.notes)
++        std::fprintf(stdout, "psxrecomp: %s\n", note.c_str());
  
-@@ -4277,7 +4395,7 @@ static void load_input_config(const char* argv0) {
+     /* Configurable KEYBOARD keybinds (keybinds.ini, next to the exe) — separate
       * from input.ini's gamepad map. Loads the user's map (or writes defaults on
       * first run). The launcher may have just edited+saved this file; we re-read
       * it here so the runtime always reflects the current bindings. */
 -    psx_keybinds_init(argv0);
 +    keybinds_init_beside_exe(argv0);
++}
++
++/* PSX_VIRTUAL_PAD=1 (builds with the debug server): a controller that isn't there, attached through SDL and moved by
++ * the virtual_pad command, so a test pushes a stick or a button the whole way a player does. */
++#if !defined(PSX_NO_DEBUG_TOOLS) && defined(PSX_SDL3)
++static SDL_Joystick* g_virtual_pad = nullptr;
++
++static void virtual_pad_attach() {
++    const char* e = std::getenv("PSX_VIRTUAL_PAD");
++    if (!e || std::strcmp(e, "1") != 0) return;
++    SDL_VirtualJoystickDesc desc;
++    SDL_INIT_INTERFACE(&desc);
++    desc.type = SDL_JOYSTICK_TYPE_GAMEPAD;
++    desc.naxes = SDL_GAMEPAD_AXIS_COUNT;
++    desc.nbuttons = SDL_GAMEPAD_BUTTON_COUNT;
++    desc.name = "psxrecomp virtual pad";
++    const SDL_JoystickID id = SDL_AttachVirtualJoystick(&desc);
++    g_virtual_pad = id ? SDL_OpenJoystick(id) : nullptr;
++    if (!g_virtual_pad) {
++        std::fprintf(stderr, "psxrecomp: no virtual pad: %s\n", SDL_GetError());
++        return;
++    }
++    char guid[40] = {0};
++    SDL_GUIDToString(SDL_GetJoystickGUID(g_virtual_pad), guid, (int)sizeof(guid));
++    std::fprintf(stdout, "psxrecomp: virtual pad attached (guid %s)\n", guid);
++    debug_server_virtual_pad_attached();
  }
  
++/* Before each event pump, which hands SDL's copy to the game. */
++static void virtual_pad_update() {
++    int16_t axes[6];
++    uint32_t buttons;
++    if (!g_virtual_pad || !debug_server_get_virtual_pad(axes, &buttons)) return;
++    for (int a = 0; a < 6; ++a)     /* a trigger's axis rests at the bottom */
++        SDL_SetJoystickVirtualAxis(g_virtual_pad, a, a < 4 ? axes[a] : (Sint16)(std::max<int>(axes[a], 0) * 2 - 32768));
++    for (int b = 0; b < SDL_GAMEPAD_BUTTON_COUNT; ++b)
++        SDL_SetJoystickVirtualButton(g_virtual_pad, b, ((buttons >> b) & 1u) != 0);
++}
++#else
++static void virtual_pad_attach() {}
++static void virtual_pad_update() {}
++#endif
++
  static void close_player(PlayerInput& p) {
-@@ -5590,6 +5708,12 @@ static void netplay_barrier_admit(int override) {
+     if (p.handle) {
+         if (p.rumble_small || p.rumble_large)
+@@ -4307,6 +4184,12 @@ static int device_claimed_by_other(int self_slot, SDL_JoystickID inst) {
+     return 0;
+ }
+ 
++static int connected_controllers(void) {
++    int count = 0;
++    for (int i = SDL_NumJoysticks() - 1; i >= 0; i--) count += SDL_IsGameController(i) ? 1 : 0;
++    return count;
++}
++
+ /* Open the SDL controller whose GUID matches p.guid. If no exact GUID match
+  * exists (e.g. a different physical unit of the same model, or Steam's virtual
+  * pad at an unpredictable slot), fall back to the first controller not already
+@@ -4475,32 +4358,10 @@ static void set_player_device(PlayerInput& p, const std::string& dev, int mode)
+     }
+ }
+ 
+-/* Stick→button (Digital D-Pad fold): per-axis deadzone. A strong left/right
+- * push with a few units of Y drift must NOT fire Up/Down (jump/crouch). Pure
+- * radial+sign did that — once mag cleared the circle, every non-zero axis
+- * component became a D-Pad bit. Analog stick bytes still use radial rescale
+- * in axes_to_pad_pair; this path is digital buttons only. Triggers share the
+- * same per-axis threshold. */
+ static bool controller_source_pressed_h(SDL_GameController* h, const ControllerSource& source,
+                                         int deadzone_raw) {
+-    if (!h) return false;
+-    const int dz = deadzone_raw > 0 ? deadzone_raw : controller_deadzone;
+-
+-    switch (source.kind) {
+-    case ControllerSource::Kind::Button:
+-        return SDL_GameControllerGetButton(
+-            h, (SDL_GameControllerButton)source.id) != 0;
+-    case ControllerSource::Kind::AxisPositive:
+-    case ControllerSource::Kind::AxisNegative: {
+-        const int16_t v = SDL_GameControllerGetAxis(h, (SDL_GameControllerAxis)source.id);
+-        if (source.kind == ControllerSource::Kind::AxisPositive)
+-            return v > dz;
+-        return v < -dz;
+-    }
+-    case ControllerSource::Kind::None:
+-    default:
+-        return false;
+-    }
++    return PSXRecompV4::controller_source_pressed(
++        h, source, deadzone_raw > 0 ? deadzone_raw : controller_deadzone);
+ }
+ 
+ /* Keyboard -> PSX button word for `player` (1 or 2), via the configurable
+@@ -4512,46 +4373,13 @@ static uint16_t pad_from_keyboard(int player) {
+     return psx_keybinds_pad_word(keys, player);
+ }
+ 
+-/* A left/right ANALOG-STICK axis source (LEFTX/LEFTY/RIGHTX/RIGHTY), as opposed
+- * to a trigger axis (L2/R2) or a button. The default map folds the left stick
+- * onto the D-pad bits (up=dpup,lefty- … right=dpright,leftx+) so the stick works
+- * as a D-pad for DIGITAL games. In ANALOG mode that fold is WRONG: the stick
+- * already drives the analog axes, and on a real DualShock the stick and D-pad
+- * are independent — so a dual-analog game that uses the D-pad as its own control
+- * (e.g. Ape Escape's camera rotate) would see phantom D-pad presses from every
+- * stick movement, and constant rotation from centre drift. controller_pad_buttons
+- * suppresses these sources when the pad presents as analog. Trigger axes and
+- * button sources are never suppressed. */
+-static bool source_is_stick_axis(const ControllerSource& s) {
+-    if (s.kind != ControllerSource::Kind::AxisPositive &&
+-        s.kind != ControllerSource::Kind::AxisNegative) return false;
+-    return s.id == SDL_CONTROLLER_AXIS_LEFTX  || s.id == SDL_CONTROLLER_AXIS_LEFTY ||
+-           s.id == SDL_CONTROLLER_AXIS_RIGHTX || s.id == SDL_CONTROLLER_AXIS_RIGHTY;
+-}
+-
+-/* Build the active-low PSX button word from a controller's input.ini map. When
+- * suppress_stick_axes is set (the pad is presenting as analog this frame), the
+- * left/right analog-stick axes do NOT contribute button bits — see
+- * source_is_stick_axis above. Digital mode passes false, so ls_* stick
+- * directions still fold onto the D-pad via fold_bit. */
++/* The active-low PSX button word of a controller's input.ini map (controller_map_buttons). */
+ static uint16_t controller_pad_buttons(const ControllerMap& map,
+                                        SDL_GameController* h,
+                                        bool suppress_stick_axes,
+                                        int deadzone_raw) {
+-    uint16_t buttons = 0xFFFF;  /* all released */
+-    if (!h) return buttons;
+-    for (const auto& entry : map) {
+-        for (const auto& source : entry.sources) {
+-            if (suppress_stick_axes && source_is_stick_axis(source)) continue;
+-            if (!controller_source_pressed_h(h, source, deadzone_raw)) continue;
+-            if (entry.bit)
+-                buttons &= (uint16_t)~entry.bit;
+-            if (entry.fold_bit && !suppress_stick_axes)
+-                buttons &= (uint16_t)~entry.fold_bit;
+-            break;
+-        }
+-    }
+-    return buttons;
++    return PSXRecompV4::controller_map_buttons(
++        map, h, suppress_stick_axes, deadzone_raw > 0 ? deadzone_raw : controller_deadzone);
+ }
+ 
+ /* Radial deadzone: process a stick's X and Y together so the dead region is a
+@@ -4569,9 +4397,9 @@ static uint16_t controller_pad_buttons(const ControllerMap& map,
+  * setting, which an inlined copy of the maths here silently dropped. */
+ static void axes_to_pad_pair(int16_t vx, int16_t vy, uint8_t* obx, uint8_t* oby,
+                              int deadzone_raw) {
+-    psx_stick_to_dualshock(vx, vy,
+-                           deadzone_raw > 0 ? deadzone_raw : controller_deadzone,
+-                           controller_anti_deadzone, obx, oby);
++    psx_stick_to_dualshock_reach(vx, vy,
++                                 deadzone_raw > 0 ? deadzone_raw : controller_deadzone,
++                                 controller_anti_deadzone, controller_stick_reach, obx, oby);
+ }
+ 
+ /* Buttons for a player's selected device (0xFFFF = none pressed). `player` is
+@@ -5131,7 +4959,8 @@ static int capture_pad_slot(int s, PsxNetPad* out) {
+     if (eff_analog) {
+         if (src.keybinds) {
+             const Uint8* keys = SDL_GetKeyboardState(NULL);
+-            psx_keybinds_sticks(keys, player, st);
++            if (controller_dpad_keys_move_stick) psx_keybinds_sticks(keys, player, st);
++            else psx_keybinds_sticks_apart(keys, player, st);
+         }
+         if (src.all_pads)
+             dev_any_controller_sticks(st);
+@@ -5590,6 +5419,12 @@ static void netplay_barrier_admit(int override) {
  #ifndef PSX_NO_DEBUG_TOOLS
          debug_server_poll();
  #endif
@@ -5596,7 +6774,7 @@ index f8b352fe..bfbbcc9d 100644
          if (!g_headless) {
              SDL_Event ev;
              while (SDL_PollEvent(&ev)) {
-@@ -6397,6 +6521,11 @@ static void rewind_pause_present(void) {
+@@ -6397,6 +6232,11 @@ static void rewind_pause_present(void) {
  static void rewind_host_pause_loop(void) {
      freeze_heartbeat_set_paused(1);
      while (psx_rewind_is_open()) {
@@ -5608,7 +6786,7 @@ index f8b352fe..bfbbcc9d 100644
          SDL_Event ev;
          while (SDL_PollEvent(&ev)) {
              if (ev.type == SDL_QUIT) {
-@@ -6441,6 +6570,11 @@ static void rewind_host_pause_loop(void) {
+@@ -6441,6 +6281,11 @@ static void rewind_host_pause_loop(void) {
  static void savestate_menu_host_pause_loop(void) {
      freeze_heartbeat_set_paused(1);
      while (savestate_menu_open) {
@@ -5620,7 +6798,7 @@ index f8b352fe..bfbbcc9d 100644
          SDL_Event ev;
          while (SDL_PollEvent(&ev)) {
              if (ev.type == SDL_QUIT) {
-@@ -6649,6 +6783,16 @@ static NetplayVblankEpilogue sdl_vblank_present_body(void) {
+@@ -6649,8 +6494,19 @@ static NetplayVblankEpilogue sdl_vblank_present_body(void) {
                                   &g_runtime_perf.provider_poll_ticks);
      }
  
@@ -5636,8 +6814,11 @@ index f8b352fe..bfbbcc9d 100644
 +
      if (!g_headless) {
          /* Pump SDL events to prevent window freeze. */
++        virtual_pad_update();
          SDL_Event ev;
-@@ -7367,8 +7511,10 @@ static NetplayVblankEpilogue sdl_vblank_present_body(void) {
+         while (SDL_PollEvent(&ev)) {
+             if (ev.type == SDL_QUIT) {
+@@ -7367,8 +7223,10 @@ static NetplayVblankEpilogue sdl_vblank_present_body(void) {
              int base_x = local_viewport_wide
                  ? gpu_ws_netplay_local_viewport_base_x()
                  : (int)di.display_x;
@@ -5650,7 +6831,7 @@ index f8b352fe..bfbbcc9d 100644
              if (n > 0) {
                  active_scale = s;
              } else {
-@@ -7497,9 +7643,12 @@ static NetplayVblankEpilogue sdl_vblank_present_body(void) {
+@@ -7497,9 +7355,12 @@ static NetplayVblankEpilogue sdl_vblank_present_body(void) {
          return ep;
      if (!sdl_renderer || !sdl_texture)
          return ep;
@@ -5664,7 +6845,7 @@ index f8b352fe..bfbbcc9d 100644
      /* Short FMV bands only update [0..src_h). Linear sampling at the bottom
       * edge blends with uninitialized texels below (X11 SDL backends often
       * show that as a thin white strip; Wayland may not). Pad one black row
-@@ -7534,13 +7683,12 @@ static NetplayVblankEpilogue sdl_vblank_present_body(void) {
+@@ -7534,13 +7395,12 @@ static NetplayVblankEpilogue sdl_vblank_present_body(void) {
      /* Match GL depth24 nearest present — linear AA fringes short FMV bands
       * into the pad/unwritten row. Restore AA scale mode for 15-bit frames. */
      {
@@ -5680,7 +6861,7 @@ index f8b352fe..bfbbcc9d 100644
          }
      }
      /* Always clear black: hot-path RenderClear used to inherit the backend
-@@ -7549,6 +7697,7 @@ static NetplayVblankEpilogue sdl_vblank_present_body(void) {
+@@ -7549,6 +7409,7 @@ static NetplayVblankEpilogue sdl_vblank_present_body(void) {
      SDL_SetRenderDrawColor(sdl_renderer, 0, 0, 0, 255);
      SDL_RenderClear(sdl_renderer);
      SDL_RenderCopy(sdl_renderer, sdl_texture, &src, &dst);
@@ -5688,7 +6869,7 @@ index f8b352fe..bfbbcc9d 100644
      host_osd_draw_sdl(sdl_renderer);
      /* Fulfil a staged present_shot here: after RenderCopy + OSD, before
       * RenderPresent, the renderer holds exactly the composed frame the player
-@@ -7853,14 +8002,14 @@ namespace {
+@@ -7853,14 +7714,14 @@ namespace {
          /* On Windows `python` is the usual launcher; python3 may be absent. */
          py = "python";
  #endif
@@ -5707,7 +6888,7 @@ index f8b352fe..bfbbcc9d 100644
              rc = std::system(cmd.c_str());
          }
  #else
-@@ -10443,7 +10592,7 @@ namespace {
+@@ -10443,7 +10304,7 @@ namespace {
              settings.netplay_lobby_url = lobby_url;
              settings.has_netplay_lobby_url = true;
          }
@@ -5716,7 +6897,7 @@ index f8b352fe..bfbbcc9d 100644
      }
  
      void ae_np_set_lobby_url(void*, const char* url) {
-@@ -12284,7 +12433,7 @@ namespace {
+@@ -12284,7 +12145,7 @@ namespace {
          gi->assist_binding_count = PSX_ASSIST_BIND_COUNT;
          gi->has_skip_fmv = skip_fmv_offered_b ? 1 : 0;
          gi->has_turbo_loads = turbo_loads_offered_b ? 1 : 0;
@@ -5725,7 +6906,7 @@ index f8b352fe..bfbbcc9d 100644
          gi->has_rewind_depth = 1;
          if (language_labels && num_languages > 0) {
              gi->language_labels = language_labels;
-@@ -12560,6 +12709,8 @@ int main(int argc, char** argv) {
+@@ -12560,6 +12421,8 @@ int main(int argc, char** argv) {
              force_no_launcher = true;
          }
      }
@@ -5734,7 +6915,7 @@ index f8b352fe..bfbbcc9d 100644
  
      std::string default_game_config_storage;
      if (!game_config_path) {
-@@ -12683,6 +12834,9 @@ int main(int argc, char** argv) {
+@@ -12683,6 +12546,9 @@ int main(int argc, char** argv) {
      if (game_config_path) {
          try {
              const auto gc = PSXRecompV4::load_game_config(game_config_path);
@@ -5744,7 +6925,7 @@ index f8b352fe..bfbbcc9d 100644
              game_name = gc.name;
              game_id   = gc.id;
              game_region = gc.region;
-@@ -12778,6 +12932,9 @@ int main(int argc, char** argv) {
+@@ -12778,6 +12644,9 @@ int main(int argc, char** argv) {
              for (uint32_t site : gc.vsync_event_horizon_extra_sites)
                  psx_vsync_query_hle_add_extra_event_horizon_site(site);
              g_video_scale      = gc.runtime.video_supersampling;
@@ -5754,7 +6935,28 @@ index f8b352fe..bfbbcc9d 100644
              if (gc.runtime.video_window_width > 0) {
                  g_video_win_w = gc.runtime.video_window_width;
              }
-@@ -13581,9 +13738,7 @@ int main(int argc, char** argv) {
+@@ -13001,6 +12870,10 @@ int main(int argc, char** argv) {
+              * magnitude to compensate for a game's own internal deadzone. */
+             if (gc.runtime.has_anti_deadzone)
+                 controller_anti_deadzone = gc.runtime.anti_deadzone;
++            /* [controller] stick_reach — how far a push into a corner reads. */
++            if (gc.runtime.has_stick_reach)
++                controller_stick_reach = gc.runtime.stick_reach;
++            controller_dpad_keys_move_stick = gc.runtime.dpad_keys_move_stick;
+             /* Console port for SCPH-1070 when offline/netplay arms multitap.
+              * Most titles use Port 1; Bomberman Party Edition needs Port 2. */
+             if (gc.runtime.has_multitap_port) {
+@@ -13466,7 +13339,8 @@ int main(int argc, char** argv) {
+         std::string mod_error;
+         if (!PSXRecompV4::mod_runtime_initialize(
+                 exe_dir_from_argv(argv[0]) / "mods", game_id,
+-                game_entry_pc, text_guard_exe_path, &mod_error)) {
++                game_entry_pc, text_guard_exe_path, &mod_error,
++                exe_dir_from_argv(argv[0]) / "mods.ini")) {
+             std::fprintf(stderr, "psxrecomp: mods unavailable: %s\n",
+                          mod_error.c_str());
+         }
+@@ -13581,9 +13455,7 @@ int main(int argc, char** argv) {
              }
          }
          auto build_toolchain_cmd = [&](const char *compiler) {
@@ -5765,7 +6967,50 @@ index f8b352fe..bfbbcc9d 100644
              std::string c =
                  cmd_quote(tk_py.string()) + " " +
                  cmd_quote((tk_dir / "compile_overlays.py").string()) +
-@@ -14219,7 +14374,8 @@ int main(int argc, char** argv) {
+@@ -14130,9 +14002,11 @@ int main(int argc, char** argv) {
+ 
+             char rui_out_disc[1024] = {0};
+             launcher_boot_timing_mark("host:before_run_window");
++            settle_input_ini(argv[0], /*carry=*/true);   /* its Controls page edits this file */
+             int rui_rc = recomp_launcher_run_window(
+                 rui_title.c_str(), &ls, &gi, assets_dir_str.c_str(),
+                 rui_initial_disc.c_str(), rui_out_disc, sizeof(rui_out_disc));
++            settle_input_ini(argv[0], /*carry=*/false);
+             launcher_boot_timing_mark("host:after_run_window");
+ 
+             lr = rui_rc;
+@@ -14175,16 +14049,9 @@ int main(int argc, char** argv) {
+                     const int n = std::min(PSX_MAX_PLAYERS, RECOMP_LAUNCHER_MAX_PLAYERS);
+                     const int un = std::min(n, PSXRecompV4::UserSettings::kMaxControllerPlayers);
+                     for (int i = 0; i < n; ++i) {
+-                        if (ls.player_src[i] == 1) {
+-                            player_device[i] = "keyboard";
+-                        } else if (ls.player_src[i] == 0) {
+-                            player_device[i] = "none";
+-                        } else if (ls.player_gamepad_guid[i][0]) {
+-                            player_device[i] = ls.player_gamepad_guid[i];
+-                        } else if (PSXRecompV4::launcher_source_from_device(
+-                                       player_device[i]) <= 1) {
+-                            player_device[i] = "gamepad";
+-                        }
++                        player_device[i] = PSXRecompV4::launcher_device_from_source(
++                            ls.player_src[i], player_device[i],
++                            ls.player_gamepad_guid[i], connected_controllers());
+                         /* Mode is resolved separately from the device, because
+                          * the launcher round-trip is the SECOND way a locked
+                          * game could boot an unsupported pad type: the clamp at
+@@ -14198,7 +14065,9 @@ int main(int argc, char** argv) {
+                          * depend on that to boot the declared pad type. */
+                         player_mode[i] =
+                             PSXRecompV4::resolve_player_mode_after_launcher(
+-                                ls.pad_mode[i], ctrl_lock_mode,
++                                PSXRecompV4::launcher_seat_mode(ls.player_src[i], ls.pad_mode[i],
++                                                                player_mode[i]),
++                                ctrl_lock_mode,
+                                 ctrl_locked_mode[i],
+                                 g_mod_controller_mode_override[i]);
+                         player_deadzone[i] = ls.deadzone[i] * 32767 / 100;
+@@ -14219,7 +14088,8 @@ int main(int argc, char** argv) {
                   * fields above), all gated on by the "psx" launcher_profile caps. */
                  seed.window_width          = ls.window_width;          seed.has_window_width          = true;
                  seed.renderer              = ls.renderer;              seed.has_renderer              = true;
@@ -5775,7 +7020,7 @@ index f8b352fe..bfbbcc9d 100644
                  seed.antialiasing          = ls.antialiasing != 0;     seed.has_antialiasing          = true;
                  seed.geometry_correction   = ls.geometry_correction != 0;
                  seed.has_geometry_correction = true;
-@@ -14547,7 +14703,7 @@ int main(int argc, char** argv) {
+@@ -14547,7 +14417,7 @@ int main(int argc, char** argv) {
                  }
                  g_video_win_w = seed.window_width;
                  /* Persist the user's choices next to the exe. */
@@ -5784,7 +7029,37 @@ index f8b352fe..bfbbcc9d 100644
                      exe_dir_from_argv(argv[0]) / "settings.toml", seed);
              }
          }
-@@ -14819,6 +14975,11 @@ session_reboot:
+@@ -14581,6 +14451,7 @@ int main(int argc, char** argv) {
+          * but a following offline-style commit would re-resolve enabled mods
+          * from disk. Skip commit entirely when this session is netplay. */
+         std::string mod_error;
++        std::vector<std::string> unfit;
+         if (net_cfg.enabled) {
+             if (!PSXRecompV4::mod_runtime_clear_for_netplay(&mod_error)) {
+                 std::fprintf(stderr,
+@@ -14588,11 +14459,20 @@ int main(int argc, char** argv) {
+                              mod_error.c_str());
+                 return 1;
+             }
+-        } else if (!PSXRecompV4::mod_runtime_commit(resolved_disc, &mod_error)) {
++        } else if (!PSXRecompV4::mod_runtime_commit(resolved_disc, &mod_error,
++                                                    &unfit)) {
+             std::fprintf(stderr, "psxrecomp: cannot launch with selected mods: %s\n",
+                          mod_error.c_str());
+             return 1;
+         }
++        /* Only a start without the menu gets here with one (an outside launcher
++         * switched it on): the menu's Play refuses it. */
++        for (const std::string& id : unfit)
++            std::fprintf(stdout,
++                "psxrecomp: the mods of %s are made for another copy of the disc; "
++                "this start goes without them\n", id.c_str());
++        if (!unfit.empty())
++            host_osd_push("Mods left out: made for another copy of the disc", 10000);
+     }
+     /* Activation callbacks are re-run after every launcher session. Clear
+      * game-owned controller overrides/policies first so disabling a package
+@@ -14819,6 +14699,11 @@ session_reboot:
       * hold the effective factor at this point. */
      const int requested_scale = g_video_scale;
      g_video_scale = gr_scale(); /* reflect any clamp / alloc fallback */
@@ -5796,7 +7071,7 @@ index f8b352fe..bfbbcc9d 100644
      gr_set_texture_filter(g_video_texfilter);
      /* Sub-pixel vertex precision + perspective-correct UVs. Both default off;
       * with both off every setter below leaves the tracking caches disabled and
-@@ -14827,15 +14988,24 @@ session_reboot:
+@@ -14827,15 +14712,24 @@ session_reboot:
       * corrections from process start so free-running (headless) boots can be
       * measured from the first projected vertex — a TCP toggle always arrives
       * after the interesting window. '0' = off, anything else = on. */
@@ -5824,7 +7099,7 @@ index f8b352fe..bfbbcc9d 100644
      pgxp_set_tolerance(g_video_pgxp_tolerance);
      /* Scanlines: env override wins over config, same as the corrections above,
       * so a headless/free-run boot can be captured with the effect armed from the
-@@ -14849,12 +15019,12 @@ session_reboot:
+@@ -14849,12 +14743,12 @@ session_reboot:
      }
      gl_renderer_set_scanlines(g_video_scanlines ? 1 : 0,
                                g_video_scanline_strength);
@@ -5841,7 +7116,15 @@ index f8b352fe..bfbbcc9d 100644
                           ? " (needs [video] supersampling >= 2 to be visible)" : "");
      }
      /* Display aspect. Identity at the default 4:3. The present letterbox uses
-@@ -15372,13 +15542,13 @@ session_reboot:
+@@ -15139,6 +15033,7 @@ session_reboot:
+             return 1;
+         }
+     }
++    virtual_pad_attach();
+     load_input_config(argv[0]);
+     /* The launcher / settings.toml / game.toml deadzone (when set) is the
+      * user-facing authority; apply it over the input.ini value here, after
+@@ -15372,13 +15267,13 @@ session_reboot:
       * canvas, times the supersampling factor. Netplay: 1×. */
      {
          const int tex_scale = netplay_cpu_auth_gpu() ? 1 : g_video_scale;
@@ -5858,7 +7141,7 @@ index f8b352fe..bfbbcc9d 100644
      }
  
    if (!g_gl_active && !g_vk_active) {
-@@ -15394,8 +15564,10 @@ session_reboot:
+@@ -15394,8 +15289,10 @@ session_reboot:
          std::fprintf(stderr, "SDL_CreateTexture failed: %s\n", SDL_GetError());
          return 1;
      }
@@ -5869,7 +7152,15 @@ index f8b352fe..bfbbcc9d 100644
    }
      log_present_cadence();
    }
-@@ -16162,7 +16334,7 @@ soft_return_lobby:
+@@ -16132,6 +16029,7 @@ soft_return_lobby:
+         const int rui_rc = recomp_launcher_run_window(
+             rui_title.c_str(), &ls, &gi, assets_dir_str.c_str(),
+             rui_initial_disc.c_str(), rui_out_disc, sizeof(rui_out_disc));
++        settle_input_ini(argv[0], /*carry=*/false);
+ 
+         if (rui_rc == 1) {
+             /* User closed the launcher — leave the lobby and exit. */
+@@ -16162,7 +16060,7 @@ soft_return_lobby:
              /* The rematch launcher can rebind keys just like the first-boot
               * one; the first-boot path re-reads keybinds.ini after the
               * launcher returns, and so must this one. */
@@ -5878,7 +7169,38 @@ index f8b352fe..bfbbcc9d 100644
              host_volume_set(ls.volume);
              if (rui_out_disc[0]) {
                  resolved_disc = normalize_disc_path_for_launch(rui_out_disc);
-@@ -16313,7 +16485,7 @@ soft_return_lobby:
+@@ -16224,16 +16122,9 @@ soft_return_lobby:
+             {
+                 const int n = std::min(PSX_MAX_PLAYERS, RECOMP_LAUNCHER_MAX_PLAYERS);
+                 for (int i = 0; i < n; ++i) {
+-                    if (ls.player_src[i] == 1) {
+-                        player_device[i] = "keyboard";
+-                    } else if (ls.player_src[i] == 0) {
+-                        player_device[i] = "none";
+-                    } else if (ls.player_gamepad_guid[i][0]) {
+-                        player_device[i] = ls.player_gamepad_guid[i];
+-                    } else if (PSXRecompV4::launcher_source_from_device(
+-                                   player_device[i]) <= 1) {
+-                        player_device[i] = "gamepad";
+-                    }
++                    player_device[i] = PSXRecompV4::launcher_device_from_source(
++                        ls.player_src[i], player_device[i],
++                        ls.player_gamepad_guid[i], connected_controllers());
+                     /* Same resolution as the first launcher-exit path, and the
+                      * mod-override arm matters HERE specifically: `goto
+                      * session_reboot` re-enters the emulator BELOW the block
+@@ -16244,7 +16135,9 @@ soft_return_lobby:
+                      * lock clamp here would have silently dropped it. */
+                     player_mode[i] =
+                         PSXRecompV4::resolve_player_mode_after_launcher(
+-                            ls.pad_mode[i], ctrl_lock_mode,
++                            PSXRecompV4::launcher_seat_mode(ls.player_src[i], ls.pad_mode[i],
++                                                            player_mode[i]),
++                            ctrl_lock_mode,
+                             ctrl_locked_mode[i],
+                             g_mod_controller_mode_override[i]);
+                     player_deadzone[i] = ls.deadzone[i] * 32767 / 100;
+@@ -16313,7 +16206,7 @@ soft_return_lobby:
                  }
                  us.renderer = ls.renderer;
                  us.has_renderer = true;
@@ -5887,7 +7209,7 @@ index f8b352fe..bfbbcc9d 100644
                  us.has_supersampling = true;
                  us.antialiasing = ls.antialiasing != 0;
                  us.has_antialiasing = true;
-@@ -16387,10 +16559,10 @@ soft_return_lobby:
+@@ -16387,10 +16280,10 @@ soft_return_lobby:
                      us.has_bios_path = false;
                      write_cached_path(argv[0], "bios.cfg", {});
                  }
@@ -6182,7 +7504,7 @@ index c7c10afc..49846386 100644
          fclose(f);
      }
 diff --git a/runtime/src/mod_packages.cpp b/runtime/src/mod_packages.cpp
-index 150a5a3d..da79c804 100644
+index 150a5a3d..d82d885f 100644
 --- a/runtime/src/mod_packages.cpp
 +++ b/runtime/src/mod_packages.cpp
 @@ -22,7 +22,7 @@ namespace PSXRecompV4 {
@@ -6320,7 +7642,113 @@ index 150a5a3d..da79c804 100644
          if (cfg.contains("derived_disc")) {
              if (feature_style)
                  throw std::runtime_error(
-@@ -2717,6 +2829,12 @@ bool ModPackageManager::install_archive(const fs::path& archive,
+@@ -2670,6 +2782,105 @@ bool ModPackageManager::save_state(std::string* error) const {
+     return true;
+ }
+ 
++namespace {
++
++std::string trimmed(const std::string& text) {
++    const size_t a = text.find_first_not_of(" \t\r\"'");
++    if (a == std::string::npos) return {};
++    return text.substr(a, text.find_last_not_of(" \t\r\"'") - a + 1);
++}
++
++/* 1 on, 0 off, -1 neither. */
++int switch_word(std::string word) {
++    for (char& c : word) c = (char)std::tolower((unsigned char)c);
++    if (word == "on" || word == "1" || word == "true" || word == "yes") return 1;
++    if (word == "off" || word == "0" || word == "false" || word == "no") return 0;
++    return -1;
++}
++
++constexpr const char* kLastStart = "last start"; /* a space: no package id */
++
++} // namespace
++
++void ModPackageManager::apply_switches(const std::string& text,
++                                       std::vector<std::string>* notes) {
++    struct Line { std::string package, feature, value; };
++    std::vector<Line> lines;
++    std::set<std::string> seen, was_on;
++    bool has_last = false;
++    std::string section;
++    std::istringstream in(text);
++    for (std::string raw; std::getline(in, raw);) {
++        const std::string line = trimmed(raw.substr(0, raw.find_first_of(";#")));
++        const size_t close = line.find(']'), eq = line.find('=');
++        const size_t open = line.find('[');
++        if (open != std::string::npos && close != std::string::npos && open < close &&
++            (eq == std::string::npos || close < eq)) {
++            section = trimmed(line.substr(open + 1, close - open - 1));
++            for (char& c : section) c = (char)std::tolower((unsigned char)c);
++            has_last = has_last || section == kLastStart;
++            continue;
++        }
++        if (eq == std::string::npos || section.empty()) continue;
++        const std::string key = trimmed(line.substr(0, eq));
++        const std::string value = trimmed(line.substr(eq + 1));
++        if (section == kLastStart) {
++            std::istringstream names(value);
++            for (std::string name; std::getline(names, name, ',');)
++                was_on.insert(trimmed(name));
++        } else if (seen.insert(section + "/" + key).second) {
++            lines.push_back({section, key, value});
++        }
++    }
++    const auto note = [&](const std::string& what) {
++        if (notes) notes->push_back(what);
++    };
++    for (const Line& line : lines) {
++        const std::string name = line.package + "/" + line.feature;
++        const ModFeature* feature = selected_feature(line.package, line.feature);
++        if (!feature || feature->legacy || feature->hidden) {
++            note(name + " isn't a mod here; left out");
++            continue;
++        }
++        const bool now = feature_enabled(line.package, line.feature);
++        const int want = switch_word(line.value);
++        std::string why;
++        if (want < 0)
++            note(name + " = " + line.value + " is neither on nor off; it stays " +
++                 (now ? "on" : "off"));
++        else if (has_last && (want == 1) == (was_on.count(name) != 0))
++            continue;
++        else if ((want == 1) != now &&
++                 !set_feature_enabled(line.package, line.feature, want == 1, &why))
++            note(why);
++    }
++}
++
++std::string ModPackageManager::switches_text() const {
++    std::string out =
++        "; The mods, on or off: the same switches as the Mods page of the game's own menu.\n"
++        "; Read when the game starts.\n";
++    std::string on;
++    for (const auto& [id, versions] : packages_) {
++        (void)versions;
++        const ModPackage* package = selected_package(id);
++        if (!package) continue;
++        bool headed = false;
++        for (const ModFeature& feature : package->features) {
++            if (feature.legacy || feature.hidden) continue; /* as the Mods page */
++            const bool enabled = feature_enabled(id, feature.id);
++            std::string name = feature.name;
++            for (char& c : name) if ((unsigned char)c < 0x20) c = ' ';
++            if (!headed) out += "\n[" + id + "]\n";
++            headed = true;
++            out += "; " + name + "\n" + feature.id + (enabled ? " = on\n" : " = off\n");
++            if (enabled) on += (on.empty() ? "" : ", ") + id + "/" + feature.id;
++        }
++    }
++    return out + "\n; What was on at the last start: a line above that says otherwise was changed since.\n"
++                 "[" + kLastStart + "]\non = " + on + "\n";
++}
++
+ bool ModPackageManager::install_archive(const fs::path& archive,
+                                         std::string* installed_id,
+                                         std::string* installed_version,
+@@ -2717,6 +2928,12 @@ bool ModPackageManager::install_archive(const fs::path& archive,
      /* Player installs land in the launcher-owned root. They must never share
       * a tree with the build-staged catalog, which every build wipes. */
      const fs::path destination = installed_root() / package.id / package.version;
@@ -6333,7 +7761,27 @@ index 150a5a3d..da79c804 100644
      if (fs::exists(destination)) {
          fs::remove_all(staging, ec);
          set_error(error, "package version is already installed");
-@@ -3429,6 +3547,55 @@ ModResolution ModPackageManager::resolve(const std::string& game_id,
+@@ -3015,7 +3232,8 @@ fs::path ModPackageManager::feature_resource_path(
+ 
+ ModResolution ModPackageManager::resolve(const std::string& game_id,
+                                          const std::string& exe_sha256,
+-                                         const std::string& disc_sha256) const {
++                                         const std::string& disc_sha256,
++                                         std::vector<std::string>* unfit) const {
+     ModResolution result;
+     std::map<std::string, const ModPackage*> active;
+     for (const auto& [id, versions] : packages_) {
+@@ -3033,7 +3251,8 @@ ModResolution ModPackageManager::resolve(const std::string& game_id,
+         }
+         if (!has_enabled_feature(*package, selection)) continue;
+         if (!target_matches(*package, game_id, exe_sha256, disc_sha256)) {
+-            result.errors.push_back("package does not target this game/image: " + id);
++            if (unfit) unfit->push_back(id);
++            else result.errors.push_back("package does not target this game/image: " + id);
+             continue;
+         }
+         active[id] = package;
+@@ -3429,6 +3648,55 @@ ModResolution ModPackageManager::resolve(const std::string& game_id,
              resolved.feature_id = plugin->feature_id;
              result.plugins.push_back(std::move(resolved));
          }
@@ -6390,7 +7838,7 @@ index 150a5a3d..da79c804 100644
              const ModFeature* feature =
                  find_feature(*package, resource.feature_id);
 diff --git a/runtime/src/mod_runtime.cpp b/runtime/src/mod_runtime.cpp
-index 92e4ee97..3e055215 100644
+index 92e4ee97..fe8dd97c 100644
 --- a/runtime/src/mod_runtime.cpp
 +++ b/runtime/src/mod_runtime.cpp
 @@ -1,6 +1,7 @@
@@ -6401,16 +7849,17 @@ index 92e4ee97..3e055215 100644
  #include "iso_reader.h"
  #include "mod_packages.h"
  #include "mod_plugins.h"
-@@ -67,6 +68,8 @@ struct RuntimeMods {
+@@ -67,6 +68,9 @@ struct RuntimeMods {
      std::string disc_sha256;
      std::filesystem::path disc_path;
      std::filesystem::path effective_disc_path;
++    std::filesystem::path switches_file;
 +    /* package disc files as placed: "D1/NEWLEVEL.WAD" -> (lba, size) */
 +    std::map<std::string, std::pair<uint32_t, uint32_t>> placed_files;
      uint32_t entry_phys = 0;
      bool initialized = false;
      bool main_applied = false;
-@@ -128,6 +131,209 @@ bool option_is_disabled(const ModPackage& package, const ModOption& option) {
+@@ -128,6 +132,209 @@ bool option_is_disabled(const ModPackage& package, const ModOption& option) {
      return false;
  }
  
@@ -6620,7 +8069,7 @@ index 92e4ee97..3e055215 100644
  void build_disc_index(RuntimeMods& s) {
      s.raw_disc_index.clear();
      s.user_disc_index.clear();
-@@ -311,7 +517,10 @@ std::filesystem::path raw_image_path(const std::filesystem::path& path,
+@@ -311,7 +518,10 @@ std::filesystem::path raw_image_path(const std::filesystem::path& path,
              const size_t end = line.find_first_of(" \t", at);
              name = line.substr(at, end - at);
          }
@@ -6632,7 +8081,89 @@ index 92e4ee97..3e055215 100644
      }
      if (error) *error = "disc CUE has no source file: " + path.string();
      return {};
-@@ -1205,11 +1414,18 @@ bool mod_runtime_commit(const std::filesystem::path& disc_path, std::string* err
+@@ -1094,13 +1304,39 @@ RecompLauncherCModProvider provider = {
+ };
+ #endif
+ 
++std::string read_switches(const std::filesystem::path& path) {
++    std::ifstream in(path, std::ios::binary);
++    std::string text((std::istreambuf_iterator<char>(in)),
++                     std::istreambuf_iterator<char>());
++    text.erase(std::remove(text.begin(), text.end(), '\r'), text.end());
++    return text;
++}
++
++/* Only when it says something else now, and whole: a launcher may be reading it.
++ * A folder that can't be written keeps the mods working and the file as it was. */
++void write_switches(const RuntimeMods& s) {
++    const std::string text = s.manager.switches_text();
++    if (s.switches_file.empty() || read_switches(s.switches_file) == text) return;
++    std::filesystem::path temp = s.switches_file;
++    temp += ".tmp";
++    std::ofstream out(temp, std::ios::binary | std::ios::trunc);
++    out << text;
++    out.close();
++    std::error_code ec;
++    if (out) std::filesystem::rename(temp, s.switches_file, ec);
++    if (!out || ec)
++        std::fprintf(stderr, "psxrecomp: cannot write %s\n",
++                     s.switches_file.string().c_str());
++}
++
+ } // namespace
+ 
+ bool mod_runtime_initialize(const std::filesystem::path& root,
+                             const std::string& game_id,
+                             uint32_t game_entry_pc,
+                             const std::filesystem::path& exe_path,
+-                            std::string* error) {
++                            std::string* error,
++                            const std::filesystem::path& switches_file) {
+     RuntimeMods& s = state();
+     s.manager.set_root({});
+     s.plan = {};
+@@ -1115,6 +1351,7 @@ bool mod_runtime_initialize(const std::filesystem::path& root,
+     s.disc_sha256.clear();
+     s.disc_path.clear();
+     s.effective_disc_path.clear();
++    s.switches_file = switches_file;
+     s.entry_phys = 0;
+     s.initialized = false;
+     s.main_applied = false;
+@@ -1132,6 +1369,13 @@ bool mod_runtime_initialize(const std::filesystem::path& root,
+     for (const std::string& scan_error : s.manager.scan_errors())
+         std::fprintf(stderr, "psxrecomp: mod manifest ignored: %s\n",
+                      scan_error.c_str());
++    if (!switches_file.empty()) {
++        std::vector<std::string> notes;
++        s.manager.apply_switches(read_switches(switches_file), &notes);
++        for (const std::string& note : notes)
++            std::fprintf(stdout, "psxrecomp: %s: %s\n",
++                         switches_file.filename().string().c_str(), note.c_str());
++    }
+     if (!sha256_file(exe_path, s.exe_sha256, &s.error)) {
+         /* Release installs commonly do not carry a loose PS-X EXE; game-id and
+          * expected-byte guards remain available in that case. */
+@@ -1164,7 +1408,8 @@ bool mod_runtime_clear_for_netplay(std::string* error) {
+     return true;
+ }
+ 
+-bool mod_runtime_commit(const std::filesystem::path& disc_path, std::string* error) {
++bool mod_runtime_commit(const std::filesystem::path& disc_path, std::string* error,
++                        std::vector<std::string>* unfit) {
+     RuntimeMods& s = state();
+     if (!s.initialized) return true;
+     if (disc_path != s.disc_path) {
+@@ -1175,7 +1420,7 @@ bool mod_runtime_commit(const std::filesystem::path& disc_path, std::string* err
+         s.disc_sha256 = std::move(digest);
+     }
+     ModResolution plan =
+-        s.manager.resolve(s.game_id, s.exe_sha256, s.disc_sha256);
++        s.manager.resolve(s.game_id, s.exe_sha256, s.disc_sha256, unfit);
+     s.validation = plan;
+     if (!plan.ok) {
+         s.error.clear();
+@@ -1205,11 +1450,19 @@ bool mod_runtime_commit(const std::filesystem::path& disc_path, std::string* err
          if (error) *error = s.error;
          return false;
      }
@@ -6646,12 +8177,13 @@ index 92e4ee97..3e055215 100644
          if (error) *error = s.error;
          return false;
      }
++    write_switches(s);
      s.plan = std::move(plan);
 +    s.placed_files = std::move(placed);
      build_disc_index(s);
      s.effective_disc_path = std::move(effective_disc);
      s.main_applied = false;
-@@ -1308,7 +1524,14 @@ extern "C" int psx_mod_read_disc_file(const char* path, void* buffer,
+@@ -1308,7 +1561,14 @@ extern "C" int psx_mod_read_disc_file(const char* path, void* buffer,
          if (mount.empty()) return 0;
          PS1::ISOReader reader;
          PS1::ISOFileEntry entry;
@@ -6667,7 +8199,7 @@ index 92e4ee97..3e055215 100644
              entry.is_directory || !entry.size || entry.size > 64u * 1024u * 1024u)
              return 0;
          if (!buffer) { *size = entry.size; return 1; }
-@@ -1334,7 +1557,64 @@ extern "C" int psx_mod_read_disc_file(const char* path, void* buffer,
+@@ -1334,7 +1594,64 @@ extern "C" int psx_mod_read_disc_file(const char* path, void* buffer,
      } catch (...) { return 0; }
  }
  
@@ -6732,7 +8264,7 @@ index 92e4ee97..3e055215 100644
      using namespace PSXRecompV4;
      RuntimeMods& s = state();
      if (!s.initialized || !s.plan.ok) return;
-@@ -1346,6 +1626,7 @@ extern "C" void mod_runtime_activate_plugins(void) {
+@@ -1346,6 +1663,7 @@ extern "C" void mod_runtime_activate_plugins(void) {
  }
  
  extern "C" void mod_runtime_on_vblank(void) {
@@ -6740,7 +8272,7 @@ index 92e4ee97..3e055215 100644
      using namespace PSXRecompV4;
      RuntimeMods& s = state();
      if (!s.initialized || !s.plan.ok) return;
-@@ -1582,3 +1863,4 @@ extern "C" void mod_runtime_patch_disc_sector(uint32_t lba, int raw_sector,
+@@ -1582,3 +1900,4 @@ extern "C" void mod_runtime_patch_disc_sector(uint32_t lba, int raw_sector,
      if (has_mode2_form1_user_data && !s.disc_guard_failed)
          mod_runtime_patch_disc_sector(lba, 0, bytes + 24, 2048);
  }
@@ -6864,7 +8396,7 @@ index a379eca0..29697baf 100644
 +
  #endif /* _WIN32 */
 diff --git a/runtime/src/psx_keybinds.c b/runtime/src/psx_keybinds.c
-index 2cdea345..633b1298 100644
+index 2cdea345..53da4fa4 100644
 --- a/runtime/src/psx_keybinds.c
 +++ b/runtime/src/psx_keybinds.c
 @@ -7,12 +7,17 @@
@@ -6956,6 +8488,644 @@ index 2cdea345..633b1298 100644
          char *alt_val = NULL;
          if (comma) { *comma = '\0'; alt_val = comma + 1; trim(val); trim(alt_val); }
          for (int i = 0; i < PSXKB_N; i++) {
+@@ -381,19 +401,36 @@ uint16_t psx_keybinds_pad_word(const uint8_t *keys, int player) {
+     return b;
+ }
+ 
+-void psx_keybinds_sticks(const uint8_t *keys, int player, uint8_t out[4]) {
++/* Is this scancode one of the player's D-pad keys (primary or alternate)? */
++static int on_dpad(const PsxPlayerBinds *pb, SDL_Scancode sc) {
++    static const int dpad[4] = { PSX_KB_UP, PSX_KB_DOWN, PSX_KB_LEFT, PSX_KB_RIGHT };
++    const PsxPlayerBinds *alt = &s_alt_binds.player[pb - &s_binds.player[0]];
++    for (int d = 0; d < 4; d++) {
++        const size_t at = s_buttons[dpad[d]].offset;
++        if (*(const SDL_Scancode *)((const char *)pb  + at) == sc ||
++            *(const SDL_Scancode *)((const char *)alt + at) == sc) return 1;
++    }
++    return 0;
++}
++
++static void sticks(const uint8_t *keys, int player, uint8_t out[4], int apart) {
++    static const struct { int button, axis; uint8_t to; } way[8] = {
++        { PSX_KB_LS_LEFT, 0, 0x00 }, { PSX_KB_LS_RIGHT, 0, 0xFF }, { PSX_KB_LS_UP, 1, 0x00 }, { PSX_KB_LS_DOWN, 1, 0xFF },
++        { PSX_KB_RS_LEFT, 2, 0x00 }, { PSX_KB_RS_RIGHT, 2, 0xFF }, { PSX_KB_RS_UP, 3, 0x00 }, { PSX_KB_RS_DOWN, 3, 0xFF } };
+     if (!keys || !out || player < 1 || player > PSXKB_MAX_PLAYERS) return;
+-    const PsxPlayerBinds *pb = player_binds_c(player);
+-    if (held(keys, pb, PSX_KB_LS_LEFT))  out[0] = 0x00;
+-    if (held(keys, pb, PSX_KB_LS_RIGHT)) out[0] = 0xFF;
+-    if (held(keys, pb, PSX_KB_LS_UP))    out[1] = 0x00;
+-    if (held(keys, pb, PSX_KB_LS_DOWN))  out[1] = 0xFF;
+-    if (held(keys, pb, PSX_KB_RS_LEFT))  out[2] = 0x00;
+-    if (held(keys, pb, PSX_KB_RS_RIGHT)) out[2] = 0xFF;
+-    if (held(keys, pb, PSX_KB_RS_UP))    out[3] = 0x00;
+-    if (held(keys, pb, PSX_KB_RS_DOWN))  out[3] = 0xFF;
++    const PsxPlayerBinds *pb = player_binds_c(player), *alt = &s_alt_binds.player[player - 1];
++    for (int w = 0; w < 8; w++) {
++        const size_t at = s_buttons[way[w].button].offset;
++        const SDL_Scancode p = *(const SDL_Scancode *)((const char *)pb  + at);
++        const SDL_Scancode a = *(const SDL_Scancode *)((const char *)alt + at);
++        if ((held_sc(keys, p) && !(apart && on_dpad(pb, p))) || (held_sc(keys, a) && !(apart && on_dpad(pb, a))))
++            out[way[w].axis] = way[w].to;
++    }
+ }
+ 
++void psx_keybinds_sticks(const uint8_t *keys, int player, uint8_t out[4]) { sticks(keys, player, out, 0); }
++void psx_keybinds_sticks_apart(const uint8_t *keys, int player, uint8_t out[4]) { sticks(keys, player, out, 1); }
++
+ int psx_keybinds_dpad_active(const uint8_t *keys, int player) {
+     if (!keys || player < 1 || player > PSXKB_MAX_PLAYERS) return 0;
+     const PsxPlayerBinds *pb = player_binds_c(player);
+diff --git a/runtime/src/psx_padmap.cpp b/runtime/src/psx_padmap.cpp
+new file mode 100644
+index 00000000..271f239e
+--- /dev/null
++++ b/runtime/src/psx_padmap.cpp
+@@ -0,0 +1,585 @@
++/* psx_padmap: input.ini, which button of a controller presses which PlayStation button. See psx_padmap.h. */
++#include "psx_padmap.h"
++
++#include <algorithm>
++#include <cctype>
++#include <cstdlib>
++#include <cstring>
++
++namespace PSXRecompV4 {
++namespace {
++
++/* SIO pad word, active-low. */
++enum : uint16_t {
++    kSelect = 1 << 0, kL3 = 1 << 1, kR3 = 1 << 2, kStart = 1 << 3,
++    kUp = 1 << 4, kRight = 1 << 5, kDown = 1 << 6, kLeft = 1 << 7,
++    kL2 = 1 << 8, kR2 = 1 << 9, kL1 = 1 << 10, kR1 = 1 << 11,
++    kTriangle = 1 << 12, kCircle = 1 << 13, kCross = 1 << 14, kSquare = 1 << 15,
++};
++
++/* The buttons, their keys in input.ini and what a new file says. D-pad and sticks are separate (the
++ * launcher's Gamepad Bindings layout); a digital pad still folds ls_* onto the d-pad (fold_bit). */
++struct Slot { uint16_t bit; const char* key; const char* text; uint16_t fold; };
++constexpr Slot kSlots[kControllerMapN] = {
++    { kUp,       "up",       "DPadUp",     0 },
++    { kDown,     "down",     "DPadDown",   0 },
++    { kLeft,     "left",     "DPadLeft",   0 },
++    { kRight,    "right",    "DPadRight",  0 },
++    { kCross,    "cross",    "a",          0 },
++    { kCircle,   "circle",   "b",          0 },
++    { kSquare,   "square",   "x",          0 },
++    { kTriangle, "triangle", "y",          0 },
++    { kL1,       "l1",       "LB",         0 },
++    { kR1,       "r1",       "RB",         0 },
++    { kL2,       "l2",       "LT",         0 },
++    { kR2,       "r2",       "RT",         0 },
++    { kL3,       "l3",       "LeftStick",  0 },
++    { kR3,       "r3",       "RightStick", 0 },
++    { kStart,    "start",    "Start",      0 },
++    { kSelect,   "select",   "Back",       0 },
++    { 0,         "ls_up",    "lefty-",     kUp },
++    { 0,         "ls_down",  "lefty+",     kDown },
++    { 0,         "ls_left",  "leftx-",     kLeft },
++    { 0,         "ls_right", "leftx+",     kRight },
++    { 0,         "rs_up",    "righty-",    0 },
++    { 0,         "rs_down",  "righty+",    0 },
++    { 0,         "rs_left",  "rightx-",    0 },
++    { 0,         "rs_right", "rightx+",    0 },
++};
++
++/* The words, compared after plain(): lower case, no spaces, hyphens or underscores. An older game
++ * reads each word in kSlots' `text` too, so a file written here also works there. */
++struct ButtonWord { const char* word; SDL_GameControllerButton button; };
++constexpr ButtonWord kButtonWords[] = {
++    { "a", SDL_CONTROLLER_BUTTON_A }, { "cross", SDL_CONTROLLER_BUTTON_A },
++    { "b", SDL_CONTROLLER_BUTTON_B }, { "circle", SDL_CONTROLLER_BUTTON_B },
++    { "x", SDL_CONTROLLER_BUTTON_X }, { "square", SDL_CONTROLLER_BUTTON_X },
++    { "y", SDL_CONTROLLER_BUTTON_Y }, { "triangle", SDL_CONTROLLER_BUTTON_Y },
++    { "lb", SDL_CONTROLLER_BUTTON_LEFTSHOULDER }, { "l1", SDL_CONTROLLER_BUTTON_LEFTSHOULDER },
++    { "leftshoulder", SDL_CONTROLLER_BUTTON_LEFTSHOULDER }, { "leftbumper", SDL_CONTROLLER_BUTTON_LEFTSHOULDER },
++    { "rb", SDL_CONTROLLER_BUTTON_RIGHTSHOULDER }, { "r1", SDL_CONTROLLER_BUTTON_RIGHTSHOULDER },
++    { "rightshoulder", SDL_CONTROLLER_BUTTON_RIGHTSHOULDER }, { "rightbumper", SDL_CONTROLLER_BUTTON_RIGHTSHOULDER },
++    { "ls", SDL_CONTROLLER_BUTTON_LEFTSTICK }, { "l3", SDL_CONTROLLER_BUTTON_LEFTSTICK },
++    { "leftstick", SDL_CONTROLLER_BUTTON_LEFTSTICK }, { "leftstickclick", SDL_CONTROLLER_BUTTON_LEFTSTICK },
++    { "rs", SDL_CONTROLLER_BUTTON_RIGHTSTICK }, { "r3", SDL_CONTROLLER_BUTTON_RIGHTSTICK },
++    { "rightstick", SDL_CONTROLLER_BUTTON_RIGHTSTICK }, { "rightstickclick", SDL_CONTROLLER_BUTTON_RIGHTSTICK },
++    { "back", SDL_CONTROLLER_BUTTON_BACK }, { "select", SDL_CONTROLLER_BUTTON_BACK },
++    { "view", SDL_CONTROLLER_BUTTON_BACK }, { "share", SDL_CONTROLLER_BUTTON_BACK },
++    { "create", SDL_CONTROLLER_BUTTON_BACK }, { "minus", SDL_CONTROLLER_BUTTON_BACK },
++    { "start", SDL_CONTROLLER_BUTTON_START }, { "menu", SDL_CONTROLLER_BUTTON_START },
++    { "options", SDL_CONTROLLER_BUTTON_START }, { "plus", SDL_CONTROLLER_BUTTON_START },
++    { "guide", SDL_CONTROLLER_BUTTON_GUIDE }, { "home", SDL_CONTROLLER_BUTTON_GUIDE },
++    { "ps", SDL_CONTROLLER_BUTTON_GUIDE },
++    { "dpup", SDL_CONTROLLER_BUTTON_DPAD_UP }, { "dpadup", SDL_CONTROLLER_BUTTON_DPAD_UP },
++    { "dpdown", SDL_CONTROLLER_BUTTON_DPAD_DOWN }, { "dpaddown", SDL_CONTROLLER_BUTTON_DPAD_DOWN },
++    { "dpleft", SDL_CONTROLLER_BUTTON_DPAD_LEFT }, { "dpadleft", SDL_CONTROLLER_BUTTON_DPAD_LEFT },
++    { "dpright", SDL_CONTROLLER_BUTTON_DPAD_RIGHT }, { "dpadright", SDL_CONTROLLER_BUTTON_DPAD_RIGHT },
++};
++
++/* dir 0: the word must end in + or - ("leftx-"); else that is the direction without one. */
++struct AxisWord { const char* word; SDL_GameControllerAxis axis; int dir; };
++constexpr AxisWord kAxisWords[] = {
++    { "lt", SDL_CONTROLLER_AXIS_TRIGGERLEFT, 1 }, { "l2", SDL_CONTROLLER_AXIS_TRIGGERLEFT, 1 },
++    { "lefttrigger", SDL_CONTROLLER_AXIS_TRIGGERLEFT, 1 },
++    { "rt", SDL_CONTROLLER_AXIS_TRIGGERRIGHT, 1 }, { "r2", SDL_CONTROLLER_AXIS_TRIGGERRIGHT, 1 },
++    { "righttrigger", SDL_CONTROLLER_AXIS_TRIGGERRIGHT, 1 },
++    { "leftx", SDL_CONTROLLER_AXIS_LEFTX, 0 }, { "lefty", SDL_CONTROLLER_AXIS_LEFTY, 0 },
++    { "rightx", SDL_CONTROLLER_AXIS_RIGHTX, 0 }, { "righty", SDL_CONTROLLER_AXIS_RIGHTY, 0 },
++};
++/* Directions that are a word of their own. */
++constexpr AxisWord kStickWords[] = {
++    { "lsup", SDL_CONTROLLER_AXIS_LEFTY, -1 }, { "leftstickup", SDL_CONTROLLER_AXIS_LEFTY, -1 },
++    { "lsdown", SDL_CONTROLLER_AXIS_LEFTY, 1 }, { "leftstickdown", SDL_CONTROLLER_AXIS_LEFTY, 1 },
++    { "lsleft", SDL_CONTROLLER_AXIS_LEFTX, -1 }, { "leftstickleft", SDL_CONTROLLER_AXIS_LEFTX, -1 },
++    { "lsright", SDL_CONTROLLER_AXIS_LEFTX, 1 }, { "leftstickright", SDL_CONTROLLER_AXIS_LEFTX, 1 },
++    { "rsup", SDL_CONTROLLER_AXIS_RIGHTY, -1 }, { "rightstickup", SDL_CONTROLLER_AXIS_RIGHTY, -1 },
++    { "rsdown", SDL_CONTROLLER_AXIS_RIGHTY, 1 }, { "rightstickdown", SDL_CONTROLLER_AXIS_RIGHTY, 1 },
++    { "rsleft", SDL_CONTROLLER_AXIS_RIGHTX, -1 }, { "rightstickleft", SDL_CONTROLLER_AXIS_RIGHTX, -1 },
++    { "rsright", SDL_CONTROLLER_AXIS_RIGHTX, 1 }, { "rightstickright", SDL_CONTROLLER_AXIS_RIGHTX, 1 },
++};
++
++/* The words older versions wrote, and today's for the same button: a launcher shows the file's own
++ * words, and "leftshoulder" is on nobody's controller. Everything else stays as the player wrote it. */
++constexpr const char* kOldWords[][2] = {
++    { "dpup", "DPadUp" }, { "dpdown", "DPadDown" }, { "dpleft", "DPadLeft" }, { "dpright", "DPadRight" },
++    { "leftshoulder", "LB" }, { "leftshoulder+", "LB" }, { "rightshoulder", "RB" }, { "rightshoulder+", "RB" },
++    { "lefttrigger", "LT" }, { "lefttrigger+", "LT" }, { "righttrigger", "RT" }, { "righttrigger+", "RT" },
++    { "leftstick", "LeftStick" }, { "rightstick", "RightStick" }, { "start", "Start" }, { "back", "Back" },
++};
++
++constexpr const char* kLastSection = "mapping_last";
++constexpr const char* kLastNote =
++    "; What [mapping] held at the last start, where it wasn't the default. A button changed there since also changes in\n"
++    "; each controller's own section.\n";
++
++std::string trim(const std::string& s) {
++    size_t first = 0, last = s.size();
++    while (first < last && std::isspace((unsigned char)s[first])) first++;
++    while (last > first && std::isspace((unsigned char)s[last - 1])) last--;
++    return s.substr(first, last - first);
++}
++
++std::string lower(std::string s) {
++    for (char& c : s) c = (char)std::tolower((unsigned char)c);
++    return s;
++}
++
++std::vector<std::string> words_of(const std::string& value) {
++    std::vector<std::string> words;
++    size_t at = 0;
++    while (at <= value.size()) {
++        size_t comma = value.find(',', at);
++        if (comma == std::string::npos) comma = value.size();
++        std::string w = trim(value.substr(at, comma - at));
++        if (!w.empty()) words.push_back(std::move(w));
++        at = comma + 1;
++    }
++    return words;
++}
++
++bool is_nothing(const std::string& word) {
++    const std::string w = lower(word);
++    return w == "none" || w == "disabled" || w == "(unbound)";
++}
++
++ControllerSource parse_word(const std::string& word) {
++    ControllerSource out;
++    if (word.size() == 1) {   /* a letter: a capital is what's printed on the button, a small one its place */
++        const char c = word[0];
++        const char up = (char)std::toupper((unsigned char)c);
++        if (c == up && (c == 'A' || c == 'B' || c == 'X' || c == 'Y')) out.letter = c;
++    }
++    std::string s = lower(word);
++    int dir = 0;
++    if (s.size() >= 2 && (s.back() == '+' || s.back() == '-') &&
++        std::isalnum((unsigned char)s[s.size() - 2])) {
++        dir = s.back() == '+' ? 1 : -1;
++        s.pop_back();
++    }
++    const std::string as_written = s;
++    s.erase(std::remove_if(s.begin(), s.end(), [](char c) { return c == ' ' || c == '-' || c == '_'; }), s.end());
++
++    const auto button = [&](int id) {
++        out.kind = ControllerSource::Kind::Button;
++        out.id = id;
++        return out;
++    };
++    const auto axis = [&](int id, int d) {
++        out.kind = d < 0 ? ControllerSource::Kind::AxisNegative : ControllerSource::Kind::AxisPositive;
++        out.id = id;
++        return out;
++    };
++    for (const ButtonWord& b : kButtonWords)
++        if (s == b.word) return button(b.button);
++    for (const AxisWord& a : kAxisWords) {
++        if (s != a.word) continue;
++        if (!dir && !a.dir) return out;   /* a stick axis without a direction */
++        return axis(a.axis, dir ? dir : a.dir);
++    }
++    for (const AxisWord& a : kStickWords)
++        if (s == a.word) return axis(a.axis, a.dir);
++
++    /* Anything else SDL has a name for (paddle1, misc1, touchpad). */
++    const SDL_GameControllerButton b = SDL_GameControllerGetButtonFromString(as_written.c_str());
++    if (b != SDL_CONTROLLER_BUTTON_INVALID) return button(b);
++    const SDL_GameControllerAxis a = SDL_GameControllerGetAxisFromString(as_written.c_str());
++    if (a != SDL_CONTROLLER_AXIS_INVALID) return axis(a, dir ? dir : 1);
++    return out;
++}
++
++bool same_sources(const std::vector<ControllerSource>& a, const std::vector<ControllerSource>& b) {
++    return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(),
++        [](const ControllerSource& x, const ControllerSource& y) {
++            return x.kind == y.kind && x.id == y.id && x.letter == y.letter;
++        });
++}
++
++int slot_of(const std::string& key) {
++    for (int i = 0; i < kControllerMapN; ++i)
++        if (key == kSlots[i].key) return i;
++    return -1;
++}
++
++/* ---- the file, line by line ---- */
++
++struct Line { std::string text, eol; };
++
++std::vector<Line> lines_of(const std::string& text) {
++    std::vector<Line> lines;
++    size_t at = 0;
++    while (at < text.size()) {
++        size_t nl = text.find('\n', at);
++        const bool has = nl != std::string::npos;
++        if (!has) nl = text.size();
++        size_t end = nl;
++        std::string eol = has ? "\n" : "";
++        if (end > at && text[end - 1] == '\r') { end--; eol = has ? "\r\n" : "\r"; }
++        lines.push_back({ text.substr(at, end - at), eol });
++        at = nl + 1;
++    }
++    return lines;
++}
++
++/* The section a line opens, in lower case, or "" when it isn't a header. */
++std::string header_of(const std::string& line) {
++    const std::string t = trim(line.substr(0, line.find_first_of(";#")));
++    return t.size() > 2 && t.front() == '[' && t.back() == ']' ? lower(trim(t.substr(1, t.size() - 2))) : "";
++}
++
++/* "key = value ; note": the key in lower case, and where the value stands in the line. */
++bool key_of(const std::string& line, std::string& key, size_t& from, size_t& to) {
++    size_t end = line.find_first_of(";#");
++    if (end == std::string::npos) end = line.size();
++    const size_t eq = line.find('=');
++    if (eq == std::string::npos || eq >= end) return false;
++    key = lower(trim(line.substr(0, eq)));
++    if (key.empty()) return false;
++    from = eq + 1;
++    while (from < end && std::isspace((unsigned char)line[from])) from++;
++    to = end;
++    while (to > from && std::isspace((unsigned char)line[to - 1])) to--;
++    return true;
++}
++
++struct Section { std::string name; size_t first, end; };   /* its lines, without the header */
++
++std::vector<Section> sections_of(const std::vector<Line>& lines) {
++    std::vector<Section> out;
++    for (size_t i = 0; i < lines.size(); ++i) {
++        const std::string name = header_of(lines[i].text);
++        if (name.empty()) continue;
++        if (!out.empty()) out.back().end = i;
++        out.push_back({ name, i + 1, lines.size() });
++    }
++    return out;
++}
++
++bool is_own(const std::string& section) { return section.size() > 8 && section.compare(0, 8, "mapping.") == 0; }
++
++/* Every button's value in the sections of that name ("" key missing: `has` false). The last line of
++ * a key counts, as in input_ini_parse. */
++struct Values { std::array<std::string, kControllerMapN> text; std::array<bool, kControllerMapN> has{}; bool found = false; };
++
++Values values_in(const std::vector<Line>& lines, const std::string& section) {
++    Values v;
++    for (const Section& s : sections_of(lines)) {
++        if (s.name != section) continue;
++        v.found = true;
++        for (size_t i = s.first; i < s.end; ++i) {
++            std::string key; size_t from, to;
++            if (!key_of(lines[i].text, key, from, to)) continue;
++            const int slot = slot_of(key);
++            if (slot < 0) continue;
++            v.text[slot] = lines[i].text.substr(from, to - from);
++            v.has[slot] = true;
++        }
++    }
++    return v;
++}
++
++void put_value(std::vector<Line>& lines, const std::string& section, int slot, const std::string& value) {
++    const std::vector<Section> all = sections_of(lines);
++    const Section* last = nullptr;
++    bool written = false;
++    for (const Section& s : all) {
++        if (s.name != section) continue;
++        last = &s;
++        for (size_t i = s.first; i < s.end; ++i) {
++            std::string key; size_t from, to;
++            if (!key_of(lines[i].text, key, from, to) || slot_of(key) != slot) continue;
++            std::string& t = lines[i].text;
++            const bool tight = from == to && from > 0 && t[from - 1] == '=' ;   /* "l3 =" and nothing after it */
++            t = t.substr(0, from) + (tight && !value.empty() ? " " : "") + value + t.substr(to);
++            written = true;
++        }
++    }
++    if (written || !last) return;
++    size_t at = last->end;
++    while (at > last->first && trim(lines[at - 1].text).empty()) at--;
++    const std::string eol = at > 0 && !lines[at - 1].eol.empty() ? lines[at - 1].eol : "\n";
++    if (at > 0 && lines[at - 1].eol.empty()) lines[at - 1].eol = eol;
++    lines.insert(lines.begin() + (std::ptrdiff_t)at, { std::string(kSlots[slot].key) + " = " + value, eol });
++}
++
++std::string text_of(const std::vector<Line>& lines) {
++    std::string out;
++    for (const Line& l : lines) out += l.text + l.eol;
++    return out;
++}
++
++/* What a value means, or the button's default where it says nothing we know (key missing, unknown words). */
++std::vector<ControllerSource> meaning(const Values& v, int slot, const Values* otherwise) {
++    std::vector<ControllerSource> sources;
++    std::vector<std::string> unknown;
++    if (v.has[slot] && controller_map_parse_value(v.text[slot], sources, unknown) != PadValue::Unplaced) return sources;
++    if (otherwise) return meaning(*otherwise, slot, nullptr);
++    sources.clear();
++    controller_map_parse_value(kSlots[slot].text, sources, unknown);
++    return sources;
++}
++
++} // namespace
++
++const char* controller_map_default_text(const std::string& ini_name) {
++    const int slot = slot_of(ini_name);
++    return slot < 0 ? "" : kSlots[slot].text;
++}
++
++ControllerMap controller_map_defaults() {
++    ControllerMap map;
++    std::vector<std::string> unknown;
++    for (int i = 0; i < kControllerMapN; ++i) {
++        map[i] = { kSlots[i].bit, kSlots[i].key, {}, kSlots[i].fold };
++        controller_map_parse_value(kSlots[i].text, map[i].sources, unknown);
++    }
++    return map;
++}
++
++PadValue controller_map_parse_value(const std::string& value, std::vector<ControllerSource>& sources,
++                                    std::vector<std::string>& unknown) {
++    sources.clear();
++    bool named = false;
++    for (const std::string& word : words_of(value)) {
++        if (is_nothing(word)) continue;
++        named = true;
++        const ControllerSource s = parse_word(word);
++        if (s.kind == ControllerSource::Kind::None) unknown.push_back(word);
++        else sources.push_back(s);
++    }
++    if (!sources.empty()) return PadValue::Buttons;
++    return named ? PadValue::Unplaced : PadValue::NoButton;
++}
++
++InputIni input_ini_parse(const std::string& text) {
++    InputIni ini;
++    ini.shared = controller_map_defaults();
++    const std::vector<Line> lines = lines_of(text);
++    const std::vector<Section> sections = sections_of(lines);
++
++    const auto read_buttons = [&](const Section& s, ControllerMap& map) {
++        for (size_t i = s.first; i < s.end; ++i) {
++            std::string key; size_t from, to;
++            if (!key_of(lines[i].text, key, from, to)) continue;
++            const int slot = slot_of(key);
++            if (slot < 0) continue;
++            std::vector<ControllerSource> sources;
++            std::vector<std::string> unknown;
++            const PadValue got = controller_map_parse_value(lines[i].text.substr(from, to - from), sources, unknown);
++            if (got != PadValue::Unplaced) map[slot].sources = std::move(sources);
++            for (const std::string& word : unknown) {
++                const std::string note = "input.ini: \"" + word + "\" (" + key + ") isn't a controller button" +
++                                         (got == PadValue::Unplaced ? "; " + key + " stays as it was" : "; left out");
++                if (std::find(ini.notes.begin(), ini.notes.end(), note) == ini.notes.end()) ini.notes.push_back(note);
++            }
++        }
++    };
++
++    for (const Section& s : sections) {
++        if (s.name == "mapping") read_buttons(s, ini.shared);
++        if (s.name != "controller") continue;
++        for (size_t i = s.first; i < s.end; ++i) {
++            std::string key; size_t from, to;
++            if (!key_of(lines[i].text, key, from, to)) continue;
++            const std::string value = lower(lines[i].text.substr(from, to - from));
++            if (key == "enabled") {
++                if (value == "0" || value == "false" || value == "no" || value == "off") ini.enabled = false;
++                else if (value == "1" || value == "true" || value == "yes" || value == "on") ini.enabled = true;
++            } else if (key == "device") {
++                ini.device = std::max(0, std::atoi(value.c_str()));
++            } else if (key == "deadzone") {
++                ini.deadzone = std::max(0, std::min(32767, std::atoi(value.c_str())));
++            }
++        }
++    }
++    /* After [mapping], wherever it stands in the file: a controller's section fills in from it. */
++    for (const Section& s : sections)
++        if (is_own(s.name)) read_buttons(s, ini.own.emplace(s.name.substr(8), ini.shared).first->second);
++
++    if (!ini.enabled) {
++        for (auto& entry : ini.shared) entry.sources.clear();
++        for (auto& pad : ini.own)
++            for (auto& entry : pad.second) entry.sources.clear();
++    }
++    return ini;
++}
++
++std::string input_ini_default_text() {
++    std::string text =
++        "; PSXRecomp controller buttons. A PlayStation button is pressed while any button in its list is: cross = a, LB\n"
++        "; Buttons: a b x y by their place (a is the bottom one), A B X Y by the letter on them, LB RB LT RT, Start Back,\n"
++        "; LeftStick RightStick (the clicks), DPadUp DPadDown DPadLeft DPadRight. PlayStation's names work too: Cross, L1,\n"
++        "; R3, Options. Stick directions: leftx- leftx+ lefty- lefty+ rightx- rightx+ righty- righty+. Nothing: no button.\n"
++        "; [mapping] is for every controller, [mapping.<sdl-guid>] for one.\n"
++        "\n"
++        "[controller]\n"
++        "enabled = true\n"
++        "device = 0\n"
++        "deadzone = 3277\n"
++        "\n"
++        "[mapping]\n";
++    for (const Slot& s : kSlots) text += std::string(s.key) + " = " + s.text + "\n";
++    return text;
++}
++
++std::string input_ini_settle(const std::string& text, bool carry) {
++    std::vector<Line> lines = lines_of(text);
++
++    /* Today's words. */
++    for (const Section& s : sections_of(lines)) {
++        if (s.name != "mapping" && !is_own(s.name)) continue;
++        for (size_t i = s.first; i < s.end; ++i) {
++            std::string key; size_t from, to;
++            if (!key_of(lines[i].text, key, from, to) || slot_of(key) < 0) continue;
++            const std::string value = lines[i].text.substr(from, to - from);
++            std::string now;
++            bool old = false;
++            for (std::string word : words_of(value)) {
++                for (const auto& w : kOldWords)
++                    if (word == w[0]) { word = w[1]; old = true; break; }
++                now += (now.empty() ? "" : ", ") + word;
++            }
++            if (old) lines[i].text = lines[i].text.substr(0, from) + now + lines[i].text.substr(to);
++        }
++    }
++
++    std::vector<std::string> pads;
++    for (const Section& s : sections_of(lines))
++        if (is_own(s.name) && std::find(pads.begin(), pads.end(), s.name) == pads.end()) pads.push_back(s.name);
++    const Values last = values_in(lines, kLastSection);
++    if (pads.empty() && !last.found) return text_of(lines);   /* one set of buttons for all: nothing to keep in step */
++
++    if (carry && !pads.empty()) {
++        const Values shared = values_in(lines, "mapping");
++        for (int slot = 0; slot < kControllerMapN; ++slot) {
++            const std::vector<ControllerSource> now = meaning(shared, slot, &last);
++            if (!same_sources(now, meaning(last, slot, nullptr))) {
++                for (const std::string& pad : pads)
++                    if (!same_sources(now, meaning(values_in(lines, pad), slot, &shared)))
++                        put_value(lines, pad, slot, shared.has[slot] ? shared.text[slot] : kSlots[slot].text);
++            } else if (!last.found) {
++                /* The first time (a file from an older version), [mapping] still the default here: it takes
++                 * over what the controllers' own sections agree on, so a launcher shows what the game does. */
++                const Values one = values_in(lines, pads[0]);
++                const std::vector<ControllerSource> theirs = meaning(one, slot, &shared);
++                bool agreed = !same_sources(theirs, now);
++                for (const std::string& pad : pads)
++                    agreed = agreed && same_sources(theirs, meaning(values_in(lines, pad), slot, &shared));
++                if (agreed && shared.found) put_value(lines, "mapping", slot, one.text[slot]);
++            }
++        }
++    }
++
++    /* [mapping_last], written anew only when it says something else now. */
++    const Values shared = values_in(lines, "mapping");
++    bool differs = !last.found;
++    for (int slot = 0; slot < kControllerMapN && !differs; ++slot)
++        differs = !same_sources(meaning(shared, slot, &last), meaning(last, slot, nullptr));
++    if (!differs) return text_of(lines);
++
++    std::string eol = "\n";
++    if (!lines.empty() && lines[0].eol == "\r\n") eol = "\r\n";
++    std::vector<Line> block;
++    for (const Line& l : lines_of(kLastNote)) block.push_back({ l.text, eol });
++    for (int slot = 0; slot < kControllerMapN; ++slot) {
++        const std::vector<ControllerSource> now = meaning(shared, slot, &last);
++        if (same_sources(now, meaning(Values{}, slot, nullptr))) continue;
++        const bool placed = shared.has[slot] && same_sources(now, meaning(shared, slot, nullptr));
++        block.push_back({ std::string(kSlots[slot].key) + " = " + (placed ? shared.text[slot] : last.text[slot]), eol });
++    }
++    for (const Section& s : sections_of(lines)) {
++        if (s.name != kLastSection) continue;
++        size_t end = s.end;
++        while (end > s.first && trim(lines[end - 1].text).empty()) end--;
++        lines.erase(lines.begin() + (std::ptrdiff_t)s.first, lines.begin() + (std::ptrdiff_t)end);
++        lines.insert(lines.begin() + (std::ptrdiff_t)s.first, block.begin(), block.end());
++        return text_of(lines);
++    }
++    if (!lines.empty()) {
++        if (lines.back().eol.empty()) lines.back().eol = eol;
++        if (!trim(lines.back().text).empty()) lines.push_back({ "", eol });
++    }
++    lines.push_back({ std::string("[") + kLastSection + "]", eol });
++    lines.insert(lines.end(), block.begin(), block.end());
++    return text_of(lines);
++}
++
++#if defined(PSX_SDL3)
++/* Where this controller has the letter, or `place` when it has none of the four (a DualSense). */
++static int button_with_letter(SDL_GameController* h, char letter, int place) {
++    const SDL_GamepadButtonLabel want =
++        letter == 'A' ? SDL_GAMEPAD_BUTTON_LABEL_A : letter == 'B' ? SDL_GAMEPAD_BUTTON_LABEL_B :
++        letter == 'X' ? SDL_GAMEPAD_BUTTON_LABEL_X : SDL_GAMEPAD_BUTTON_LABEL_Y;
++    for (SDL_GamepadButton b : { SDL_GAMEPAD_BUTTON_SOUTH, SDL_GAMEPAD_BUTTON_EAST,
++                                 SDL_GAMEPAD_BUTTON_WEST, SDL_GAMEPAD_BUTTON_NORTH })
++        if (SDL_GetGamepadButtonLabel(h, b) == want) return b;
++    return place;
++}
++#endif
++
++/* Stick->button (Digital D-Pad fold): per-axis deadzone. A strong left/right
++ * push with a few units of Y drift must NOT fire Up/Down (jump/crouch). Pure
++ * radial+sign did that — once mag cleared the circle, every non-zero axis
++ * component became a D-Pad bit. Analog stick bytes still use radial rescale
++ * in axes_to_pad_pair; this path is digital buttons only. Triggers share the
++ * same per-axis threshold. */
++bool controller_source_pressed(SDL_GameController* h, const ControllerSource& source, int deadzone) {
++    if (!h) return false;
++    switch (source.kind) {
++    case ControllerSource::Kind::Button: {
++        int id = source.id;
++#if defined(PSX_SDL3)   /* SDL2 goes by the letters already (SDL_GAMECONTROLLER_USE_BUTTON_LABELS) */
++        if (source.letter) id = button_with_letter(h, source.letter, id);
++#endif
++        return SDL_GameControllerGetButton(h, (SDL_GameControllerButton)id) != 0;
++    }
++    case ControllerSource::Kind::AxisPositive:
++        return SDL_GameControllerGetAxis(h, (SDL_GameControllerAxis)source.id) > deadzone;
++    case ControllerSource::Kind::AxisNegative:
++        return SDL_GameControllerGetAxis(h, (SDL_GameControllerAxis)source.id) < -deadzone;
++    case ControllerSource::Kind::None:
++    default:
++        return false;
++    }
++}
++
++/* A left/right ANALOG-STICK axis source (LEFTX/LEFTY/RIGHTX/RIGHTY), as opposed
++ * to a trigger axis (L2/R2) or a button. The default map folds the left stick
++ * onto the D-pad bits (up=dpup,lefty- … right=dpright,leftx+) so the stick works
++ * as a D-pad for DIGITAL games. In ANALOG mode that fold is WRONG: the stick
++ * already drives the analog axes, and on a real DualShock the stick and D-pad
++ * are independent — so a dual-analog game that uses the D-pad as its own control
++ * (e.g. Ape Escape's camera rotate) would see phantom D-pad presses from every
++ * stick movement, and constant rotation from centre drift. controller_map_buttons
++ * suppresses these sources when the pad presents as analog. Trigger axes and
++ * button sources are never suppressed. */
++bool controller_source_is_stick_axis(const ControllerSource& s) {
++    if (s.kind != ControllerSource::Kind::AxisPositive &&
++        s.kind != ControllerSource::Kind::AxisNegative) return false;
++    return s.id == SDL_CONTROLLER_AXIS_LEFTX  || s.id == SDL_CONTROLLER_AXIS_LEFTY ||
++           s.id == SDL_CONTROLLER_AXIS_RIGHTX || s.id == SDL_CONTROLLER_AXIS_RIGHTY;
++}
++
++/* Build the active-low PSX button word from a controller's input.ini map. When
++ * suppress_stick_axes is set (the pad is presenting as analog this frame), the
++ * left/right analog-stick axes do NOT contribute button bits — see
++ * controller_source_is_stick_axis above. Digital mode passes false, so ls_* stick
++ * directions still fold onto the D-pad via fold_bit. */
++uint16_t controller_map_buttons(const ControllerMap& map, SDL_GameController* h,
++                                bool suppress_stick_axes, int deadzone) {
++    uint16_t buttons = 0xFFFF;  /* all released */
++    if (!h) return buttons;
++    for (const auto& entry : map) {
++        for (const auto& source : entry.sources) {
++            if (suppress_stick_axes && controller_source_is_stick_axis(source)) continue;
++            if (!controller_source_pressed(h, source, deadzone)) continue;
++            if (entry.bit)
++                buttons &= (uint16_t)~entry.bit;
++            if (entry.fold_bit && !suppress_stick_axes)
++                buttons &= (uint16_t)~entry.fold_bit;
++            break;
++        }
++    }
++    return buttons;
++}
++
++} // namespace PSXRecompV4
 diff --git a/runtime/src/psx_rewind.c b/runtime/src/psx_rewind.c
 index ef1f99c0..43c853fe 100644
 --- a/runtime/src/psx_rewind.c
@@ -7000,6 +9170,43 @@ index 1004b944..69c047c6 100644
      draw_text(s_panel, 432, 18, buf, 0xFFB8BDC8u, 1);
  
      refresh_thumbs();
+diff --git a/runtime/src/psx_stick.c b/runtime/src/psx_stick.c
+index 22ef4783..bf794f8f 100644
+--- a/runtime/src/psx_stick.c
++++ b/runtime/src/psx_stick.c
+@@ -24,6 +24,13 @@ static uint8_t signed_axis_to_byte(int value)
+ void psx_stick_to_dualshock(int16_t x, int16_t y,
+                             int deadzone, int anti_deadzone,
+                             uint8_t *out_x, uint8_t *out_y)
++{
++    psx_stick_to_dualshock_reach(x, y, deadzone, anti_deadzone, 0, out_x, out_y);
++}
++
++void psx_stick_to_dualshock_reach(int16_t x, int16_t y,
++                                  int deadzone, int anti_deadzone, int reach,
++                                  uint8_t *out_x, uint8_t *out_y)
+ {
+     const double raw_x = (double)x;
+     const double raw_y = (double)y;
+@@ -55,7 +62,17 @@ void psx_stick_to_dualshock(int16_t x, int16_t y,
+ 
+     output_magnitude = (double)anti_deadzone +
+                        travel * (32767.0 - (double)anti_deadzone);
+-    scale = output_magnitude / magnitude;
++    if (reach > 0) {
++        const double ax = fabs(raw_x), ay = fabs(raw_y);
++        const double longer = ax > ay ? ax : ay;
++
++        output_magnitude = output_magnitude * (double)reach / 100.0;
++        if (output_magnitude > 32767.0)
++            output_magnitude = 32767.0;
++        scale = output_magnitude / longer;
++    } else {
++        scale = output_magnitude / magnitude;
++    }
+     scaled_x = (int)lround(raw_x * scale);
+     scaled_y = (int)lround(raw_y * scale);
+ 
 diff --git a/runtime/src/sio.c b/runtime/src/sio.c
 index b1fb5eaf..849138b1 100644
 --- a/runtime/src/sio.c
@@ -7642,6 +9849,112 @@ index 00000000..fb7356fa
 +    std::printf("disc pointer formats: %d checks passed\n", g_checks);
 +    return 0;
 +}
+diff --git a/runtime/tests/test_keyboard_pad_chord.c b/runtime/tests/test_keyboard_pad_chord.c
+index 08faa853..e810bfd4 100644
+--- a/runtime/tests/test_keyboard_pad_chord.c
++++ b/runtime/tests/test_keyboard_pad_chord.c
+@@ -51,6 +51,33 @@ int main(int argc, char **argv) {
+     expect_word("start re-pressed with select held", 0xFFF6u,
+                 psx_keybinds_pad_word(keys, 1));
+ 
++    /* The arrows are D-pad and left stick by default. Apart, they are the D-pad alone; a key of the stick's own
++     * still pushes it, also as an alternate, and the right stick is untouched by all that. */
++    {
++        uint8_t both[4] = { 0x80, 0x80, 0x80, 0x80 }, apart[4] = { 0x80, 0x80, 0x80, 0x80 };
++        memset(keys, 0, sizeof(keys));
++        keys[SDL_SCANCODE_RIGHT] = keys[SDL_SCANCODE_UP] = 1;
++        expect_word("arrows: the D-pad's right and up", (uint16_t)~0x0030u, psx_keybinds_pad_word(keys, 1));
++        psx_keybinds_sticks(keys, 1, both);
++        psx_keybinds_sticks_apart(keys, 1, apart);
++        expect_word("arrows: the stick goes along", 0xFF00u, (uint16_t)(both[0] << 8 | both[1]));
++        expect_word("arrows, apart: the stick stays", 0x8080u, (uint16_t)(apart[0] << 8 | apart[1]));
++        psx_keybinds_set_button(1, PSX_KB_LS_LEFT, SDL_SCANCODE_J);
++        psx_keybinds_set_button(1, PSX_KB_RS_DOWN, SDL_SCANCODE_K);
++        keys[SDL_SCANCODE_J] = keys[SDL_SCANCODE_K] = 1;
++        psx_keybinds_sticks_apart(keys, 1, apart);
++        expect_word("a stick key of its own, with an arrow held", 0x0080u, (uint16_t)(apart[0] << 8 | apart[1]));
++        expect_word("the right stick's key", 0x80FFu, (uint16_t)(apart[2] << 8 | apart[3]));
++        keys[SDL_SCANCODE_J] = 0; keys[SDL_SCANCODE_L] = 1; apart[0] = 0x80;
++        psx_keybinds_set_button_alt(1, PSX_KB_LS_RIGHT, SDL_SCANCODE_L);
++        psx_keybinds_sticks_apart(keys, 1, apart);
++        expect_word("an alternate stick key", 0xFF80u, (uint16_t)(apart[0] << 8 | apart[1]));
++        psx_keybinds_set_button_alt(1, PSX_KB_UP, SDL_SCANCODE_L);
++        apart[0] = 0x80;
++        psx_keybinds_sticks_apart(keys, 1, apart);
++        expect_word("the same key as an alternate D-pad key", 0x8080u, (uint16_t)(apart[0] << 8 | apart[1]));
++    }
++
+     if (failures) {
+         fprintf(stderr, "keyboard pad chord: %d failure(s)\n", failures);
+         return 1;
+diff --git a/runtime/tests/test_launcher_device_roundtrip.cpp b/runtime/tests/test_launcher_device_roundtrip.cpp
+index 2f1657c8..be9dffc9 100644
+--- a/runtime/tests/test_launcher_device_roundtrip.cpp
++++ b/runtime/tests/test_launcher_device_roundtrip.cpp
+@@ -1,3 +1,4 @@
++#undef NDEBUG /* the Release test target must execute its assertions */
+ #include "launcher_device.h"
+ 
+ #include <cassert>
+@@ -20,5 +21,18 @@ int main() {
+     assert(launcher_device_from_source(
+         2, " 030000005e0400008e02000000000000 ") ==
+         "030000005e0400008e02000000000000");
++
++    /* With the controller the menu's page names. */
++    const std::string pad = "030000005e0400008e02000000000000", other = "030000004c050000e60c000000000000";
++    assert(launcher_device_from_source(2, "auto", pad, 1) == "auto");          /* the only one there: still the first */
++    assert(launcher_device_from_source(2, "Gamepad", pad, 1) == "Gamepad");
++    assert(launcher_device_from_source(2, "auto", pad, 2) == pad);             /* one of two: that one */
++    assert(launcher_device_from_source(2, "auto", pad, 0) == pad);
++    assert(launcher_device_from_source(2, "keyboard", pad, 1) == pad);         /* chosen in the menu */
++    assert(launcher_device_from_source(2, other, pad, 1) == pad);
++    assert(launcher_device_from_source(2, "auto", "", 1) == "auto");
++    assert(launcher_device_from_source(2, "keyboard", "", 0) == "gamepad");
++    assert(launcher_device_from_source(1, "auto", pad, 1) == "keyboard");
++    assert(launcher_device_from_source(0, "auto", pad, 1) == "none");
+     return 0;
+ }
+diff --git a/runtime/tests/test_launcher_pad_mode_resolve.cpp b/runtime/tests/test_launcher_pad_mode_resolve.cpp
+index c638330c..2307c2fa 100644
+--- a/runtime/tests/test_launcher_pad_mode_resolve.cpp
++++ b/runtime/tests/test_launcher_pad_mode_resolve.cpp
+@@ -100,6 +100,18 @@ int main() {
+     assert(resolve(kDigital, false, kAnalog, -1) == kDigital);
+     assert(resolve(kDigital, true, kAnalog, kHybrid) == kHybrid);
+ 
++    // ---- the D-Pad the menu shows for a keyboard (player_src 1) is no choice
++    // of the player's: the seat keeps its own mode. Treasure Planet, 2026-12-23:
++    // it went into settings.toml, and the controller an outside launcher put on
++    // the seat later (p1_device alone) had no sticks.
++    using PSXRecompV4::launcher_seat_mode;
++    assert(launcher_seat_mode(1, kDigital, kAnalog) == kAnalog);
++    assert(launcher_seat_mode(1, kDigital, kDigital) == kDigital);
++    // A controller's mode (2) and an empty seat's (0) are what the menu says.
++    assert(launcher_seat_mode(2, kDigital, kAnalog) == kDigital);
++    assert(launcher_seat_mode(2, kAnalog, kDigital) == kAnalog);
++    assert(launcher_seat_mode(0, kDigital, kAnalog) == kDigital);
++
+     std::puts("launcher pad-mode resolution guard passed");
+     return 0;
+ }
+diff --git a/runtime/tests/test_launcher_pad_mode_wiring.py b/runtime/tests/test_launcher_pad_mode_wiring.py
+index 40615567..906f5051 100644
+--- a/runtime/tests/test_launcher_pad_mode_wiring.py
++++ b/runtime/tests/test_launcher_pad_mode_wiring.py
+@@ -68,6 +68,12 @@ assert len(calls) == 2, (
+     "readback path must call it too; a missing one is the original bug."
+ )
+ 
++# ---- and hands it the seat's own mode for a keyboard, not the menu's D-Pad --
++for i in calls:
++    assert "PSXRecompV4::launcher_seat_mode(ls.player_src[i], ls.pad_mode[i]," in MAIN[i:i + 200], (
++        "a readback site takes the menu's D-Pad for a keyboard seat as the player's choice"
++    )
++
+ # ---- and none of them still coerces a keyboard seat destructively --------
+ # The keyboard seat needs no coercion here: effective_player_mode() reports
+ # DIGITAL for kind == 1 whatever the seat's stored mode says. Overwriting the
 diff --git a/runtime/tests/test_memcard_writes.c b/runtime/tests/test_memcard_writes.c
 new file mode 100644
 index 00000000..6edc6091
@@ -7826,7 +10139,7 @@ index 00000000..6edc6091
 +    return g_failed ? 1 : 0;
 +}
 diff --git a/runtime/tests/test_mod_packages.cpp b/runtime/tests/test_mod_packages.cpp
-index b86b15a3..e25a4dd8 100644
+index b86b15a3..d6ee77aa 100644
 --- a/runtime/tests/test_mod_packages.cpp
 +++ b/runtime/tests/test_mod_packages.cpp
 @@ -1,5 +1,6 @@
@@ -7892,6 +10205,436 @@ index b86b15a3..e25a4dd8 100644
      if (const char* external = std::getenv("PSXMOD_TEST_ARCHIVE");
          external && external[0]) {
          std::string installed_id, installed_version;
+@@ -1550,6 +1593,106 @@ int main() {
+               "an unknown channel name must be rejected");
+     }
+ 
++    /* The switches as a flat file (mods.ini), for a launcher that edits settings
++     * files line by line. */
++    {
++        const fs::path flat_root = root / "flat-root";
++        write_text(flat_root / "bundled/flat.mod/1.0.0/manifest.toml",
++                   "format_version = 6\n"
++                   "id = \"flat.mod\"\nversion = \"1.0.0\"\nname = \"Flat\"\n"
++                   "[[target]]\ngame_id = \"SLUS-TEST\"\n"
++                   "disc_sha256 = \"1111111111111111111111111111111111111111111111111111111111111111\"\n"
++                   "[[feature]]\nid = \"plain\"\nname = \"Plain\"\n"
++                   "[[feature]]\nid = \"usual\"\nname = \"Usual\"\ndefault_enabled = true\n"
++                   "[[feature]]\nid = \"needs-plain\"\nname = \"Needs Plain\"\n"
++                   "[[constraint]]\nfeature = \"needs-plain\"\n"
++                   "kind = \"requires_feature\"\nrequires_feature = \"plain\"\n");
++        write_text(flat_root / "bundled/any.mod/1.0.0/manifest.toml",
++                   "format_version = 6\n"
++                   "id = \"any.mod\"\nversion = \"1.0.0\"\nname = \"Any\"\n"
++                   "[[target]]\ngame_id = \"*\"\n"
++                   "[[feature]]\nid = \"speed\"\nname = \"Speed\"\n");
++        write_text(flat_root / "bundled/old.mod/1.0.0/manifest.toml",
++                   manifest("old.mod", "1.0.0"));
++        const std::string all_default =
++            "; The mods, on or off: the same switches as the Mods page of the game's own menu.\n"
++            "; Read when the game starts.\n"
++            "\n[any.mod]\n; Speed\nspeed = off\n"
++            "\n[flat.mod]\n; Plain\nplain = off\n; Usual\nusual = on\n; Needs Plain\nneeds-plain = off\n"
++            "\n; What was on at the last start: a line above that says otherwise was changed since.\n"
++            "[last start]\non = flat.mod/usual\n";
++        /* What the switches are after `text` was read by a game whose state.toml has `state` on. */
++        std::vector<std::string> notes;
++        auto after = [&](const std::string& text,
++                         const std::vector<std::pair<const char*, bool>>& state = {}) {
++            ModPackageManager flat(flat_root);
++            check(flat.scan(&error), error.c_str());
++            for (const auto& [feature, on] : state)
++                check(flat.set_feature_enabled("flat.mod", feature, on, &error), error.c_str());
++            notes.clear();
++            flat.apply_switches(text, &notes);
++            std::string on;
++            for (const char* f : {"plain", "usual", "needs-plain"})
++                if (flat.feature_enabled("flat.mod", f)) on += std::string(f) + " ";
++            if (flat.feature_enabled("any.mod", "speed")) on += "speed ";
++            return on;
++        };
++        auto with = [](std::string text, const std::string& from, const std::string& to) {
++            const size_t at = text.find(from);
++            check(at != std::string::npos, "the flat file lacks the line to change");
++            return at == std::string::npos ? text : text.replace(at, from.size(), to);
++        };
++        {
++            ModPackageManager flat(flat_root);
++            check(flat.scan(&error), error.c_str());
++            check(flat.switches_text() == all_default,
++                  "the flat file names every switch once, with its state");
++        }
++        check(after("") == "usual " && notes.empty(), "no file: nothing changes");
++        check(after(all_default) == "usual " && notes.empty(), "the file as written: nothing changes");
++        check(after("[flat.mod]\nplain=on\n") == "plain usual " && notes.empty(),
++              "a new file with one line switches that one on");
++        check(after("[FLAT.MOD]\r\nplain = ON  ; now\r\nusual = \"0\"\r\n") == "plain ",
++              "any case, a remark, quotes, a number and CRLF read the same");
++        check(after("[flat.mod]\nneeds-plain=yes\n") == "plain usual needs-plain ",
++              "a mod switches on what it needs");
++        check(after("[flat.mod]\nplain = perhaps\nusual = off\n[no.mod]\nx = on\n[old.mod]\nlegacy = on\n") == "" &&
++                  notes.size() == 3 && notes[0] == "flat.mod/plain = perhaps is neither on nor off; it stays off" &&
++                  notes[1] == "no.mod/x isn't a mod here; left out",
++              "a line that fits nothing changes nothing and is told");
++        check(after("[flat.mod]\nplain = on\nplain = off\n") == "plain usual ",
++              "the first of two equal lines counts, as in the launcher");
++        /* The last change wins, whichever file it was made in. */
++        check(after(with(all_default, "plain = off", "plain = on")) == "plain usual ",
++              "a line changed since the last start counts");
++        check(after(with(all_default, "usual = on", "usual = off")) == "",
++              "a line switched off since the last start counts");
++        check(after(all_default, {{"plain", true}, {"usual", false}}) == "plain ",
++              "a switch changed in state.toml since the last start stays");
++        check(after(with(all_default, "speed = off", "speed = on"), {{"plain", true}}) == "plain usual speed ",
++              "one change in each file: both count");
++        {
++            ModPackageManager flat(flat_root);
++            check(flat.scan(&error), error.c_str());
++            flat.apply_switches("[flat.mod]\nneeds-plain=on\n");
++            const std::string text = flat.switches_text();
++            check(text.find("needs-plain = on\n") != std::string::npos &&
++                      text.find("on = flat.mod/plain, flat.mod/usual, flat.mod/needs-plain\n") != std::string::npos,
++                  "the file shows what was switched on with it");
++            flat.apply_switches(text);
++            check(flat.switches_text() == text, "read and written again it stays the same");
++            /* Made for another copy of the disc: refused, or left out when there is no menu to say so. */
++            check(flat.set_feature_enabled("any.mod", "speed", true, &error), error.c_str());
++            check(!flat.resolve("SLUS-TEST", {}, std::string(64, '2')).ok,
++                  "a mod for another disc image must be refused");
++            std::vector<std::string> unfit;
++            const ModResolution plan = flat.resolve("SLUS-TEST", {}, std::string(64, '2'), &unfit);
++            check(plan.ok && plan.ordered.size() == 1 && plan.ordered[0]->id == "any.mod" &&
++                      unfit == std::vector<std::string>{"flat.mod"},
++                  "a mod for another disc image is left out and named, the others stay");
++        }
++    }
++
+     fs::remove_all(root, ec);
+     if (failures) {
+         std::cerr << failures << " mod package test(s) failed\n";
+diff --git a/runtime/tests/test_mod_runtime.cpp b/runtime/tests/test_mod_runtime.cpp
+index 9b66052f..cfb88e4b 100644
+--- a/runtime/tests/test_mod_runtime.cpp
++++ b/runtime/tests/test_mod_runtime.cpp
+@@ -61,6 +61,9 @@ extern "C" uint32_t psx_mod_gpu_dma_memory_alloc(uint32_t, uint32_t) {
+     return 0;
+ }
+ extern "C" int psx_ws_x_margin(void) { return 0; }
++extern "C" void gpu_ws_tag_hud_primitive(uint32_t, int) {}
++extern "C" void gpu_ws_tag_world_primitive(uint32_t, int) {}
++extern "C" void gpu_ws_set_adaptive_backdrop_preload(int) {}
+ 
+ /* Stand-in for the GPU's display geometry. psx_mod_display_width/height must
+  * report exactly what the presenter reports -- a plugin drawing an overlay
+@@ -530,6 +533,57 @@ int main() {
+     check(PSXRecompV4::mod_runtime_commit(raw_path,&error),"reader mount raw disc");
+     check(psx_mod_read_disc_file("S0/LEVEL.NSF",result.data(),(uint32_t)result.size(),&bytes) &&
+           std::equal(result.begin(),result.end(),iso.begin()+22*2048),"raw and ISO reads identical");
++    /* mods.ini: read at the start, written by a commit, never in the way of one. */
++    {
++        const fs::path mods = root / "flat/mods", ini = root / "flat/mods.ini";
++        write_text(mods / "bundled/flat.test/1.0.0/manifest.toml",
++            "format_version = 5\nid = \"flat.test\"\nversion = \"1.0.0\"\nname = \"Flat\"\n"
++            "[[target]]\ngame_id = \"SLUS-RUNTIME\"\n"
++            "[[feature]]\nid = \"tick\"\nname = \"Tick\"\n"
++            "[[plugin]]\nfeature = \"tick\"\nid = \"runtime.test-vblank\"\n");
++        write_text(mods / "bundled/other.disc/1.0.0/manifest.toml",
++            "format_version = 5\nid = \"other.disc\"\nversion = \"1.0.0\"\nname = \"Other\"\n"
++            "[[target]]\ngame_id = \"SLUS-RUNTIME\"\ndisc_sha256 = \"" + std::string(64, '1') + "\"\n"
++            "[[feature]]\nid = \"wrong\"\nname = \"Wrong\"\n");
++        auto text = [&](const fs::path& p) {
++            std::ifstream in(p, std::ios::binary);
++            return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
++        };
++        auto start = [&](std::vector<std::string>* unfit) {   /* 1 = the mod ran, 0 = it didn't, -1 = refused */
++            check(PSXRecompV4::mod_runtime_initialize(mods, "SLUS-RUNTIME", 0x80002000, {}, &error, ini),
++                  error.c_str());
++            if (!PSXRecompV4::mod_runtime_commit(stock_path, &error, unfit)) return -1;
++            const int before = plugin_calls;
++            mod_runtime_on_vblank();
++            return plugin_calls - before;
++        };
++        std::vector<std::string> unfit;
++        check(start(&unfit) == 0 && text(ini).find("[flat.test]\n; Tick\ntick = off\n") != std::string::npos,
++              "the first start writes the flat file, everything at its default");
++        write_text(ini, "[flat.test]\ntick=on\n");
++        check(start(&unfit) == 1 && text(ini).find("tick = on\n") != std::string::npos &&
++                  text(mods / "state.toml").find("enabled = true") != std::string::npos,
++              "a mod switched on in the flat file runs, and both files say so");
++        const std::string kept = text(ini);
++        check(start(&unfit) == 1 && text(ini) == kept, "and at the next start");
++        std::string off = kept;
++        off.replace(off.find("tick = on"), 9, "tick = off");
++        write_text(ini, off);
++        check(start(&unfit) == 0 && text(mods / "state.toml").find("enabled = true") == std::string::npos,
++              "switched off there it runs no more");
++        check(unfit.empty(), "nothing was left out so far");
++        write_text(ini, "[flat.test]\ntick=on\n[other.disc]\nwrong=on\n");
++        check(start(nullptr) == -1, "a mod for another disc image refuses a start from the menu");
++        write_text(ini, "[flat.test]\ntick=on\n[other.disc]\nwrong=on\n");
++        check(start(&unfit) == 1 && unfit == std::vector<std::string>{"other.disc"} &&
++                  text(ini).find("wrong = on\n") != std::string::npos,
++              "a start without the menu goes on without it, and the switch stays as it was set");
++        fs::remove(ini);
++        fs::create_directories(ini / "in the way");
++        check(start(&unfit) == 1, "a flat file that can't be written doesn't stop the game");
++        PSXRecompV4::mod_runtime_initialize({}, "SLUS-RUNTIME", 0x80002000, {}, &error);
++    }
++
+     fs::remove_all(root, ec);
+     if (failures) return 1;
+     std::cout << "mod runtime tests passed\n";
+diff --git a/runtime/tests/test_padmap.cpp b/runtime/tests/test_padmap.cpp
+new file mode 100644
+index 00000000..fa49053e
+--- /dev/null
++++ b/runtime/tests/test_padmap.cpp
+@@ -0,0 +1,245 @@
++/* input.ini (psx_padmap): the words, the file's sections, the last change winning, and a press on a real SDL
++ * controller (SDL3's virtual joystick) coming out as the right PlayStation button. */
++#include "psx_padmap.h"
++
++#include <cstdio>
++#include <cstring>
++
++using namespace PSXRecompV4;
++
++static int g_fails = 0;
++#define CHECK(cond, ...) do { if (!(cond)) { g_fails++; std::printf("FAIL %s:%d ", __FILE__, __LINE__); \
++    std::printf(__VA_ARGS__); std::printf("\n"); } } while (0)
++
++/* What 0.1.5 of the first game to ship this (and every version before) wrote on its first start. */
++static const char kOldFile[] =
++    "; PSXRecomp input mapping. PSX buttons are active when any listed source is pressed.\n"
++    "[controller]\nenabled = true\ndevice = 0\ndeadzone = 3277\n\n"
++    "[mapping]\nup = dpup\ndown = dpdown\nleft = dpleft\nright = dpright\ncross = a\ncircle = b\nsquare = x\n"
++    "triangle = y\nl1 = leftshoulder\nr1 = rightshoulder\nl2 = lefttrigger\nr2 = righttrigger\nl3 = leftstick\n"
++    "r3 = rightstick\nstart = start\nselect = back\nls_up = lefty-\nls_down = lefty+\nls_left = leftx-\n"
++    "ls_right = leftx+\nrs_up = righty-\nrs_down = righty+\nrs_left = rightx-\nrs_right = rightx+\n";
++
++static std::string describe(const std::vector<ControllerSource>& sources) {
++    std::string out;
++    for (const ControllerSource& s : sources) {
++        char one[32];
++        std::snprintf(one, sizeof one, "%s%s%d%c", out.empty() ? "" : " ",
++                      s.kind == ControllerSource::Kind::Button ? "b" : s.kind == ControllerSource::Kind::AxisPositive ? "+" : "-",
++                      s.id, s.letter ? s.letter : ' ');
++        out += one;
++    }
++    return out;
++}
++
++static const std::vector<ControllerSource>& sources_of(const ControllerMap& map, const char* key) {
++    for (const PsxButtonMap& e : map)
++        if (!std::strcmp(e.ini_name, key)) return e.sources;
++    static const std::vector<ControllerSource> none;
++    CHECK(false, "no key %s", key);
++    return none;
++}
++
++static std::string value(const char* text) {   /* what a value means, in describe()'s words */
++    std::vector<ControllerSource> s;
++    std::vector<std::string> unknown;
++    const PadValue got = controller_map_parse_value(text, s, unknown);
++    return got == PadValue::NoButton ? "none" : got == PadValue::Unplaced ? "unplaced" : describe(s);
++}
++
++static void expect_same(const ControllerMap& a, const ControllerMap& b, const char* what) {
++    for (int i = 0; i < kControllerMapN; ++i)
++        CHECK(describe(a[i].sources) == describe(b[i].sources), "%s: %s is '%s', expected '%s'", what, a[i].ini_name,
++              describe(a[i].sources).c_str(), describe(b[i].sources).c_str());
++}
++
++static std::string swap_line(std::string text, const std::string& from, const std::string& to) {
++    const size_t at = text.find(from);
++    CHECK(at != std::string::npos, "no '%s' in the file", from.c_str());
++    return at == std::string::npos ? text : text.replace(at, from.size(), to);
++}
++
++static void test_words() {
++    static const char* const same[][6] = {   /* each row one button */
++        { "b0 ", "a", "Cross", "cross", "CROSS" },     { "b0A", "A" },
++        { "b1 ", "b", "Circle", "circle" },            { "b1B", "B" },
++        { "b2 ", "x", "Square", "square" },            { "b2X", "X" },
++        { "b3 ", "y", "Triangle", "triangle" },        { "b3Y", "Y" },
++        { "b9 ", "LB", "L1", "leftshoulder", "Left Shoulder" }, { "b10 ", "RB", "r1", "rightshoulder", "Right Bumper" },
++        { "+4 ", "LT", "L2", "lefttrigger", "lefttrigger+" },   { "+5 ", "RT", "R2", "righttrigger", "Right Trigger" },
++        { "b7 ", "LS", "L3", "leftstick", "LeftStick" },        { "b8 ", "RS", "R3", "Right Stick", "RightStick" },
++        { "b4 ", "Back", "Share", "Select", "View" },  { "b4 ", "back", "Create" },
++        { "b6 ", "Start", "Options", "Menu", "start" },
++        { "b11 ", "D-Pad Up", "dpup", "DPadUp", "dpad_up" },    { "b12 ", "D-Pad Down", "dpdown", "DPad Down" },
++        { "b13 ", "D-Pad Left", "dpleft", "d-pad left" },       { "b14 ", "D-Pad Right", "dpright", "DPADRIGHT" },
++        { "-1 ", "lefty-", "LeftY-", "LSUp" },         { "+0 ", "leftx+", "lsright" },
++        { "none", "", "none", "Disabled", " , " },     { "unplaced", "Space", "F5", "leftx", "Up" },
++    };
++    for (const auto& row : same)
++        for (int i = 1; i < 6 && row[i]; ++i)
++            CHECK(value(row[i]) == row[0], "'%s' is '%s', expected '%s'", row[i], value(row[i]).c_str(), row[0]);
++    CHECK(value("LB, Space, D-Pad Up") == "b9  b11 ", "a list with one unknown word: '%s'", value("LB, Space, D-Pad Up").c_str());
++}
++
++static void test_file() {
++    const ControllerMap built_in = controller_map_defaults();
++    for (const PsxButtonMap& e : built_in) CHECK(e.sources.size() == 1, "%s has no built-in button", e.ini_name);
++    expect_same(input_ini_parse("").shared, built_in, "no file");
++    expect_same(input_ini_parse(input_ini_default_text()).shared, built_in, "a new file");
++    expect_same(input_ini_parse(kOldFile).shared, built_in, "an old file");
++    CHECK(input_ini_parse(kOldFile).deadzone == 3277, "deadzone");
++
++    /* One line in a file a launcher made, no space around the =. */
++    ControllerMap want = built_in;
++    want[4].sources = sources_of(built_in, "circle");
++    expect_same(input_ini_parse("[mapping]\ncross=b\n").shared, want, "one line");
++    expect_same(input_ini_parse("[mapping]\r\ncross=b\r\n").shared, want, "one line, CRLF");
++
++    InputIni ini = input_ini_parse("[mapping]\nr3 =\ncross = Space\ncircle = Space, LB\nsquare = a, LB ; note\n");
++    CHECK(sources_of(ini.shared, "r3").empty(), "an emptied button still has one");
++    CHECK(describe(sources_of(ini.shared, "cross")) == "b0 ", "unknown words must leave the button as it was");
++    CHECK(describe(sources_of(ini.shared, "circle")) == "b9 ", "an unknown word broke the known one");
++    CHECK(describe(sources_of(ini.shared, "square")) == "b0  b9 ", "two sources");
++    CHECK(ini.notes.size() == 2, "%d notes, expected 2", (int)ini.notes.size());
++    CHECK(input_ini_parse("[controller]\nenabled = no\n").shared[4].sources.empty(), "enabled = no");
++
++    /* A controller's own section fills in from [mapping] wherever that stands. */
++    ini = input_ini_parse("[mapping.03000000AB]\ncircle = y\n[mapping]\ncross = LB\n");
++    CHECK(ini.own.count("03000000ab") == 1, "the controller's section");
++    CHECK(describe(sources_of(ini.own["03000000ab"], "cross")) == "b9 ", "[mapping] after the controller's section");
++    CHECK(describe(sources_of(ini.own["03000000ab"], "circle")) == "b3 ", "the controller's own button");
++}
++
++static void test_settle() {
++    /* Old words become today's, the comments and the rest stay; a second time changes nothing. */
++    const std::string tidied = input_ini_settle(kOldFile, true);
++    CHECK(tidied.find("l1 = LB\n") != std::string::npos && tidied.find("up = DPadUp\n") != std::string::npos &&
++          tidied.find("cross = a\n") != std::string::npos && tidied.find("ls_up = lefty-\n") != std::string::npos,
++          "today's words:\n%s", tidied.c_str());
++    CHECK(tidied.find("mapping_last") == std::string::npos, "one set of buttons for all needs no [mapping_last]");
++    CHECK(tidied.compare(0, 40, kOldFile, 40) == 0, "the comment went");
++    CHECK(input_ini_settle(tidied, true) == tidied, "not the same the second time");
++    CHECK(input_ini_settle(input_ini_default_text(), true) == input_ini_default_text(), "a new file changes at once");
++    std::string crlf;
++    for (const char c : std::string(kOldFile)) crlf += c == '\n' ? std::string("\r\n") : std::string(1, c);
++    const std::string crlf_now = input_ini_settle(crlf + "\r\n[mapping.ab]\r\ncross = b\r\n", true);
++    size_t bare = 0;
++    for (size_t i = 0; i < crlf_now.size(); ++i) bare += crlf_now[i] == '\n' && (i == 0 || crlf_now[i - 1] != '\r');
++    CHECK(bare == 0, "%d line ends lost their CR", (int)bare);
++
++    /* A file from an older version whose controller has a full copy of the old buttons (our menu's Play
++     * wrote it), then Cross changed in [mapping]: the change counts, on that controller too. */
++    const std::string own =
++        "\n[gamepads]\n0300ab = Xbox Pad\n\n[mapping.0300ab]\ndeadzone  = 10\nname_custom = 0\nup        = dpup\n"
++        "cross     = a\ncircle    = b\nsquare    = leftshoulder\nr3        = none\n";
++    std::string text = input_ini_settle(swap_line(kOldFile, "cross = a", "cross = RB") + own, true);
++    InputIni ini = input_ini_parse(text);
++    CHECK(describe(sources_of(ini.own["0300ab"], "cross")) == "b10 ", "a change in [mapping] did nothing:\n%s", text.c_str());
++    CHECK(describe(sources_of(ini.own["0300ab"], "square")) == "b9 ", "a button nobody touched changed");
++    CHECK(describe(sources_of(ini.shared, "square")) == "b9 ", "[mapping] doesn't show the controller's button");
++    CHECK(sources_of(ini.own["0300ab"], "r3").empty() && sources_of(ini.shared, "r3").empty(), "the switched-off button");
++    CHECK(text.find("deadzone  = 10\n") != std::string::npos && text.find("0300ab = Xbox Pad\n") != std::string::npos, "lines lost");
++    CHECK(input_ini_settle(text, true) == text, "not the same the second time:\n%s", input_ini_settle(text, true).c_str());
++
++    /* Our menu: another button for this controller, and the same in [mapping]. Remembered, not carried. */
++    text = swap_line(text, "cross     = RB", "cross     = y");
++    text = swap_line(text, "cross = RB", "cross = y");
++    const std::string second = text + "\n[mapping.0300cd]\ncross = x\n";
++    const std::string closed = input_ini_settle(second, false);
++    ini = input_ini_parse(input_ini_settle(closed, true));
++    CHECK(describe(sources_of(ini.own["0300ab"], "cross")) == "b3 ", "the menu's button");
++    CHECK(describe(sources_of(ini.own["0300cd"], "cross")) == "b2 ", "another controller's button changed with it");
++    /* Then the launcher's row puts Cross back to the default: on every controller. */
++    ini = input_ini_parse(input_ini_settle(swap_line(closed, "cross = y", "cross = a"), true));
++    CHECK(describe(sources_of(ini.own["0300ab"], "cross")) == "b0 " &&
++          describe(sources_of(ini.own["0300cd"], "cross")) == "b0 ", "back to the default");
++    /* A word nobody knows is no change. */
++    ini = input_ini_parse(input_ini_settle(swap_line(closed, "cross = y", "cross = Space"), true));
++    CHECK(describe(sources_of(ini.own["0300ab"], "cross")) == "b3 ", "an unknown word changed the button");
++}
++
++#if defined(PSX_SDL3)
++struct VirtualPad {
++    SDL_JoystickID id = 0;
++    SDL_Gamepad* pad = nullptr;
++    SDL_Joystick* joy = nullptr;
++    VirtualPad(Uint16 vendor, Uint16 product, const char* name) {
++        SDL_VirtualJoystickDesc desc;
++        SDL_INIT_INTERFACE(&desc);
++        desc.type = SDL_JOYSTICK_TYPE_GAMEPAD;
++        desc.vendor_id = vendor;
++        desc.product_id = product;
++        desc.naxes = SDL_GAMEPAD_AXIS_COUNT;
++        desc.nbuttons = SDL_GAMEPAD_BUTTON_COUNT;
++        desc.name = name;
++        id = SDL_AttachVirtualJoystick(&desc);
++        CHECK(id != 0, "no virtual controller: %s", SDL_GetError());
++        pad = id ? SDL_OpenGamepad(id) : nullptr;
++        joy = pad ? SDL_GetGamepadJoystick(pad) : nullptr;
++        CHECK(pad != nullptr, "%s doesn't open: %s", name, SDL_GetError());
++        axis(SDL_GAMEPAD_AXIS_LEFT_TRIGGER, SDL_JOYSTICK_AXIS_MIN);
++        axis(SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, SDL_JOYSTICK_AXIS_MIN);
++    }
++    ~VirtualPad() {
++        if (pad) SDL_CloseGamepad(pad);
++        if (id) SDL_DetachVirtualJoystick(id);
++    }
++    void axis(int a, Sint16 v) { if (joy) { SDL_SetJoystickVirtualAxis(joy, a, v); SDL_UpdateGamepads(); } }
++    /* The PlayStation buttons down while this one is, through `map`. */
++    uint16_t press(const ControllerMap& map, int button) {
++        if (!joy) return 0;
++        SDL_SetJoystickVirtualButton(joy, button, true);
++        SDL_UpdateGamepads();
++        const uint16_t down = (uint16_t)~controller_map_buttons(map, pad, false, 3277);
++        SDL_SetJoystickVirtualButton(joy, button, false);
++        SDL_UpdateGamepads();
++        CHECK((uint16_t)~controller_map_buttons(map, pad, false, 3277) == 0, "still down after the release");
++        return down;
++    }
++};
++
++static void test_presses() {
++    enum : uint16_t { L1 = 1 << 10, R2 = 1 << 9, TRIANGLE = 1 << 12, CIRCLE = 1 << 13, CROSS = 1 << 14, SQUARE = 1 << 15, UP = 1 << 4 };
++    SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
++    if (SDL_Init(SDL_INIT_GAMEPAD) != 0) { CHECK(false, "SDL_Init: %s", SDL_GetError()); return; }
++    {
++        const ControllerMap built_in = controller_map_defaults();
++        VirtualPad xbox(0x045e, 0x028e, "Xbox 360 Controller"), nintendo(0x057e, 0x2009, "Nintendo Switch Pro Controller"),
++                   sony(0x054c, 0x0ce6, "DualSense Wireless Controller");
++        for (VirtualPad* p : { &xbox, &nintendo, &sony }) {   /* by place, whatever the controller */
++            CHECK(p->press(built_in, SDL_GAMEPAD_BUTTON_SOUTH) == CROSS, "bottom button isn't Cross");
++            CHECK(p->press(built_in, SDL_GAMEPAD_BUTTON_EAST) == CIRCLE, "right button isn't Circle");
++            CHECK(p->press(built_in, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER) == L1, "left shoulder isn't L1");
++            CHECK(p->press(built_in, SDL_GAMEPAD_BUTTON_DPAD_UP) == UP, "D-pad up");
++        }
++        /* The words a launcher writes for the button pressed: the letter on it, or its PlayStation name. */
++        const ControllerMap b = input_ini_parse("[mapping]\ntriangle = B\ncircle =\n").shared;
++        CHECK(xbox.press(b, SDL_GAMEPAD_BUTTON_EAST) == TRIANGLE, "Xbox B is on the right");
++        CHECK(nintendo.press(b, SDL_GAMEPAD_BUTTON_SOUTH) == (TRIANGLE | CROSS), "Nintendo B is at the bottom");
++        CHECK(nintendo.press(b, SDL_GAMEPAD_BUTTON_EAST) == 0, "Nintendo's right button is A, on nothing now");
++        CHECK(sony.press(b, SDL_GAMEPAD_BUTTON_EAST) == TRIANGLE, "a pad without letters goes by place");
++        const ControllerMap c = input_ini_parse("[mapping]\nsquare = Circle, D-Pad Up\n").shared;
++        CHECK(sony.press(c, SDL_GAMEPAD_BUTTON_EAST) == (SQUARE | CIRCLE), "Circle on a DualSense");
++        CHECK(sony.press(c, SDL_GAMEPAD_BUTTON_DPAD_UP) == (SQUARE | UP), "the second button of a list");
++        /* A trigger is an axis; a stick folds onto the d-pad only on a digital pad. */
++        xbox.axis(SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, SDL_JOYSTICK_AXIS_MAX);
++        CHECK((uint16_t)~controller_map_buttons(built_in, xbox.pad, false, 3277) == R2, "the right trigger isn't R2");
++        xbox.axis(SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, SDL_JOYSTICK_AXIS_MIN);
++        xbox.axis(SDL_GAMEPAD_AXIS_LEFTY, SDL_JOYSTICK_AXIS_MIN);
++        CHECK((uint16_t)~controller_map_buttons(built_in, xbox.pad, false, 3277) == UP, "stick up on a digital pad");
++        CHECK((uint16_t)~controller_map_buttons(built_in, xbox.pad, true, 3277) == 0, "stick up on an analog pad");
++    }
++    SDL_Quit();
++}
++#endif
++
++int main() {
++    test_words();
++    test_file();
++    test_settle();
++#if defined(PSX_SDL3)
++    test_presses();
++#endif
++    std::printf(g_fails ? "padmap: %d FAILED\n" : "padmap: OK\n", g_fails);
++    return g_fails ? 1 : 0;
++}
 diff --git a/runtime/tests/test_picture_tag_backends.py b/runtime/tests/test_picture_tag_backends.py
 new file mode 100644
 index 00000000..aceb93ca
@@ -7959,6 +10702,59 @@ index 00000000..aceb93ca
 +assert place(0, 0, 1280, 720, 414, 221, 94, 13, 512, 235) == (936, 677, 176, 39)
 +
 +print("picture tag: every presenter notes its picture and draws the tag; placement as measured")
+diff --git a/runtime/tests/test_savestate_refusal.c b/runtime/tests/test_savestate_refusal.c
+new file mode 100644
+index 00000000..4f8f451d
+--- /dev/null
++++ b/runtime/tests/test_savestate_refusal.c
+@@ -0,0 +1,47 @@
++/*
++ * test_savestate_refusal.c -- what a player reads when a save state can't be loaded
++ * (savestate_refusal.h), for every reason boot_state_check_buffer can give.
++ */
++#include "savestate_refusal.h"
++
++static int g_failed = 0;
++
++static void expect(const char *reason, const char *want) {
++    char got[96];
++    savestate_refusal_text(got, sizeof(got), 3, reason);
++    if (strcmp(got, want) != 0) {
++        g_failed++;
++        printf("FAIL %s: \"%s\", want \"%s\"\n", reason ? reason : "(null)", got, want);
++    }
++}
++
++int main(void) {
++    char small[8];
++    expect("enhancement_memory_layout", "Slot 3 was made with other mods on,\nor an older version");
++    expect("version=7(want 8..9)", "Slot 3 was made with\nanother version of the game");
++    expect("entry=80010000(want 80096540)", "Slot 3 was made with\nanother version of the game");
++    expect("codegen_hash=00000001(want 52D668A4)", "Slot 3 was made with\nanother version of the game");
++    expect("codegen_ver=3(want 4)", "Slot 3 was made with\nanother version of the game");
++    expect("abi_tag=1(want 2)", "Slot 3 was made with\nanother version of the game");
++    expect("bios=00000001(want 00000002)", "Slot 3 was made with another BIOS");
++    expect("bios=00000001(want 00000002),codegen_hash=00000001(want 52D668A4)",
++           "Slot 3 was made with\nanother version of the game");   /* the BIOS alone wouldn't help */
++    expect("missing", "Slot 3 is empty");
++    expect("missing_or_truncated", "Slot 3 is damaged");
++    expect("too_large", "Slot 3 is damaged");
++    expect("header_parse", "Slot 3 is damaged");
++    expect("magic=00000000(want 31545350)", "Slot 3 is damaged");
++    /* a file of zeros or garbage has every reason at once */
++    expect("magic=00000000(want 31545350),enhancement_memory_layout", "Slot 3 is damaged");
++    expect("magic=00000000(want 31545350),version=0(want 3..4),bios=00000000(want 00000002),entry=00000000(want 80096540)",
++           "Slot 3 is damaged");
++    expect("cut_off", "Slot 3 is damaged");
++    expect("not_configured", "Load failed slot 3");
++    expect("", "Load failed slot 3");                            /* the slot is fine: something else */
++    expect(NULL, "Load failed slot 3");
++    savestate_refusal_text(small, sizeof(small), 3, "missing");
++    if (strcmp(small, "Slot 3 ") != 0) { g_failed++; printf("FAIL short buffer: \"%s\"\n", small); }
++    savestate_refusal_text(NULL, 0, 3, "missing");
++    printf("%s\n", g_failed ? "savestate_refusal: FAILED" : "savestate_refusal: OK");
++    return g_failed ? 1 : 0;
++}
 diff --git a/runtime/tests/test_snapshot_memcard.c b/runtime/tests/test_snapshot_memcard.c
 new file mode 100644
 index 00000000..ec155d60
@@ -8239,6 +11035,140 @@ index 00000000..82763ffe
 +    printf("stack_guard: %d checks, %d failed\n", g_checks, g_failed);
 +    return g_failed ? 1 : 0;
 +}
+diff --git a/runtime/tests/test_stick.c b/runtime/tests/test_stick.c
+new file mode 100644
+index 00000000..99b68906
+--- /dev/null
++++ b/runtime/tests/test_stick.c
+@@ -0,0 +1,128 @@
++/* psx_stick.c: a stick's push as the PlayStation pad's two bytes.
++ *
++ * Plain (reach 0, every game that doesn't ask): the circle as it is, pinned here so it stays the same for them.
++ * With a reach: the longer axis reads reach percent of the push, the direction stays exact, and a push counts the
++ * same in every direction. 2026-12-23: a stick pushed fully up-right read DA/25, and a game that runs only from
++ * E4 or 1C on one axis walked there with every controller. */
++#include "psx_stick.h"
++
++#include <math.h>
++#include <stdio.h>
++#include <stdlib.h>
++
++#define PI 3.14159265358979323846
++
++static int failed, checks;
++
++#define CHECK(cond, ...) do { \
++    ++checks; \
++    if (!(cond) && ++failed <= 20) { \
++        fprintf(stderr, "FAIL line %d: ", __LINE__); \
++        fprintf(stderr, __VA_ARGS__); \
++        fputc('\n', stderr); \
++    } } while (0)
++
++static void plain(int x, int y, int dz, int ox, int oy)
++{
++    uint8_t a, b;
++
++    psx_stick_to_dualshock((int16_t)x, (int16_t)y, dz, 0, &a, &b);
++    CHECK(a == ox && b == oy, "plain %d,%d dead zone %d: %02X/%02X, wanted %02X/%02X", x, y, dz, a, b, ox, oy);
++}
++
++/* A push of `push` (0 to 1) at `deg` degrees, 0 = right, 90 = up (SDL's up is negative). */
++static void at(double deg, double push, int dz, int reach, int *dx, int *dy)
++{
++    uint8_t a, b;
++    const double r = deg * PI / 180.0;
++
++    psx_stick_to_dualshock_reach((int16_t)lround(32767.0 * push * cos(r)), (int16_t)lround(-32767.0 * push * sin(r)),
++                                 dz, 0, reach, &a, &b);
++    *dx = (int)a - 0x80;
++    *dy = 0x80 - (int)b;
++}
++
++static int longer(int dx, int dy)
++{
++    return abs(dx) > abs(dy) ? abs(dx) : abs(dy);
++}
++
++int main(void)
++{
++    static const int zones[] = { 0, 3277, 8192 }, reaches[] = { 100, 125, 200 };
++    size_t z, r;
++    int x, y, deg, p;
++
++    /* today's behaviour, as it was before the reach */
++    plain(0, 0, 0, 0x80, 0x80);
++    plain(3277, 0, 3277, 0x80, 0x80);
++    plain(32767, 0, 3277, 0xFF, 0x80);
++    plain(-32768, 0, 3277, 0x00, 0x80);
++    plain(0, 32767, 0, 0x80, 0xFF);
++    plain(0, -32768, 0, 0x80, 0x00);
++    plain(23170, -23170, 0, 0xDA, 0x25);      /* a full push up-right: 71 percent an axis */
++    plain(32767, 32767, 3277, 0xDA, 0xDA);    /* a square pad's corner comes back to the circle */
++
++    /* reach 0 is the plain function, everywhere */
++    for (x = -32768; x <= 32767; x += 1021)
++        for (y = -32768; y <= 32767; y += 1021)
++            for (z = 0; z < 3; ++z) {
++                uint8_t a, b, c, d;
++
++                psx_stick_to_dualshock((int16_t)x, (int16_t)y, zones[z], 0, &a, &b);
++                psx_stick_to_dualshock_reach((int16_t)x, (int16_t)y, zones[z], 0, 0, &c, &d);
++                CHECK(a == c && b == d, "reach 0 differs at %d,%d", x, y);
++            }
++
++    for (r = 0; r < 3; ++r)
++        for (z = 0; z < 3; ++z)
++            for (deg = 0; deg < 360; ++deg) {
++                const int reach = reaches[r], dz = zones[z];
++                int before = 0;
++
++                for (p = 0; p <= 100; ++p) {
++                    int dx, dy, now;
++                    double travel = (p / 100.0 - dz / 32767.0) / (1.0 - dz / 32767.0), want;
++
++                    at(deg, p / 100.0, dz, reach, &dx, &dy);
++                    now = longer(dx, dy);
++                    if (travel < 0.0)
++                        travel = 0.0;
++                    want = travel * reach / 100.0 * 128.0;
++                    if (want > 128.0)
++                        want = 128.0;
++                    CHECK(fabs(now - want) <= 1.6, "%d degrees, push %d, dead zone %d, reach %d: longer axis %d, wanted %.1f",
++                          deg, p, dz, reach, now, want);
++                    CHECK(now >= before - 1, "%d degrees: push %d reads less than %d did", deg, p, p - 1);
++                    before = now;
++                    if (now >= 64) {        /* far enough out for a byte to say the direction */
++                        double off = atan2(dy, dx) * 180.0 / PI - deg;
++
++                        while (off < -180.0) off += 360.0;
++                        while (off > 180.0) off -= 360.0;
++                        CHECK(fabs(off) <= 1.3, "%d degrees, push %d, reach %d: points %.2f degrees off", deg, p, reach, off);
++                    }
++                }
++                CHECK(before >= 127, "%d degrees, reach %d: a full push reads %d of 127", deg, reach, before);
++            }
++
++    /* all four corners, from a round stick and from a square one: full travel on both axes */
++    for (x = -1; x <= 1; x += 2)
++        for (y = -1; y <= 1; y += 2) {
++            uint8_t a, b;
++            int round;
++
++            for (round = 0; round < 2; ++round) {
++                const int v = round ? 23170 : 32767;
++
++                psx_stick_to_dualshock_reach((int16_t)(x * v), (int16_t)(y * v), 3277, 0, 100, &a, &b);
++                CHECK((x > 0 ? a == 0xFF : a <= 1) && (y > 0 ? b == 0xFF : b <= 1), "corner %d,%d: %02X/%02X", x, y, a, b);
++            }
++        }
++
++    if (failed)
++        fprintf(stderr, "%d of %d checks failed\n", failed, checks);
++    else
++        printf("psx stick: OK (%d checks)\n", checks);
++    return failed != 0;
++}
 diff --git a/tools/disc_diagnose.py b/tools/disc_diagnose.py
 new file mode 100644
 index 00000000..b3984108
@@ -8504,6 +11434,32 @@ index 3558181f..00455977 100644
              m = re.match(r'\s*TRACK\s+\d+\s+(MODE\d/(\d+))', line, re.IGNORECASE)
              if m:
                  is_raw = (int(m.group(2)) == SECTOR_RAW)
+diff --git a/tools/package_release.ps1 b/tools/package_release.ps1
+index 2c54982c..7eb3321a 100644
+--- a/tools/package_release.ps1
++++ b/tools/package_release.ps1
+@@ -148,7 +148,7 @@ Write-Host "Staged mod catalog: $manifestCount manifest(s)"
+ # is intentionally present and redistributable; retail SCPH images remain
+ # forbidden.
+ $strayPatterns = @("SCPH*.BIN","*.cue","*.iso","*.mcd","bios.cfg","disc.cfg",
+-                   "settings.toml","keybinds.ini","overlay_captures.json",
++                   "settings.toml","keybinds.ini","mods.ini","overlay_captures.json",
+                    "state.toml")
+ $stray = foreach ($pat in $strayPatterns) { Get-ChildItem $Stage -Recurse -File -Filter $pat -ErrorAction SilentlyContinue }
+ if ($stray) {
+diff --git a/tools/package_release_macos.sh b/tools/package_release_macos.sh
+index 74b46a8a..43525001 100755
+--- a/tools/package_release_macos.sh
++++ b/tools/package_release_macos.sh
+@@ -360,7 +360,7 @@ done
+ # 5. Nothing from the developer's machine or the copyrighted source material.
+ STRAY="$(find "$STAGE" \( \
+         -iname '*.cue' -o -iname '*.iso' -o -iname '*.chd' -o -iname '*.mcd' \
+-     -o -iname '*.mcr' -o -iname 'SCPH*.BIN' -o -iname 'settings.toml' \
++     -o -iname '*.mcr' -o -iname 'SCPH*.BIN' -o -iname 'settings.toml' -o -iname 'mods.ini' \
+      -o -iname 'state.toml' -o -iname 'overlay_captures.json' \
+      -o -iname 'bios.cfg' -o -iname 'disc.cfg' \) -print 2>/dev/null || true)"
+ [ -z "$STRAY" ] || die "files that must never ship entered the stage:
 diff --git a/tools/prepare_disc.py b/tools/prepare_disc.py
 index 92a321ca..d71fb2cb 100644
 --- a/tools/prepare_disc.py

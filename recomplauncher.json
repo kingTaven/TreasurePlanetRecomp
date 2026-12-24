@@ -43,9 +43,29 @@
       "id": "keys",
       "format": "ini",
       "file": [{ "path": "{install}/build-release/keybinds.ini" }]
+    },
+    {
+      "id": "buttons",
+      "format": "ini",
+      "file": [{ "path": "{install}/build-release/input.ini" }]
+    },
+    {
+      "id": "mods",
+      "format": "ini",
+      "file": [{ "path": "{install}/build-release/mods.ini" }]
     }
   ],
   "settings": [
+    {
+      "id": "menu",
+      "label": "Play opens",
+      "help": "The game's own menu also has each mod's options and the buttons of each controller. Its Play starts the game.",
+      "in": "args",
+      "choices": [
+        { "label": "The game", "args": [] },
+        { "label": "The game's own menu", "args": ["--launcher"] }
+      ]
+    },
     {
       "id": "widescreen",
       "label": "Widescreen",
@@ -178,6 +198,190 @@
       "defaults": { "audio/spu_hq": "false" }
     },
     {
+      "id": "mod-level-select",
+      "label": "Level Select (pause menu)",
+      "help": "Adds Level Select to the pause menu: any level, the Hub, the attract demos or the credits, and the game goes there straight away.",
+      "in": "mods",
+      "group": "Mods",
+      "choices": [
+        { "label": "Off", "set": { "treasureplanet.debug/level-select": "off" } },
+        { "label": "On", "set": { "treasureplanet.debug/level-select": "on" } }
+      ],
+      "defaults": { "treasureplanet.debug/level-select": "off" }
+    },
+    {
+      "id": "mod-instant-title",
+      "label": "Instant Title",
+      "help": "Starts straight at the title menu, without its loading screen. Levels keep theirs.",
+      "in": "mods",
+      "group": "Mods",
+      "choices": [
+        { "label": "Off", "set": { "treasureplanet.debug/instant-title": "off" } },
+        { "label": "On", "set": { "treasureplanet.debug/instant-title": "on" } }
+      ],
+      "defaults": { "treasureplanet.debug/instant-title": "off" }
+    },
+    {
+      "id": "mod-fast-loading",
+      "label": "Fast Loading (host pacing)",
+      "help": "Shorter loading screens: the game runs up to 4 times as fast while it reads from the disc.",
+      "in": "mods",
+      "group": "Mods",
+      "choices": [
+        { "label": "Off", "set": { "psx.enhancement.fast-loading/fast-loading": "off" } },
+        { "label": "On", "set": { "psx.enhancement.fast-loading/fast-loading": "on" } }
+      ],
+      "defaults": { "psx.enhancement.fast-loading/fast-loading": "off" }
+    },
+    {
+      "id": "mod-cd-speed",
+      "label": "CD Speed",
+      "help": "The disc drive reads 4 times as fast. It saves little time: the game keeps each loading screen up for about 9 seconds anyway.",
+      "in": "mods",
+      "group": "Mods",
+      "advanced": true,
+      "choices": [
+        { "label": "Off", "set": { "psx.enhancement.cd-speed/cd-speed": "off" } },
+        { "label": "On", "set": { "psx.enhancement.cd-speed/cd-speed": "on" } }
+      ],
+      "defaults": { "psx.enhancement.cd-speed/cd-speed": "off" }
+    },
+    {
+      "id": "mod-pgxp",
+      "label": "PGXP Precision",
+      "help": "Steadies the wobbling edges of 3D shapes, in this game only a few of them. Needs Internal resolution 2x or more.",
+      "in": "mods",
+      "group": "Mods",
+      "advanced": true,
+      "choices": [
+        { "label": "Off", "set": { "psx.enhancement.pgxp/pgxp": "off" } },
+        { "label": "On", "set": { "psx.enhancement.pgxp/pgxp": "on" } }
+      ],
+      "defaults": { "psx.enhancement.pgxp/pgxp": "off" }
+    },
+    {
+      "id": "mod-characters",
+      "label": "Crash Bandicoot (F11)",
+      "help": "F11 swaps Jim for Crash Bandicoot, once his files are built from your own Crash Bandicoot disc (see the README).",
+      "in": "mods",
+      "group": "Mods",
+      "advanced": true,
+      "choices": [
+        { "label": "Off", "set": { "treasureplanet.debug/characters": "off" } },
+        { "label": "On", "set": { "treasureplanet.debug/characters": "on" } }
+      ],
+      "defaults": { "treasureplanet.debug/characters": "off" }
+    },
+    {
+      "id": "mod-all-levels",
+      "label": "Unlock All Levels",
+      "help": "The developers' own option: every level is selectable.",
+      "in": "mods",
+      "group": "Debug & Practice",
+      "choices": [
+        { "label": "Off", "set": { "treasureplanet.debug/all-levels": "off" } },
+        { "label": "On", "set": { "treasureplanet.debug/all-levels": "on" } }
+      ],
+      "defaults": { "treasureplanet.debug/all-levels": "off" }
+    },
+    {
+      "id": "mod-start-level",
+      "label": "Start Level",
+      "help": "Adds Warp to... under Start: Left and Right pick a level, the attract demos too. Experimental.",
+      "in": "mods",
+      "group": "Debug & Practice",
+      "choices": [
+        { "label": "Off", "set": { "treasureplanet.debug/start-level": "off" } },
+        { "label": "On", "set": { "treasureplanet.debug/start-level": "on" } }
+      ],
+      "defaults": { "treasureplanet.debug/start-level": "off" }
+    },
+    {
+      "id": "mod-flycam",
+      "label": "FlyCam (L3 + R3)",
+      "help": "The developers' free camera: click both sticks in a level to fly it, and again to return to Jim. Experimental.",
+      "in": "mods",
+      "group": "Debug & Practice",
+      "choices": [
+        { "label": "Off", "set": { "treasureplanet.debug/flycam": "off" } },
+        { "label": "On", "set": { "treasureplanet.debug/flycam": "on" } }
+      ],
+      "defaults": { "treasureplanet.debug/flycam": "off" }
+    },
+    {
+      "id": "mod-debug-info",
+      "label": "Debug Info",
+      "help": "FPS, frame time, level, menu and widescreen state on top of the picture.",
+      "in": "mods",
+      "group": "Debug & Practice",
+      "choices": [
+        { "label": "Off", "set": { "treasureplanet.debug/debug-info": "off" } },
+        { "label": "On", "set": { "treasureplanet.debug/debug-info": "on" } }
+      ],
+      "defaults": { "treasureplanet.debug/debug-info": "off" }
+    },
+    {
+      "id": "mod-invuln",
+      "label": "Invulnerability",
+      "help": "The developers' Invuln option. Experimental.",
+      "in": "mods",
+      "group": "Debug & Practice",
+      "choices": [
+        { "label": "Off", "set": { "treasureplanet.debug/invuln": "off" } },
+        { "label": "On", "set": { "treasureplanet.debug/invuln": "on" } }
+      ],
+      "defaults": { "treasureplanet.debug/invuln": "off" }
+    },
+    {
+      "id": "mod-ammo",
+      "label": "Ammo",
+      "help": "The game's published infinite musket ammunition cheat. Experimental.",
+      "in": "mods",
+      "group": "Debug & Practice",
+      "choices": [
+        { "label": "Off", "set": { "treasureplanet.debug/ammo": "off" } },
+        { "label": "On", "set": { "treasureplanet.debug/ammo": "on" } }
+      ],
+      "defaults": { "treasureplanet.debug/ammo": "off" }
+    },
+    {
+      "id": "mod-no-race-clock",
+      "label": "No Clock on Race Levels",
+      "help": "The developers' option that removes the clock of the race levels. Changes gameplay. Experimental.",
+      "in": "mods",
+      "group": "Debug & Practice",
+      "choices": [
+        { "label": "Off", "set": { "treasureplanet.debug/no-race-clock": "off" } },
+        { "label": "On", "set": { "treasureplanet.debug/no-race-clock": "on" } }
+      ],
+      "defaults": { "treasureplanet.debug/no-race-clock": "off" }
+    },
+    {
+      "id": "mod-console",
+      "label": "Console (` key)",
+      "help": "A live log over the game: what it loads, how long levels take and the developers' own messages. The ` key opens and closes it.",
+      "in": "mods",
+      "group": "Debug & Practice",
+      "choices": [
+        { "label": "Off", "set": { "treasureplanet.debug/console": "off" } },
+        { "label": "On", "set": { "treasureplanet.debug/console": "on" } }
+      ],
+      "defaults": { "treasureplanet.debug/console": "off" }
+    },
+    {
+      "id": "mod-research",
+      "label": "Research Tools",
+      "help": "For reverse engineering: logs every button and unexpected change; F5 saves the game's memory and F8 its video memory. Experimental.",
+      "in": "mods",
+      "group": "Debug & Practice",
+      "advanced": true,
+      "choices": [
+        { "label": "Off", "set": { "treasureplanet.debug/research": "off" } },
+        { "label": "On", "set": { "treasureplanet.debug/research": "on" } }
+      ],
+      "defaults": { "treasureplanet.debug/research": "off" }
+    },
+    {
       "id": "controls",
       "label": "Player 1 plays with",
       "help": "Controller: the first one plugged in. Keyboard: the keys below.",
@@ -231,6 +435,53 @@
         "player1/l3": "T", "player1/r3": "Y", "player1/start": "Return", "player1/select": "Right Shift",
         "player1/ls_up": "Up", "player1/ls_down": "Down", "player1/ls_left": "Left", "player1/ls_right": "Right"
       }
+    },
+    {
+      "id": "buttons",
+      "label": "Controller buttons",
+      "help": "For every controller you plug in. Keyboard keys belong in the list above.",
+      "group": "Controls",
+      "in": "buttons",
+      "bindings": {
+        "separator": ", ",
+        "max": 2,
+        "names": { "A": "A", "B": "B", "X": "X", "Y": "Y", "LS": "LeftStick", "RS": "RightStick" },
+        "actions": [
+          { "label": "D-pad up", "key": "mapping/up", "pad": true },
+          { "label": "D-pad down", "key": "mapping/down", "pad": true },
+          { "label": "D-pad left", "key": "mapping/left", "pad": true },
+          { "label": "D-pad right", "key": "mapping/right", "pad": true },
+          { "label": "Cross", "key": "mapping/cross", "pad": true },
+          { "label": "Circle", "key": "mapping/circle", "pad": true },
+          { "label": "Square", "key": "mapping/square", "pad": true },
+          { "label": "Triangle", "key": "mapping/triangle", "pad": true },
+          { "label": "L1", "key": "mapping/l1", "pad": true },
+          { "label": "R1", "key": "mapping/r1", "pad": true },
+          { "label": "L2", "key": "mapping/l2", "pad": true },
+          { "label": "R2", "key": "mapping/r2", "pad": true },
+          { "label": "L3 (left stick click)", "key": "mapping/l3", "pad": true },
+          { "label": "R3 (right stick click)", "key": "mapping/r3", "pad": true },
+          { "label": "Start", "key": "mapping/start", "pad": true },
+          { "label": "Select", "key": "mapping/select", "pad": true }
+        ]
+      },
+      "defaults": {
+        "mapping/up": "DPadUp", "mapping/down": "DPadDown", "mapping/left": "DPadLeft", "mapping/right": "DPadRight",
+        "mapping/cross": "a", "mapping/circle": "b", "mapping/square": "x", "mapping/triangle": "y",
+        "mapping/l1": "LB", "mapping/r1": "RB", "mapping/l2": "LT", "mapping/r2": "RT",
+        "mapping/l3": "LeftStick", "mapping/r3": "RightStick", "mapping/start": "Start", "mapping/select": "Back"
+      }
+    },
+    {
+      "id": "sticks",
+      "label": "Controller sticks",
+      "help": "On: as a DualShock, with sticks and vibration. Off: as the first PlayStation pad, which had neither: the left stick then works as the D-pad.",
+      "group": "Controls",
+      "choices": [
+        { "label": "On", "set": { "controller/p1_mode": "\"analog\"" } },
+        { "label": "Off", "set": { "controller/p1_mode": "\"digital\"" } }
+      ],
+      "defaults": { "controller/p1_mode": "\"analog\"" }
     }
   ],
   "saves": ["{install}/saves"],

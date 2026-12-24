@@ -46,7 +46,7 @@ void tp_flycam_hook(CPUState *cpu) {
     fly_request = 0;
     const int was_on = tp_fly_on();
     if (teleport && !was_on) return;                          /* already left FlyCam */
-    const int32_t h  = (int32_t)tp_r32(TP_JIM_HEIGHT);         /* camera position before the exit moves anything */
+    const int32_t h  = (int32_t)tp_r32(TP_CAMERA_HEIGHT);      /* camera position before the exit moves anything */
     const int32_t cx = tp_s16(TP_CAMERA_POS), cy = tp_s16(TP_CAMERA_POS + 2u),
                   cz = tp_s16(TP_CAMERA_POS + 4u) - ((h + (int32_t)((uint32_t)h >> 31)) >> 1);
     uint32_t gpr[32];

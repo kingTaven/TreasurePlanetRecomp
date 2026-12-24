@@ -1,3 +1,28 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index f7835bc..660a705 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -189,6 +189,20 @@ if(BUILD_TESTING)
+         COMMAND $<TARGET_FILE:recomp-ui-n64-pad-binds-test>
+                 "${CMAKE_CURRENT_BINARY_DIR}")
+ 
++    # PSX controller buttons: the file shared with the game and an outside launcher.
++    add_executable(recomp-ui-psx-pad-binds-test
++        tests/psx_pad_binds_test.c
++        src/consoles/psx/psx_pad_binds.c
++        src/common/pad_binds.c)
++    target_include_directories(recomp-ui-psx-pad-binds-test PRIVATE
++        src src/common src/consoles/psx)
++    target_link_libraries(recomp-ui-psx-pad-binds-test PRIVATE ${RUI_SDL_TARGET})
++    target_compile_definitions(recomp-ui-psx-pad-binds-test PRIVATE ${RUI_SDL_DEFS})
++    add_test(
++        NAME recomp-ui-psx-pad-binds
++        COMMAND $<TARGET_FILE:recomp-ui-psx-pad-binds-test>
++                "${CMAKE_CURRENT_BINARY_DIR}")
++
+     add_executable(recomp-ui-psx-binds-test
+         tests/psx_binds_test.c
+         src/consoles/psx/psx_binds.c)
 diff --git a/src/common/backends/imgui/launcher_imgui.cpp b/src/common/backends/imgui/launcher_imgui.cpp
 index 80ea578..48fc7a5 100644
 --- a/src/common/backends/imgui/launcher_imgui.cpp
@@ -352,6 +377,68 @@ index 20b9be4..2fe5861 100644
  };
  /* Sized by their initializers, so a hotkey added to LngHotkey without a key
   * and a default here fails the build instead of reading a NULL. */
+diff --git a/src/common/launcher_debug.c b/src/common/launcher_debug.c
+index f56e631..ed55a03 100644
+--- a/src/common/launcher_debug.c
++++ b/src/common/launcher_debug.c
+@@ -126,7 +126,7 @@ static void synth_click(LauncherPlatform* p, float x, float y) {
+     SDL_PushEvent(&e);
+ }
+ 
+-static void synth_key(SDL_Keycode key) {
++static void synth_key(LauncherPlatform* p, SDL_Keycode key) {
+     SDL_Scancode sc = SDL_GetScancodeFromKey(key
+ #if defined(LNG_SDL3)
+         , NULL
+@@ -135,6 +135,8 @@ static void synth_key(SDL_Keycode key) {
+     SDL_Event e;
+     SDL_zero(e);
+     e.type = SDL_EVENT_KEY_DOWN;
++    // ImGui's SDL backend drops a key event that doesn't name its window.
++    e.key.windowID = SDL_GetWindowID(p->window);
+ #if defined(LNG_SDL3)
+     e.key.key = key;
+     e.key.scancode = sc;
+@@ -176,6 +178,7 @@ void launcher_debug_step(LauncherPlatform* p, LauncherModel* m) {
+         if      (strcmp(v, "dashboard")  == 0) launcher_model_set_view(m, LNG_VIEW_DASHBOARD);
+         else if (strcmp(v, "settings")   == 0) launcher_model_set_view(m, LNG_VIEW_SETTINGS);
+         else if (strcmp(v, "controller") == 0) launcher_model_set_view(m, LNG_VIEW_CONTROLLER);
++        else if (strcmp(v, "mods")       == 0) launcher_model_set_view(m, LNG_VIEW_MODS);
+         else if (strcmp(v, "assist_tools") == 0) launcher_model_set_view(m, LNG_VIEW_ASSIST_TOOLS);
+         else if (strcmp(v, "credits") == 0) launcher_model_set_view(m, LNG_VIEW_CREDITS);
+         /* The LAN-vs-online fork. Reachable only by clicking NETPLAY on the
+@@ -210,10 +213,10 @@ void launcher_debug_step(LauncherPlatform* p, LauncherModel* m) {
+         float x = 0, y = 0;
+         if (sscanf(c + 6, "%f,%f", &x, &y) == 2) synth_click(p, x, y);
+     } else if (strncmp(c, "key:", 4) == 0) {
+-        if (strcmp(c + 4, "escape") == 0) synth_key(SDLK_ESCAPE);
++        if (strcmp(c + 4, "escape") == 0) synth_key(p, SDLK_ESCAPE);
+         else {
+             SDL_Keycode k = SDL_GetKeyFromName(c + 4);
+-            if (k != SDLK_UNKNOWN) synth_key(k);
++            if (k != SDLK_UNKNOWN) synth_key(p, k);
+             else fprintf(stderr, "[dbg] unknown key: %s\n", c + 4);
+         }
+     } else if (strncmp(c, "text:", 5) == 0) {
+diff --git a/src/common/launcher_debug.h b/src/common/launcher_debug.h
+index 27ee737..236b570 100644
+--- a/src/common/launcher_debug.h
++++ b/src/common/launcher_debug.h
+@@ -7,12 +7,12 @@
+ // Driven by the LNG_SCRIPT env var: a ';'-separated command list, executed one
+ // command per frame.
+ //
+-//   view:dashboard|settings|controller|assist_tools|credits
++//   view:dashboard|settings|controller|mods|assist_tools|credits
+ //                                          switch view (no clicking required)
+ //   player:0|1                           which player the controller view edits
+ //   size:WxH                             resize the window (tests live reflow)
+ //   click:X,Y                            synthetic click at logical coords
+-//   key:escape                           synthetic key press
++//   key:escape|Up|Return|Space|...       synthetic key press (SDL key names)
+ //   wait:N                               idle N frames (let layout settle)
+ //   shot:PATH                            write a PNG of the current frame
+ //   quit                                 exit the launcher
 diff --git a/src/common/launcher_files.c b/src/common/launcher_files.c
 index 0272a7e..ae06bb8 100644
 --- a/src/common/launcher_files.c
@@ -475,8 +562,24 @@ index 22062f0..c60997c 100644
  }
  
  /* Dashboard-only cartridge hosts do not run finish_setup(), the wizard's
+diff --git a/src/common/launcher_platform_sdl3.c b/src/common/launcher_platform_sdl3.c
+index 8000942..1a18058 100644
+--- a/src/common/launcher_platform_sdl3.c
++++ b/src/common/launcher_platform_sdl3.c
+@@ -176,8 +176,10 @@ bool launcher_platform_open(LauncherPlatform* p, const char* title,
+     // backbuffer on fractional-scale displays (esp. Wayland) instead of a
+     // logical-size buffer the compositor blurs up. RESIZABLE lets us exercise
+     // the live-resize requirement.
+-    const SDL_WindowFlags flags =
++    SDL_WindowFlags flags =
+         SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY;
++    /* Automated launcher checks must not steal the user's desktop/focus. */
++    if (getenv("LNG_SCRIPT") && getenv("LNG_TEST_HIDDEN")) flags |= SDL_WINDOW_HIDDEN;
+ 
+     int win_w = logical_w;
+     int win_h = logical_h;
 diff --git a/src/common/pad_binds.c b/src/common/pad_binds.c
-index 6c7cfc6..72d2b17 100644
+index 6c7cfc6..42cfc68 100644
 --- a/src/common/pad_binds.c
 +++ b/src/common/pad_binds.c
 @@ -8,6 +8,7 @@
@@ -487,7 +590,84 @@ index 6c7cfc6..72d2b17 100644
  
  #include <ctype.h>
  #include <stdio.h>
-@@ -284,6 +285,9 @@ static void write_ini(PadStore* st, const char* path) {
+@@ -102,8 +103,10 @@ static PadGuidMap* alloc_map(PadStore* st, const char* guid) {
+         st->maps[i].deadzone_pct = st->spec->default_deadzone_pct;
+         copy_str(st->maps[i].guid, sizeof(st->maps[i].guid), guid);
+         seed_defaults_into(st->spec, st->maps[i].src);
++        /* Where an outside launcher writes [mapping] too (spec->words), an empty button there is one the
++         * player emptied: it stays empty for a controller new to the file. */
+         for (int b = 0; b < spec_count(st->spec); ++b)
+-            if (st->global[b][0])
++            if (st->spec->words || st->global[b][0])
+                 copy_str(st->maps[i].src[b], RUI_PAD_SRC_CAP, st->global[b]);
+         return &st->maps[i];
+     }
+@@ -116,6 +119,42 @@ static int clamp_dz(int pct) {
+     return pct;
+ }
+ 
++/* This console's word for one source; the source itself when the spec has none for it. */
++static const char* word_for(const RuiPadSpec* spec, const char* src) {
++    for (int i = 0; spec->words && spec->words[i]; i += 2)
++        if (!strcmp(src, spec->words[i])) return spec->words[i + 1];
++    return src;
++}
++
++/* "leftshoulder , A" -> "LB, A": every source of the list, in this console's words. */
++static void tidy_list(const RuiPadSpec* spec, const char* val, char* out, size_t cap) {
++    size_t len = 0;
++    out[0] = '\0';
++    while (*val) {
++        char one[RUI_PAD_SRC_CAP];
++        const char* end = strchr(val, ',');
++        size_t n = end ? (size_t)(end - val) : strlen(val);
++        while (n > 0 && isspace((unsigned char)*val)) { ++val; --n; }
++        while (n > 0 && isspace((unsigned char)val[n - 1])) --n;
++        if (n >= sizeof(one)) n = sizeof(one) - 1;
++        memcpy(one, val, n);
++        one[n] = '\0';
++        char low[RUI_PAD_SRC_CAP];
++        copy_str(low, sizeof(low), one);
++        tolower_inplace(low);
++        if (one[0] && strcmp(low, "none") && strcmp(low, "disabled")) {
++            const char* w = word_for(spec, one);
++            const size_t wl = strlen(w);
++            if (len + wl + 3 > cap) break;   /* whole words or none */
++            if (len) { memcpy(out + len, ", ", 2); len += 2; }
++            memcpy(out + len, w, wl + 1);
++            len += wl;
++        }
++        if (!end) break;
++        val = end + 1;
++    }
++}
++
+ static void parse_mapping_line(const RuiPadSpec* spec,
+                                char dest[][RUI_PAD_SRC_CAP],
+                                const char* key, const char* val) {
+@@ -124,6 +163,13 @@ static void parse_mapping_line(const RuiPadSpec* spec,
+     tolower_inplace(kbuf);
+     int b = key_index(spec, kbuf);
+     if (b < 0) return;
++    if (spec->words) {
++        char text[256];
++        copy_str(text, sizeof(text), val);
++        text[strcspn(text, ";#")] = '\0';   /* "a ; note" */
++        tidy_list(spec, text, dest[b], RUI_PAD_SRC_CAP);
++        return;
++    }
+     char vbuf[RUI_PAD_SRC_CAP];
+     copy_str(vbuf, sizeof(vbuf), val);
+     char* comma = strchr(vbuf, ',');
+@@ -252,6 +298,7 @@ static int key_field_width(const RuiPadSpec* spec) {
+ static void write_ini(PadStore* st, const char* path) {
+     const RuiPadSpec* spec = st->spec;
+     const int kw = key_field_width(spec);
++    const char* const no_button = spec->words ? "" : "none";
+     char* preserved = NULL;
+     size_t preserved_len = 0;
+     {
+@@ -284,6 +331,9 @@ static void write_ini(PadStore* st, const char* path) {
                              }
                              if (skip) continue;
                              size_t ln = strlen(line);
@@ -497,7 +677,7 @@ index 6c7cfc6..72d2b17 100644
                              if (preserved_len + ln + 2 > cap) {
                                  cap = (preserved_len + ln + 2) * 2;
                                  char* nb = (char*)realloc(preserved, cap);
-@@ -303,7 +307,9 @@ static void write_ini(PadStore* st, const char* path) {
+@@ -303,7 +353,9 @@ static void write_ini(PadStore* st, const char* path) {
          }
      }
  
@@ -508,7 +688,22 @@ index 6c7cfc6..72d2b17 100644
      if (!f) {
          free(preserved);
          return;
-@@ -348,7 +354,7 @@ static void write_ini(PadStore* st, const char* path) {
+@@ -330,7 +382,7 @@ static void write_ini(PadStore* st, const char* path) {
+ 
+     fputs("[mapping]\n", f);
+     for (int b = 0; b < spec_count(spec); ++b) {
+-        const char* v = st->global[b][0] ? st->global[b] : "none";
++        const char* v = st->global[b][0] ? st->global[b] : no_button;
+         fprintf(f, "%-*s = %s\n", kw, spec->key_names[b], v);
+     }
+     fputc('\n', f);
+@@ -343,12 +395,12 @@ static void write_ini(PadStore* st, const char* path) {
+         fprintf(f, "%-*s = %d\n", kw, "name_custom",
+                 st->maps[i].name_custom ? 1 : 0);
+         for (int b = 0; b < spec_count(spec); ++b) {
+-            const char* v = st->maps[i].src[b][0] ? st->maps[i].src[b] : "none";
++            const char* v = st->maps[i].src[b][0] ? st->maps[i].src[b] : no_button;
+             fprintf(f, "%-*s = %s\n", kw, spec->key_names[b], v);
          }
          fputc('\n', f);
      }
@@ -517,6 +712,71 @@ index 6c7cfc6..72d2b17 100644
  }
  
  /* An existing file that predates one of the spec's key groups is rewritten so
+@@ -484,8 +536,13 @@ void rui_pad_binds_label(const RuiPadSpec* spec, const char* path,
+         PadGuidMap* m = find_map(st, guid);
+         if (m) src = m->src[b];
+     }
+-    if (!src || !src[0]) src = st->global[b];
+-    if (!src || !src[0]) src = spec->defaults[b];
++    if (spec->words) {
++        /* A controller's section is always whole (alloc_map), and an empty value means no button. */
++        if (!src) src = st->global[b];
++    } else {
++        if (!src || !src[0]) src = st->global[b];
++        if (!src || !src[0]) src = spec->defaults[b];
++    }
+     if (!src || !src[0]) copy_str(out, (size_t)cap, "(unbound)");
+     else copy_str(out, (size_t)cap, src);
+ }
+@@ -498,7 +555,10 @@ void rui_pad_binds_set(const RuiPadSpec* spec, const char* path,
+     if (b < 0 || b >= spec_count(spec)) return;
+     PadGuidMap* m = alloc_map(st, guid);
+     if (!m) return;
+-    source_from_bind(kind, code, axis_dir, m->src[b], RUI_PAD_SRC_CAP);
++    char src[RUI_PAD_SRC_CAP];
++    source_from_bind(kind, code, axis_dir, src, sizeof(src));
++    copy_str(m->src[b], RUI_PAD_SRC_CAP, word_for(spec, src));
++    if (spec->shared_follows) copy_str(st->global[b], RUI_PAD_SRC_CAP, m->src[b]);
+     write_ini(st, st->path);
+ }
+ 
+@@ -509,6 +569,7 @@ void rui_pad_binds_reset(const RuiPadSpec* spec, const char* path,
+     PadGuidMap* m = alloc_map(st, guid);
+     if (!m) return;
+     seed_defaults_into(spec, m->src);
++    if (spec->shared_follows) seed_defaults_into(spec, st->global);
+     write_ini(st, st->path);
+ }
+ 
+diff --git a/src/common/pad_binds.h b/src/common/pad_binds.h
+index e125c3d..798b1b7 100644
+--- a/src/common/pad_binds.h
++++ b/src/common/pad_binds.h
+@@ -28,7 +28,7 @@ extern "C" {
+ 
+ #define RUI_PAD_MAX_KNOWN   16   // GUID profiles remembered per store
+ #define RUI_PAD_MAX_BUTTONS 24   // PSX (24) is the widest console; SNES uses 12
+-#define RUI_PAD_SRC_CAP     48
++#define RUI_PAD_SRC_CAP     96
+ #define RUI_PAD_GUID_CAP    40
+ #define RUI_PAD_NAME_CAP    64
+ 
+@@ -62,6 +62,15 @@ typedef struct RuiPadSpec {
+     // order, where the d-pad starts at index 4 — an offset, not a reordering:
+     // that identity order is what n64_binds.c and the host both address by.
+     int cardinal_first;
++    // SDL's names and this console's words for them, in pairs, NULL-terminated ("leftshoulder", "LB", ..., 0):
++    // applied to what the file says and to a captured button. Giving it also keeps the file's values whole:
++    // capitals, every source of a list ("A, DPadUp"), and an empty value for no button, as an outside launcher
++    // that edits the file (RecompLauncher) writes and shows them. NULL: the first source only, in lower case,
++    // and "none", as before.
++    const char* const* words;
++    // 1 = a button changed or reset for one controller is written to [mapping] too, the section an outside
++    // launcher shows. The other way round is the game's part (psxrecomp: input_ini_settle).
++    int shared_follows;
+ } RuiPadSpec;
+ 
+ // Load `path` (or seed defaults). Forces a re-read even if already loaded.
 diff --git a/src/consoles/psx/psx_binds.c b/src/consoles/psx/psx_binds.c
 index d5d3db3..b5b3e1e 100644
 --- a/src/consoles/psx/psx_binds.c
@@ -565,6 +825,49 @@ index d5d3db3..b5b3e1e 100644
              if (comma) {
                  *comma = '\0';
                  alt_val = comma + 1;
+diff --git a/src/consoles/psx/psx_pad_binds.c b/src/consoles/psx/psx_pad_binds.c
+index afc6693..a45ba44 100644
+--- a/src/consoles/psx/psx_pad_binds.c
++++ b/src/consoles/psx/psx_pad_binds.c
+@@ -22,14 +22,25 @@ static const char* const kPsxPadKeyName[LNG_PSX_PAD_BUTTON_COUNT] = {
+ };
+ 
+ static const char* const kPsxPadDefaults[LNG_PSX_PAD_BUTTON_COUNT] = {
+-    "dpup", "dpdown", "dpleft", "dpright",
++    "DPadUp", "DPadDown", "DPadLeft", "DPadRight",
+     "y", "b", "a", "x",
+-    "leftshoulder", "lefttrigger", "rightshoulder", "righttrigger",
+-    "leftstick", "rightstick", "start", "back",
++    "LB", "LT", "RB", "RT",
++    "LeftStick", "RightStick", "Start", "Back",
+     "lefty-", "lefty+", "leftx-", "leftx+",
+     "righty-", "righty+", "rightx-", "rightx+",
+ };
+ 
++/* The words this file uses for SDL's names: what stands on a controller, since RecompLauncher's "Controller
++ * buttons" row shows them as they are. The same as psxrecomp's own (runtime/src/psx_padmap.cpp, kSlots and
++ * kOldWords); a small a/b/x/y is a button's place, a capital one the letter printed on it. */
++static const char* const kPsxPadWords[] = {
++    "dpup", "DPadUp", "dpdown", "DPadDown", "dpleft", "DPadLeft", "dpright", "DPadRight",
++    "leftshoulder", "LB", "rightshoulder", "RB",
++    "lefttrigger", "LT", "lefttrigger+", "LT", "righttrigger", "RT", "righttrigger+", "RT",
++    "leftstick", "LeftStick", "rightstick", "RightStick", "start", "Start", "back", "Back",
++    0
++};
++
+ /* Files written before the analog stick keys existed carry neither prefix;
+  * finding neither means the file predates them and is rewritten. */
+ static const char* const kPsxLegacyProbe[] = { "ls_", "rs_", 0 };
+@@ -52,6 +63,9 @@ static const RuiPadSpec kPsxPadSpec = {
+     9,                                  /* the width shipped files already use */
+     kPsxSeed,
+     kPsxLegacyProbe,
++    0,                                  /* the d-pad comes first */
++    kPsxPadWords,
++    1,                                  /* RecompLauncher's row shows [mapping] */
+ };
+ 
+ void rui_psx_pad_binds_init(const char* path) {
 diff --git a/src/consoles/psx/psx_profile.h b/src/consoles/psx/psx_profile.h
 index 405d756..2529165 100644
 --- a/src/consoles/psx/psx_profile.h
@@ -602,3 +905,133 @@ index 405d756..2529165 100644
      /* renderer_labels   */ NULL,
      /* hide_audio_freq   */ 0,
      /* brand             */ "brand_psx.tga",
+diff --git a/tests/psx_pad_binds_test.c b/tests/psx_pad_binds_test.c
+new file mode 100644
+index 0000000..fdb7066
+--- /dev/null
++++ b/tests/psx_pad_binds_test.c
+@@ -0,0 +1,124 @@
++/* psx_pad_binds_test.c — the PSX controller buttons in input.ini, a file three programs share: the game, this
++ * menu and an outside launcher (RecompLauncher), which edits [mapping] line by line and shows its text as it is.
++ *
++ * So the menu must not cut a value down (a second button, a capital: "A" is the letter on the button, "a" its
++ * place), must write no button as an empty value, and must put a button changed here into [mapping] too.
++ *
++ * argv[1] is a scratch directory. */
++
++#include "consoles/psx/psx_pad_binds.h"
++#include "consoles/psx/psx_profile.h"
++#include "launcher_sdlcompat.h"
++
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++
++/* The order of kPsxPadKeyName. */
++enum { B_UP = 0, B_LEFT = 2, B_TRIANGLE = 4, B_CIRCLE, B_CROSS, B_SQUARE, B_L1, B_L2, B_R1, B_R2, B_L3, B_R3, B_START };
++
++static int s_fails;
++#define CHECK(cond, ...) do { if (!(cond)) { ++s_fails; printf("FAIL line %d: ", __LINE__); printf(__VA_ARGS__); \
++    printf("\n"); } } while (0)
++
++static char s_text[16384];
++static const char* read_back(const char* path) {
++    FILE* f = fopen(path, "rb");
++    const size_t n = f ? fread(s_text, 1, sizeof(s_text) - 1, f) : 0;
++    if (f) fclose(f);
++    s_text[n] = 0;
++    /* one line end, whatever the system's text mode wrote */
++    char* out = s_text;
++    for (const char* in = s_text; *in; ++in) if (*in != '\r') *out++ = *in;
++    *out = 0;
++    return s_text;
++}
++
++/* `key`'s value in [section], as the file has it. */
++static const char* value_in(const char* path, const char* section, const char* key) {
++    static char out[256];
++    char head[96], line[512];
++    int in = 0;
++    out[0] = 0;
++    snprintf(head, sizeof(head), "[%s]", section);
++    FILE* f = fopen(path, "r");
++    while (f && fgets(line, sizeof(line), f)) {
++        line[strcspn(line, "\r\n")] = 0;
++        if (line[0] == '[') { in = !strcmp(line, head); continue; }
++        char* eq = strchr(line, '=');
++        if (!in || !eq) continue;
++        const size_t kl = strlen(key);
++        if (strncmp(line, key, kl) || strspn(line + kl, " ") != (size_t)(eq - line) - kl) continue;
++        snprintf(out, sizeof(out), "%s", eq[1] == ' ' ? eq + 2 : eq + 1);
++    }
++    if (f) fclose(f);
++    return out;
++}
++
++static void write_file(const char* path, const char* text) {
++    FILE* f = fopen(path, "wb");
++    if (f) { fputs(text, f); fclose(f); }
++    rui_psx_pad_binds_init(path);
++}
++
++static void expect_label(const char* path, const char* guid, int b, const char* want, int line) {
++    char v[96];
++    rui_psx_pad_binds_label(path, guid, b, v, (int)sizeof(v));
++    if (strcmp(v, want)) { ++s_fails; printf("FAIL line %d: the page shows '%s', expected '%s'\n", line, v, want); }
++}
++#define LABEL(guid, b, want) expect_label(path, guid, b, want, __LINE__)
++
++int main(int argc, char** argv) {
++    char path[1024];
++    snprintf(path, sizeof(path), "%s/psx_pad_binds_test.ini", argc > 1 ? argv[1] : ".");
++    const char* pad_a = "030000005e0400008e02000000007200";
++    const char* pad_b = "030000004c050000e60c000000006800";
++
++    /* No file yet: the built-in buttons, in the words on a controller. */
++    remove(path);
++    rui_psx_pad_binds_init(path);
++    LABEL(pad_a, B_UP, "DPadUp"); LABEL(pad_a, B_CROSS, "a"); LABEL(pad_a, B_L1, "LB"); LABEL(pad_a, B_R3, "RightStick");
++    CHECK(!strcmp(value_in(path, "mapping", "l2"), "LT"), "a new file's l2 is '%s'", value_in(path, "mapping", "l2"));
++
++    /* What an outside launcher wrote stays whole; an older version's words become today's. */
++    write_file(path, "; my notes\n[controller]\nenabled = true\n\n[mapping]\nup = dpup\ncross = A, LB\ncircle =\nl1 = leftshoulder\n"
++                     "r1 = none\nls_up = lefty-\n\n[mapping_last]\ncross = b\n");
++    LABEL(pad_a, B_CROSS, "A, LB"); LABEL(pad_a, B_CIRCLE, "(unbound)"); LABEL(pad_a, B_L1, "LB"); LABEL(pad_a, B_R1, "(unbound)");
++    LABEL(pad_a, B_TRIANGLE, "y"); LABEL(pad_a, B_UP, "DPadUp");
++
++    /* A captured button goes to this controller and to [mapping]; the rest of the file stays. */
++    rui_psx_pad_binds_remember(path, pad_b, "Pad B", 10);
++    rui_psx_pad_binds_set(path, pad_a, B_TRIANGLE, 1, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, 0);
++    rui_psx_pad_binds_set(path, pad_a, B_R2, 2, SDL_GAMEPAD_AXIS_LEFT_TRIGGER, 1);
++    char own[64], other[64];
++    snprintf(own, sizeof(own), "mapping.%s", pad_a);
++    snprintf(other, sizeof(other), "mapping.%s", pad_b);
++    CHECK(!strcmp(value_in(path, own, "triangle"), "LB"), "this controller's triangle is '%s'", value_in(path, own, "triangle"));
++    CHECK(!strcmp(value_in(path, "mapping", "triangle"), "LB"), "[mapping] triangle is '%s'", value_in(path, "mapping", "triangle"));
++    CHECK(!strcmp(value_in(path, "mapping", "r2"), "LT"), "[mapping] r2 is '%s'", value_in(path, "mapping", "r2"));
++    CHECK(!strcmp(value_in(path, other, "triangle"), "y"), "another controller's triangle is '%s'", value_in(path, other, "triangle"));
++    CHECK(!strcmp(value_in(path, "mapping", "cross"), "A, LB"), "[mapping] cross is '%s'", value_in(path, "mapping", "cross"));
++    CHECK(!strcmp(value_in(path, own, "cross"), "A, LB"), "this controller's cross is '%s'", value_in(path, own, "cross"));
++    CHECK(strstr(read_back(path), "; my notes\n") && strstr(s_text, "[mapping_last]\ncross = b\n"), "lines lost:\n%s", s_text);
++    CHECK(!strstr(s_text, "= none"), "no button is an empty value:\n%s", s_text);
++    /* A button emptied in the outside launcher stays empty for controllers this file hadn't seen. */
++    LABEL(pad_a, B_CIRCLE, "(unbound)"); LABEL(pad_b, B_CIRCLE, "(unbound)"); LABEL(pad_b, B_R1, "(unbound)");
++    CHECK(!strcmp(value_in(path, own, "circle"), "") && !strcmp(value_in(path, other, "circle"), "") &&
++          !strcmp(value_in(path, "mapping", "circle"), ""), "circle came back:\n%s", read_back(path));
++
++    /* Switched off here: shown so, and off in both sections. */
++    rui_psx_pad_binds_set(path, pad_a, B_SQUARE, 0, 0, 0);
++    LABEL(pad_a, B_SQUARE, "(unbound)");
++    CHECK(strstr(read_back(path), "\nsquare    = \n") != NULL, "square isn't off:\n%s", s_text);
++    rui_psx_pad_binds_init(path);
++    LABEL(pad_a, B_SQUARE, "(unbound)"); LABEL(pad_b, B_SQUARE, "x");
++
++    /* Reset to Defaults: this controller and [mapping]. */
++    rui_psx_pad_binds_reset(path, pad_a);
++    CHECK(!strcmp(value_in(path, own, "square"), "x") && !strcmp(value_in(path, "mapping", "cross"), "a") &&
++          !strcmp(value_in(path, "mapping", "triangle"), "y"), "after the reset:\n%s", read_back(path));
++
++    remove(path);
++    printf(s_fails ? "psx pad binds: %d FAILED\n" : "psx pad binds: OK\n", s_fails);
++    return s_fails ? 1 : 0;
++}

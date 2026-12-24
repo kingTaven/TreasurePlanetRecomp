@@ -13,7 +13,7 @@
 #define TP_GAME_TICK         0x800B401Cu   /* u32 logic frame counter (gp+0x44; main loop 0x8001AFFC) */
 #define TP_GAME_STATE        0x800B60B4u   /* u32: see TP_STATE_* (debug prints at 0x8001D048) */
 #define TP_STATE_FLYCAM      3u            /*   developers' free camera */
-#define TP_STATE_PROMPT      34u           /*   a button prompt is up */
+#define TP_STATE_PROMPT      34u           /*   a button prompt or a menu is up (pause, Game Over) */
 #define TP_STATE_PLAY        448u          /*   normal gameplay (0x1C0); the level start sets it
                                             *   (0x8001B348) before the level runs, so it reads
                                             *   play through a load */
@@ -116,7 +116,7 @@
 #define TP_JIM_POS_S16_3     0x800B5BA4u
 #define TP_JIM_POS_FX_1      0x800B5CA0u
 #define TP_JIM_POS_FX_2      0x800B5BF8u
-#define TP_JIM_HEIGHT        0x800B429Cu   /* s32: FlyCam exit lowers z by half of this */
+#define TP_CAMERA_HEIGHT     0x800B429Cu   /* s32: the camera's height over what it looks at; FlyCam's exit lowers z by half of it */
 
 /* Jim's animation slots (Square/Cross/... logged with the input logger). */
 #define TP_SLOT_IDLE         5u
@@ -392,7 +392,7 @@
 #define TP_BIGPOLY_BYTES     (TP_BIGPOLY_SIZE * TP_BIGPOLY_ENTRY + TP_BIGPOLY_GUARD)
 #define TP_HOOK_DEBUG_PRINT  0x8003C600u   /* debug print(a0): "Executing LoadLevel"..., calls puts
                                             * unless the gate below is closed */
-#define TP_DEBUG_PRINT_GATE  0x800B4154u   /* u32: 0 = print (retail), else only if +4 == 1 */
+#define TP_LOAD_THREAD_ON    0x800B4154u   /* u32: 1 while the load thread runs: prints then only if +4 == 1 */
 #define TP_HOOK_ERROR        0x8003BB74u   /* error report(a0 message, a1 severity, a2 source file,
                                             * a3 line): prints it between banners, then shows a
                                             * box "file line N (press start to continue)".
@@ -402,7 +402,7 @@
 #define TP_ERR_NOTICE        2u            /*   "Level Soak has looped, press start to exit" */
 /* Sony's library code in the main program (libgpu ResetGraph..., libcd CdSearchFile...,
  * libmcrd): a message whose caller (ra) is in here is a library message. */
-#define TP_LIB_CODE_START    0x80096000u
+#define TP_LIB_CODE_START    0x80096540u   /* ResetGraph, the first of them */
 #define TP_LIB_CODE_END      0x800A9000u
 
 /* ------------------------------------------------------------------ hardware -- */

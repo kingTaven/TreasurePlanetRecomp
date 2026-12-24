@@ -9,7 +9,7 @@ file(GLOB TP_MODULES "${TP_ROOT}/src/mods/*.c")
 list(FILTER TP_MODULES EXCLUDE REGEX "tp_platform\\.c$")     # the tests bring a fake host (fake_platform.c)
 file(GLOB TP_TESTS "${CMAKE_CURRENT_SOURCE_DIR}/*.c")
 
-add_executable(tp_tests ${TP_MODULES} ${TP_TESTS})
+add_executable(tp_tests ${TP_MODULES} ${TP_TESTS} "${TP_ROOT}/psxrecomp/runtime/src/psx_stick.c")   # test_stick.c
 set_property(TARGET tp_tests PROPERTY C_STANDARD 11)
 # stubs/ first: its cpu_state.h stands in for the framework's
 target_include_directories(tp_tests PRIVATE

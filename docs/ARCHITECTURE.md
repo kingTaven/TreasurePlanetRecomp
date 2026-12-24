@@ -108,6 +108,10 @@ race sets fit.
 3. **Notice when the game rebuilds things.** Death and level changes rebuild Jim
    and the HUD; modules check every frame that what they changed is still theirs,
    and stop managing it otherwise - never writing into data the game has replaced.
+   A save state or a rewind replaces all of the game's memory at once, and may have been
+   made with other settings: read what a value is from the memory itself, not from what
+   we wrote last (`tp_hud.c`, `tp_widescreen.c`). What has to be remembered goes into our guest
+   memory, which a state brings along (`tp_levelsel.c`: the menu items it borrows).
 4. **One way to log.** `tp_log(category, ...)` prints `tpcr: ...`, `tphud: ...` and
    so on, flushed immediately, and keeps the last 512 lines (category, time, repeat
    count) for the console. `tp_note()` also puts a message on screen. Detailed logs that only help

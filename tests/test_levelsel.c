@@ -53,9 +53,30 @@ static void build_pause_menu(void) {
     w32(TP_PREPAUSE_STATE, TP_STATE_PLAY);
 }
 
+/* rows of `page` that would play a sample: the engine goes by an item's number, not by the page (0x8006BD40) */
+static int rows_that_play(uint32_t page) {
+    int n = 0;
+    for (unsigned i = tp_r8(page + TP_PG_FIRST); i <= tp_r8(page + TP_PG_LAST); ++i) {
+        const uint32_t id = r32(TP_PM_ITEM(i)) & 0xFFFFu;
+        n += id >= 10u && id <= 12u;
+    }
+    return n;
+}
+
 static CPUState cpu;
 static void engine_frame(void) { tp_levelsel_menu_hook(&cpu, TP_HOOK_MENU); tp_levelsel_frame(); }
 static void open_page(uint32_t page) { w32(TP_MENU_PAGE, page); engine_frame(); }
+
+/* a save state holds the RAM and the plugins' guest memory */
+static uint8_t state_ram[0x200000], state_mem[0x2000];
+static void save_state(void) {
+    memcpy(state_ram, fake_ram(), sizeof state_ram);
+    for (uint32_t k = 0; k < sizeof state_mem; ++k) state_mem[k] = tp_r8(tp_mem_menu.base + k);
+}
+static void load_state(void) {
+    memcpy(fake_ram(), state_ram, sizeof state_ram);
+    for (uint32_t k = 0; k < sizeof state_mem; ++k) tp_w8(tp_mem_menu.base + k, state_mem[k]);
+}
 
 void test_levelsel(void) {
     tt_section("level select in the pause menu");
@@ -87,11 +108,14 @@ void test_levelsel(void) {
           && label_is(TP_PM_ITEM(13), "The Legacy") && label_is(TP_PM_ITEM(14), "Treasure Planet") && label_is(TP_PM_ITEM(15), "Hub and extras"),
           "root: Restart, then the worlds in the game's order");
 
+    CHECK(rows_that_play(root) == 0, "root: %d rows play the Sound page's samples", rows_that_play(root));
+
     /* a world's page */
     const uint32_t g1 = r32(TP_PM_ITEM(12) + TP_MI_PAGE);         /* Spaceport */
     open_page(g1);
     CHECK(tp_r8(g1 + TP_PG_LAST) == 13u && label_is(TP_PM_ITEM(10), "Spaceport 1") && label_is(TP_PM_ITEM(12), "Scroop Boss")
           && label_is(TP_PM_ITEM(13), "Spaceport Race") && (r32(TP_PM_ITEM(13)) >> 16) == TP_MI_SUBMENU, "Spaceport page: items 10-13");
+    CHECK(rows_that_play(g1) == 0, "Spaceport page: %d rows play the Sound page's samples", rows_that_play(g1));
     open_page(root);
     CHECK(label_is(TP_PM_ITEM(12), "Spaceport"), "back on the root page, its items are back");
 
@@ -101,6 +125,7 @@ void test_levelsel(void) {
           "items 9-19 not restored exactly");
     open_page(TP_PM_PAGE_OPTIONS);
     CHECK(label_is(TP_PM_ITEM(16), "Screen Setup"), "the Options page shows its own items");
+    CHECK(rows_that_play(TP_PM_PAGE0 + TP_PM_PAGE_SIZE) == 3, "the Sound page's own three rows no longer play their samples");
 
     /* Start on one of our pages: the game's items go back before the menu closes */
     open_page(root);
@@ -110,6 +135,30 @@ void test_levelsel(void) {
     w16(TP_PAD_RAW, 0xFFFFu);
     engine_frame();
     CHECK(label_is(TP_PM_ITEM(12), "Spaceport"), "after Start was released (menu still open), our items are back");
+
+    /* a save state made while one of our pages is open, loaded with the menu closed (a game just started
+     * is the same): the page shows its items, and back on the game's pages theirs are there */
+    CHECK(tp_mem_menu.size == sizeof state_mem, "the menu arena is %u bytes, the test copies %u", tp_mem_menu.size, (unsigned)sizeof state_mem);
+    save_state();
+    open_page(TP_PM_PAGE0);
+    w32(TP_MENU_PAGE, 0u); tp_levelsel_frame();
+    load_state();
+    engine_frame();
+    CHECK(label_is(TP_PM_ITEM(12), "Spaceport") && label_is(TP_PM_ITEM(9), "Done"), "a loaded state: the root page's items");
+    open_page(TP_PM_PAGE0);
+    CHECK(memcmp(fake_ram() + (TP_PM_ITEM(9) - 0x80000000u), built + (TP_PM_ITEM(9) - 0x80000000u), 11u * TP_PM_ITEM_SIZE) == 0,
+          "a loaded state: the Options page did not get its items back");
+
+    /* the other way round: a state made on the game's own page, loaded while one of ours is open, keeps its items */
+    w32(TP_PM_ITEM(16) + 0x10u, 0x5A5A5A5Au);                    /* another pause: another value in there */
+    save_state();
+    w32(TP_PM_ITEM(16) + 0x10u, 0x22220010u);
+    open_page(root);
+    load_state();
+    engine_frame();
+    CHECK(r32(TP_PM_ITEM(16) + 0x10u) == 0x5A5A5A5Au, "a loaded state got the items of the pause before it (%08X)", r32(TP_PM_ITEM(16) + 0x10u));
+    w32(TP_PM_ITEM(16) + 0x10u, 0x22220010u);
+    open_page(root);
 
     /* picking Spaceport 1 (Level 3) */
     open_page(g1);

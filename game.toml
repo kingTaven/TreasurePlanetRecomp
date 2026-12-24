@@ -70,8 +70,16 @@ vxrange_sites = ["0x80062CBC",   # world_polys_draw's far-vertex x test (see the
                  "0x80066DD4", "0x80066E00", "0x80066E2C"]   # FUN_80066CA4's vertex x tests
 
 [controller]
-default_mode = "digital"
+# The game itself asks port 1 into analog mode when it starts (0x800DA0B0). A seat set to the keyboard is a plain pad
+# whatever this says; keys pressed on a controller's seat are the D-pad alone, as there (the aiming in the shooting
+# games starts slowly with the D-pad and at full speed with a stick at full tilt).
+default_mode = "analog"
+dpad_keys_move_stick = false
 multitap_analog = true
+# A push counts the same in every direction and is full from about four fifths on, as on the PlayStation's own pad.
+# Without this a corner reads 71 percent an axis, and Jim runs only from 78: pushed up-right he walked (2026-12-23),
+# and the boards steered at half.
+stick_reach = 125
 
 # Netplay accepts only the same dump: a .cue, this track count and TOC fingerprint (psxrecomp/docs/NETPLAY.md).
 [netplay]

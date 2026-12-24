@@ -92,6 +92,9 @@ game's own, from that list). Decoded from the table, six match published codes e
 | L2, L2, L1, L1, Circle, Left, Square, Circle | VendToken | **unpublished**: +1 vending token (`0x8007AEC8`, byte +7) |
 | L2, L1, Left, L2, Circle, Left, Square, Circle | Credits | **unpublished**: straight to the credits (`0x800581A8`: next level 19, exit type 4) |
 
+Tried on the original disc with buttons only (BizHawk, 2026-12-22): Credits works at the main menu (0.7 s after the last press) and also in a level's and a race's pause menu; +100 drubloons and +1 crystal
+(VendToken) work in a level's pause menu, and +1 scroll six times gives that level's token. The codes are read by `0x80057A8C`, called from the menus (`0x80069AC8`). They are cheat codes, so they don't count in a speedrun.
+
 **Level Soak.** The level exit handler `0x8001D0DC` dispatches on the exit type
 (`0x800B4138`, 15 cases, table `0x80015248`). Type 14 calls `0x80057C54`, which picks the
 next level (slot + 1, wrapping at 25, skipping empty entries of the level table
@@ -194,6 +197,11 @@ For Level Select. The pause menu is built each time the game pauses by `0x8006B5
   new one (`0x8006AF34`, which picks its selected item), and a back item pops
   (`0x8006B028`). Leaving the Options pages applies their settings (special-cased by
   address).
+* **The sound samples go by an item's number, not by the page**: after drawing, the engine goes through the open
+  page's items; the one just selected (flags 0x10 and 0x80) starts the looping effect if word 0's low half is 10
+  (slot in `0x800B4F8C`), the music sample if 11, the speech sample if 12 (step, track and flags at `0x800B4F44`,
+  `48`, `4C`), and only 9 asks which page is open. The title's menu does the same with 12, 13 and 14 (11 stops them).
+  So an item of ours in a borrowed place needs a number of its own.
 * **Leaving the level**: item 7's handler `0x8006D8F4`, on confirm, closes the page
   (flags `| 3`, `& ~0x200`), restores the state from before the pause
   (`0x8005955C(*0x800B6190, 0x8006B0B8, 0)` - the engine's own close path does the same),

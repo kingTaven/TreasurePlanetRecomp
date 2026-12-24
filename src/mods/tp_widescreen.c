@@ -2,7 +2,9 @@
  * The window is always 16:9 (switching never squeezes it); the setting picks 16:9 or 4:3
  * pillarboxed inside it. Each frame every adjustment writes stock + f(m), m the live margin
  * (psx_mod_widescreen_x_margin: 85 at 16:9, 0 at 4:3), so m = 0 restores stock and the mode can
- * change while the game runs. Culling, letterbox and dims are mode-neutral patches in game.toml. */
+ * change while the game runs. What a value is set for is read from the game's memory, never kept here:
+ * a save state (or a rewind) brings values set for the shape it was saved in.
+ * Culling, letterbox and dims are mode-neutral patches in game.toml. */
 #include "tp_widescreen.h"
 #include "tp_game.h"
 #include "tp_guest.h"
@@ -79,20 +81,35 @@ void tp_widescreen_activate(void) {
     tp_log(TPL_WIDE, "setting widescreen = %d", ws_on);
 }
 
-void tp_ws_field(uint32_t addr, int16_t stock, int16_t want, int16_t *prev) {
-    const int16_t v = tp_s16(addr);
-    if ((v == stock || v == *prev) && v != want) tp_w16(addr, (uint16_t)want);
-    *prev = want;
+/* ---------------------------------------------------------------- the values --
+ * The margins there are: 0 at 4:3; at 16:9 (width + 3) / 6 for the PS1's picture widths: 43 at 256,
+ * 53 at 320 (movies), 61 at 368, 85 at 512 (all play), 107 at 640. A value that fits none of them
+ * belongs to the game and is left alone. */
+static int tp_ws_is_margin(int m) { return m == 0 || m == 43 || m == 53 || m == 61 || m == 85 || m == 107; }
+
+/* A value that is `stock` at 4:3 and goes with the left (dir -1) or the right (+1) edge. */
+static int16_t tp_ws_moved(int16_t v, int16_t stock, int dir, int32_t m) {
+    return tp_ws_is_margin((v - stock) * dir) ? (int16_t)(stock + dir * m) : v;
+}
+static void tp_ws_field(uint32_t addr, int16_t stock, int dir, int32_t m) {
+    const int16_t v = tp_s16(addr), want = tp_ws_moved(v, stock, dir, m);
+    if (v != want) tp_w16(addr, (uint16_t)want);
+}
+/* A clip rect {x, y, w, h}, {x0, w0} at 4:3, widened on both sides. x and w must agree: the game
+ * moves x alone while it draws a sliding menu, and is left to finish. */
+static void tp_ws_clip(uint32_t addr, int16_t x0, int16_t w0, int32_t m) {
+    const int was = x0 - tp_s16(addr);
+    if (was == m || !tp_ws_is_margin(was) || tp_s16(addr + 4u) != w0 + 2 * was) return;
+    tp_w16(addr, (uint16_t)(x0 - m));
+    tp_w16(addr + 4u, (uint16_t)(w0 + 2 * m));
 }
 
 /* ----------------------------------------------------------------- debug text -- */
 static void tp_ws_debugtext(int32_t m) {
-    static int16_t cx = TP_WS_UNSET, cw = TP_WS_UNSET, fx = TP_WS_UNSET;
-    tp_ws_field(TP_CLIP2D,      0,   (int16_t)-m,            &cx);
-    tp_ws_field(TP_CLIP2D + 4u, 512, (int16_t)(512 + 2 * m), &cw);
+    tp_ws_clip(TP_CLIP2D, 0, 512, m);
     const uint32_t h = tp_r32(TP_OPT_DEBUG_INFO);
     const int on = tp_is_ram(h) && tp_r32(h + TP_OPT_VALUE) == 1u;
-    tp_ws_field(TP_DBG_FONT_X, 20, (int16_t)(on ? 20 - m : 20), &fx);
+    tp_ws_field(TP_DBG_FONT_X, 20, -1, on ? m : 0);
 }
 
 /* --------------------------------------------------------------- title menus --
@@ -140,20 +157,12 @@ static void tp_title_anchors(int32_t m) {
 
 static void tp_title_widescreen(int32_t m) {
     if (tp_r32(TP_FE_ITEM(4) + 8u) != TP_FE_NEWGAME_HND) return;  /* FRONTEND not loaded */
-    static int16_t lx = TP_WS_UNSET, lw = TP_WS_UNSET;
-    tp_ws_field(TP_FE_LABEL_CLIP,      0,   (int16_t)-m,            &lx);
-    tp_ws_field(TP_FE_LABEL_CLIP + 4u, 512, (int16_t)(512 + 2 * m), &lw);
-    static int16_t last[WS_FE_IMM_N];
-    static int init = 0;
-    if (!init) { for (int i = 0; i < WS_FE_IMM_N; ++i) last[i] = TP_WS_UNSET; init = 1; }
+    tp_ws_clip(TP_FE_LABEL_CLIP, 0, 512, m);
     for (int i = 0; i < WS_FE_IMM_N; ++i) {
         const uint32_t w = tp_r32(ws_fe_imm[i].addr);
-        const int16_t cur = (int16_t)(w & 0xFFFFu);
         if ((w >> 16) != ws_fe_imm[i].op) continue;               /* not this code */
-        if (cur != ws_fe_imm[i].stock && cur != last[i]) continue;  /* not ours to touch */
-        const int16_t want = (int16_t)(ws_fe_imm[i].stock + ws_fe_imm[i].dir * m);
+        const int16_t cur = (int16_t)(w & 0xFFFFu), want = tp_ws_moved(cur, ws_fe_imm[i].stock, ws_fe_imm[i].dir, m);
         if (cur != want) psx_mod_write_code_word(ws_fe_imm[i].addr, (w & 0xFFFF0000u) | (uint16_t)want);   /* only on change: it invalidates native code */
-        last[i] = want;
     }
     tp_title_anchors(m);
 }
@@ -162,33 +171,15 @@ static void tp_title_widescreen(int32_t m) {
  * Two drawers place "X : Select" / "Triangle : Cancel": the menu renderer 0x8006CC2C and the
  * confirm dialog 0x8006E15C from the menu clip rect (game.toml ws-mprompt-* / ws-cprompt-*),
  * which is widened; the option-page callback 0x8006E944 at margins A/B (made signed by
- * ws-prompt-*), each set to stock - m. Both draw through the in-game text clip, which culls
- * characters outside it, so its full-screen form {0, 512} is widened too. */
-typedef struct { int have; int16_t stock, written; } tp_margin_t;
-static void tp_ws_margin(uint32_t addr, tp_margin_t *s, int32_t m) {   /* stock - m; re-learns stock if the game writes */
-    const int16_t v = tp_s16(addr);
-    if (!s->have || v != s->written) { s->stock = v; s->have = 1; }
-    const int16_t target = (int16_t)(s->stock - m);
-    if (v != target) tp_w16(addr, (uint16_t)target);
-    s->written = target;
-}
+ * ws-prompt-*). Both draw through the in-game text clip, which culls characters outside it: it is
+ * widened in both its forms, the full screen's {0, 512} and a menu panel's {30, 452} (builder
+ * 0x8006B530). */
 static void tp_ws_prompts(int32_t m) {
-    static tp_margin_t ma, mb;
-    tp_ws_margin(TP_PROMPT_MARGIN_A, &ma, m);
-    tp_ws_margin(TP_PROMPT_MARGIN_B, &mb, m);
-    /* full-screen clip {0, 512}: x and w together (the game briefly changes x alone) */
-    static int16_t fs_x = TP_WS_UNSET, fs_w = TP_WS_UNSET;
-    const int16_t x = tp_s16(TP_INGAME_CLIP), w = tp_s16(TP_INGAME_CLIP + 4u);
-    const int16_t nx = (int16_t)-m, nw = (int16_t)(512 + 2 * m);
-    if (((x == 0 && w == 512) || (x == fs_x && w == fs_w)) && (x != nx || w != nw)) {
-        tp_w16(TP_INGAME_CLIP, (uint16_t)nx);
-        tp_w16(TP_INGAME_CLIP + 4u, (uint16_t)nw);
-    }
-    fs_x = nx; fs_w = nw;
-    /* menu panel clip {30, 20, 452, 200} (builder 0x8006B530): x and w independently */
-    static int16_t mc_x = TP_WS_UNSET, mc_w = TP_WS_UNSET;
-    tp_ws_field(TP_INGAME_CLIP,      30,  (int16_t)(30 - m),      &mc_x);
-    tp_ws_field(TP_INGAME_CLIP + 4u, 452, (int16_t)(452 + 2 * m), &mc_w);
+    /* A and B are numbers in the game's data, which it only reads: set whatever they hold */
+    if (tp_s16(TP_PROMPT_MARGIN_A) != 25 - m) tp_w16(TP_PROMPT_MARGIN_A, (uint16_t)(25 - m));
+    if (tp_s16(TP_PROMPT_MARGIN_B) != 45 - m) tp_w16(TP_PROMPT_MARGIN_B, (uint16_t)(45 - m));
+    tp_ws_clip(TP_INGAME_CLIP,  0, 512, m);
+    tp_ws_clip(TP_INGAME_CLIP, 30, 452, m);
 }
 
 /* ------------------------------------------------- Options menus: Widescreen --
@@ -211,7 +202,7 @@ static void tp_opt_label(uint32_t p) {                     /* rewrite the label,
     for (uint32_t i = 0; i < sizeof stock; ++i) if (tp_r8(p + i) != (uint8_t)stock[i]) return;
     for (uint32_t i = 0; i < sizeof stock; ++i) tp_w8(p + i, i < sizeof mine ? (uint8_t)mine[i] : 0u);
 }
-static void tp_opt_sync(tp_opt_t *o) {
+static void tp_opt_sync(tp_opt_t *o, int loaded) {
     const uint32_t w0 = tp_r32(o->item);
     if ((w0 & 0xFFFFu) != o->index) return;                  /* not this record */
     const uint32_t flags = w0 >> 16, hnd = tp_r32(o->item + 0x08u);
@@ -228,7 +219,7 @@ static void tp_opt_sync(tp_opt_t *o) {
     const uint32_t v14 = tp_r32(o->item + 0x14u);
     int on = ((v14 >> 8) & 0xFFu) ? 1 : 0;
     if (o->invert) on = !on;
-    if (o->last < 0) o->last = on;
+    if (o->last < 0 || loaded) o->last = on;                 /* a loaded state's On/Off is no press of the player's */
     if (on != o->last) {                                     /* the player flipped it */
         o->last = on;
         tp_log(TPL_WIDE, "option toggled at %08X -> %s", o->item, on ? "On" : "Off");
@@ -238,9 +229,9 @@ static void tp_opt_sync(tp_opt_t *o) {
         o->last = ws_on;
     }
 }
-static void tp_options_sync(void) {
-    if (tp_r32(TP_LEVEL_CUR) == TP_SLOT_TITLE && tp_r32(TP_FE_ITEM(4) + 8u) == TP_FE_NEWGAME_HND) tp_opt_sync(&ws_opts[0]);
-    tp_opt_sync(&ws_opts[1]);                                /* EXE data, signature-gated */
+static void tp_options_sync(int loaded) {
+    if (tp_r32(TP_LEVEL_CUR) == TP_SLOT_TITLE && tp_r32(TP_FE_ITEM(4) + 8u) == TP_FE_NEWGAME_HND) tp_opt_sync(&ws_opts[0], loaded);
+    tp_opt_sync(&ws_opts[1], loaded);                             /* EXE data, signature-gated */
 }
 
 /* -------------------------------------------------------------- every frame -- */
@@ -249,7 +240,11 @@ void tp_widescreen_frame(void) {
     if (ws_applied < 0) tp_ws_apply(ws_on);                  /* first frame: before widescreen engages */
     static tp_edge f12;
     if (tp_key_pressed(TP_KEY_F12, &f12)) tp_widescreen_set(!ws_on);
-    tp_options_sync();
+    /* The 2D clip's x isn't as we left it: a save state or a rewind from the other shape came between, or the
+     * game started a level or put Jim back (level_reinit 0x80082C28 clears it). Then the menu's On/Off is no
+     * press of the player's either. */
+    static int16_t left_x = 0;
+    tp_options_sync(tp_s16(TP_CLIP2D) != left_x);
     int32_t m = psx_mod_widescreen_x_margin();
     if (m < 0) m = 0;
     static int32_t last_m = -1;
@@ -258,4 +253,5 @@ void tp_widescreen_frame(void) {
     tp_ws_prompts(m);
     if (tp_r32(TP_LEVEL_CUR) == TP_SLOT_TITLE) tp_title_widescreen(m);
     tp_hud_frame(m);
+    left_x = tp_s16(TP_CLIP2D);
 }

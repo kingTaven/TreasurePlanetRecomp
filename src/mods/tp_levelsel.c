@@ -3,7 +3,11 @@
  * each time the game rebuilds the pause menu. Our pages live in our own memory and borrow pool
  * items 9-19 (the Options pages' items) while one is up. Each level opens a "warp page" of its
  * own: the moment the engine opens one, the level is left the way the pause menu's exit item
- * does. The list is data (tp_ls_groups); custom levels follow in groups of their own. */
+ * does. The list is data (tp_ls_groups); custom levels follow in groups of their own.
+ *
+ * What the game's items held, and which page they show now, is kept in our guest memory and not here:
+ * a save state made while one of our pages is open then brings them along, and the Options page gets
+ * its own items back after loading it, in a game just started too. */
 #include "tp_levelsel.h"
 #include "tp_customlevels.h"
 #include "cpu_state.h"
@@ -18,10 +22,14 @@ void func_8001D418(CPUState *cpu);   /* request a level exit (a0 = exit type) */
 void func_8005955C(CPUState *cpu);   /* set the game state (a0 state, a1 callback, a2) */
 
 #define LS_FIRST_ITEM   9u            /* items 9..19 are ours while our pages are up */
+/* The number our borrowed items carry is 0x60 + their place, none of the game's: its menu engine plays the Sound page's
+ * samples by an item's number, whatever page is open (10 the effect, 11 the music, 12 the speech; 0x8006BD40's last loop). */
+#define LS_ITEM_ID      0x60u
 #define LS_MAX_ITEMS    (TP_PM_POOL_ITEMS - LS_FIRST_ITEM)
 #define LS_MAX_GROUPS   (LS_MAX_ITEMS - 2u)    /* the root page: back, Restart, the groups */
 #define LS_MAX_LEVELS   (LS_MAX_ITEMS - 1u)
 #define LS_MAX_ENTRIES  40u
+#define LS_BORROWED     (LS_MAX_ITEMS * TP_PM_ITEM_SIZE)    /* bytes of items 9..19 */
 
 typedef struct { const char *label; uint32_t slot; } tp_ls_level;
 typedef struct { const char *title; const tp_ls_level *levels; unsigned n; } tp_ls_group;
@@ -63,14 +71,12 @@ static struct {
     unsigned nwarp, group_first_warp[LS_MAX_GROUPS], ngroups;
     uint32_t label_entry, label_back, label_group[LS_MAX_GROUPS];
     unsigned restart;                         /* the Restart entry's warp index */
+    uint32_t shown;                           /* a word: our page whose items are in 9..19, or 0 */
+    uint32_t saved;                           /* a word: 1 while `stock` holds the game's items 9..19 */
+    uint32_t stock;                           /* LS_BORROWED bytes */
 } G;
 
-/* live state of one pause session */
 static struct {
-    uint32_t shown;                           /* our page whose items are in 9..19, or 0 */
-    int saved;                                /* the stock items 9..19 are in `stock` */
-    uint8_t stock[LS_MAX_ITEMS * TP_PM_ITEM_SIZE];
-    uint32_t back_label;                      /* the game's own "back" label, from item 13 */
     uint32_t demo_slot;                       /* a picked attract demo, kept playable */
     int demo_reached;
     unsigned warps;
@@ -120,7 +126,10 @@ void tp_levelsel_activate(void) {
             G.warp_page[G.nwarp] = tp_mem_alloc(&tp_mem_menu, TP_PM_PAGE_SIZE);
         }
     }
-    int ok = G.label_entry && G.label_back && G.root;
+    G.shown = tp_mem_alloc(&tp_mem_menu, 8u + LS_BORROWED);      /* last: the rest stays where older states have it */
+    G.saved = G.shown + 4u;
+    G.stock = G.shown + 8u;
+    int ok = G.label_entry && G.label_back && G.root && G.shown;
     for (unsigned w = 0; w < G.nwarp; ++w) ok = ok && G.warp_page[w] && G.warp_label[w];
     for (unsigned g = 0; g < G.ngroups; ++g) ok = ok && G.group_page[g] && G.label_group[g];
     G.ready = ok;
@@ -150,7 +159,7 @@ static void ls_make_page(uint32_t page, uint32_t title, unsigned items) {
 static void ls_item(unsigned index, uint16_t flags, uint32_t label, uint32_t opens) {
     const uint32_t it = TP_PM_ITEM(index);
     tp_fill_words(it, 0u, TP_PM_ITEM_SIZE);
-    tp_w32(it, ((uint32_t)flags << 16) | index);
+    tp_w32(it, ((uint32_t)flags << 16) | (index < LS_FIRST_ITEM ? index : LS_ITEM_ID + index));
     tp_w32(it + TP_MI_LABEL, label);
     tp_w32(it + TP_MI_PAGE, opens);
 }
@@ -166,9 +175,10 @@ static void ls_build_pages(void) {
     }
 }
 
-/* The items of our page `page` into 9..19. */
+/* The items of our page `page` into 9..19 (the game's own are in `stock`: its "back" label is item 13's). */
 static void ls_show(uint32_t page) {
-    const uint32_t back = S.back_label ? S.back_label : G.label_back;
+    uint32_t back = tp_r32(G.stock + (TP_PM_BACK_ITEM - LS_FIRST_ITEM) * TP_PM_ITEM_SIZE + TP_MI_LABEL);
+    if (!tp_is_ram(back)) back = G.label_back;
     if (page == G.root) {
         ls_item(LS_FIRST_ITEM, TP_MI_BACK, back, 0u);
         ls_item(LS_FIRST_ITEM + 1u, TP_MI_SUBMENU, G.warp_label[G.restart], G.warp_page[G.restart]);
@@ -183,17 +193,20 @@ static void ls_show(uint32_t page) {
             }
         }
     }
-    S.shown = page;
+    tp_w32(G.shown, page);
 }
 
 static void ls_save_stock(void) {
-    for (unsigned k = 0; k < sizeof S.stock; ++k) S.stock[k] = tp_r8(TP_PM_ITEM(LS_FIRST_ITEM) + k);
-    S.saved = 1;
+    tp_copy_words(G.stock, TP_PM_ITEM(LS_FIRST_ITEM), LS_BORROWED);
+    tp_w32(G.saved, 1u);
+}
+static void ls_forget_stock(void) {
+    if (tp_r32(G.saved)) tp_w32(G.saved, 0u);
+    if (tp_r32(G.shown)) tp_w32(G.shown, 0u);
 }
 static void ls_restore_stock(void) {
-    if (S.saved) for (unsigned k = 0; k < sizeof S.stock; ++k) tp_w8(TP_PM_ITEM(LS_FIRST_ITEM) + k, S.stock[k]);
-    S.saved = 0;
-    S.shown = 0;
+    if (tp_r32(G.saved)) tp_copy_words(TP_PM_ITEM(LS_FIRST_ITEM), G.stock, LS_BORROWED);
+    ls_forget_stock();
 }
 
 static int ls_is_group(uint32_t page) {
@@ -220,8 +233,6 @@ static void ls_install_entry(void) {
     if ((w0 & 0xFFFFu) == TP_PM_FREE_ITEM && tp_r32(it + TP_MI_PAGE) == G.root
         && tp_r8(TP_PM_PAGE0 + TP_PG_LAST) == TP_PM_FREE_ITEM) return;          /* already in */
     if (w0 != 0u && (w0 & 0xFFFFu) != TP_PM_FREE_ITEM) return;                  /* item 8 used by someone else */
-    S.back_label = tp_r32(TP_PM_ITEM(TP_PM_BACK_ITEM) + TP_MI_LABEL);           /* the game's own "back" */
-    if (!tp_is_ram(S.back_label)) S.back_label = 0;
     ls_build_pages();
     ls_item(TP_PM_FREE_ITEM, TP_MI_SUBMENU, G.label_entry, G.root);
     tp_w8(TP_PM_PAGE0 + TP_PG_LAST, (uint8_t)TP_PM_FREE_ITEM);
@@ -274,14 +285,14 @@ void tp_levelsel_menu_hook(CPUState *cpu, uint32_t address) {
             ls_restore_stock();                                     /* the close may read the Options items */
             return;
         }
-        if (S.shown != page) { if (!S.saved) ls_save_stock(); ls_show(page); }
-    } else if (S.saved) {
+        if (tp_r32(G.shown) != page) { if (!tp_r32(G.saved)) ls_save_stock(); ls_show(page); }
+    } else if (tp_r32(G.saved)) {
         ls_restore_stock();                                        /* back to the game's pages */
     }
 }
 
 void tp_levelsel_frame(void) {
-    if (!tp_r32(TP_MENU_PAGE)) { S.saved = 0; S.shown = 0; }      /* menu closed: the next pause rebuilds */
+    if (G.ready && !tp_r32(TP_MENU_PAGE)) ls_forget_stock();       /* menu closed: the next pause rebuilds */
     if (S.demo_slot) {                                             /* until the demo has been left */
         const uint32_t cur = tp_r32(TP_LEVEL_CUR);
         if (cur == S.demo_slot) { S.demo_reached = 1; if (tp_r32(TP_DEMO_ACTIVE)) tp_w32(TP_DEMO_ACTIVE, 0u); }

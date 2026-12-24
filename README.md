@@ -43,6 +43,10 @@ Under Characters:
 - **Crash Bandicoot** (F11): play as Crash on foot and on the race vehicles; Triangle spins.
   His files are built from your own Crash Bandicoot disc, see below.
 
+Level Select and Crash Bandicoot keep a part of the game's memory for themselves. So a save state
+only loads with the same of these two switched on as when you made it; if it doesn't fit, the game
+says so and nothing changes.
+
 ## Download (Windows)
 
 Get `treasureplanet-<version>-windows-x64.zip` from
@@ -96,6 +100,23 @@ Or the `.tar.xz`: unpack it into a folder in your home and run `./AppRun` inside
 
 To update, double-click the new AppImage (or unpack the new `.tar.xz` over the old folder): it
 updates the files and builds the game again. Your saves and settings stay.
+
+## With RecompLauncher (Windows and Linux)
+
+[RecompLauncher](https://recomplauncher.com/game/treasureplanetrecomp) installs the game,
+updates it and starts it for you. It asks for your disc once and builds the game from it, as the
+downloads above do. The game's settings there have:
+
+- **Picture** and **Sound**.
+- **Mods** and **Debug & Practice**: a switch for each mod, all off until you turn them on.
+- **Controls**: "Keyboard keys" and "Controller buttons". Click a button of the PlayStation
+  controller there, then press the key or button you want for it. "Controller sticks" turns the
+  sticks and the vibration off, as on the first PlayStation controller.
+- **Play opens**: the game, or the game's own menu first. Its Mods page also has the options of
+  each mod, and its Controls page can give each of your controllers its own buttons.
+
+A change in the launcher shows in the game's own menu, and the other way round: the last one
+counts.
 
 ## If the game crashes
 

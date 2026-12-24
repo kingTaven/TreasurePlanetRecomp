@@ -72,5 +72,6 @@ void test_cull(void);
 void test_report(void);
 void test_title(void);
 void test_tag(void);
+void test_stick(void);
 
 #endif
