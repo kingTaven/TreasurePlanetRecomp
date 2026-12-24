@@ -164,5 +164,11 @@ int fake_registrations(const fake_reg **out) { *out = regs; return nregs; }
 int psx_mod_register_activation_plugin(const char *id, PSXModActivationCallback cb) { (void)cb; add(0, id, 0); return 1; }
 int psx_mod_register_vblank_plugin(const char *id, PSXModVBlankCallback cb) { (void)cb; add(1, id, 0); return 1; }
 int psx_mod_register_function_entry_plugin(const char *id, uint32_t a, PSXModFunctionEntryCallback cb) { (void)cb; add(2, id, a); return 1; }
+uint32_t fake_wait_pc, fake_overclock;
+int (*fake_wait_test)(void);
+void psx_game_wait_set(uint32_t pc, int (*test)(void)) { fake_wait_pc = pc; fake_wait_test = test; }
+uint64_t psx_game_wait_cycles(void) { return 0; }
+uint64_t psx_get_cycle_count(void) { return 0; }
+void psx_set_cpu_overclock(uint32_t percent) { fake_overclock = percent; }
 int psx_game_register_activation(void (*cb)(void)) { (void)cb; add(3, "(standard activation)", 0); return 1; }
 int psx_game_register_vblank(void (*cb)(void)) { (void)cb; add(3, "(standard vblank)", 0); return 1; }

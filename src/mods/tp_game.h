@@ -11,6 +11,10 @@
  * Many globals are gp-relative in the game's code (gp = the MIPS global pointer). */
 #define TP_GP                0x800B3FD8u
 #define TP_GAME_TICK         0x800B401Cu   /* u32 logic frame counter (gp+0x44; main loop 0x8001AFFC) */
+#define TP_VBLANKS           0x800B03C8u   /* s32 screens shown since the start: VSync(-1) returns it */
+#define TP_FRAME_TARGET      0x800B4030u   /* s32 the count frame_end (0x8001BCCC) waits for: the last picture's + 2 */
+#define TP_MDEC_CALLBACK     0x800B2F20u   /* what Sony's library calls when the movie chip has sent a piece; 0 = nothing */
+#define TP_MOVIE_STRIP_DONE  0x80051FE8u   /*   there from a movie's start (0x80052B20) to its end (0x80052678) */
 #define TP_GAME_STATE        0x800B60B4u   /* u32: see TP_STATE_* (debug prints at 0x8001D048) */
 #define TP_STATE_FLYCAM      3u            /*   developers' free camera */
 #define TP_STATE_PROMPT      34u           /*   a button prompt or a menu is up (pause, Game Over) */

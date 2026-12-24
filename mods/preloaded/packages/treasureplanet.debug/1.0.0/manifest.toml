@@ -34,6 +34,29 @@ feature = "debug-info"
 id = "treasureplanet.debug.debug-info"
 
 [[feature]]
+id = "smooth-motion"
+name = "60 FPS (Smooth Motion)"
+description = "Everything moves at 60 frames a second instead of 30: levels, races, scenes and menus. An extra picture is drawn between every two of the game's. The game itself runs exactly as before. Not for timed runs."
+group = "60 FPS"
+default_enabled = false
+
+[[plugin]]
+feature = "smooth-motion"
+id = "treasureplanet.debug.smooth-motion"
+
+[[feature]]
+id = "steady-speed"
+name = "Steady Speed"
+description = "Takes the PlayStation's slowdown out of busy places, so the game always keeps its full speed. This changes the game's timing a little. Not for timed runs."
+group = "60 FPS"
+channel = "experimental"
+default_enabled = false
+
+[[plugin]]
+feature = "steady-speed"
+id = "treasureplanet.debug.steady-speed"
+
+[[feature]]
 id = "invuln"
 name = "Invulnerability"
 description = "Turns on the developers' Invuln option."

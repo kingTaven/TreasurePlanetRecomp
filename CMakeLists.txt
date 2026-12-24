@@ -143,6 +143,7 @@ target_sources(psx-runtime PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/src/mods/tp_title.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/mods/tp_tag.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/mods/tp_debug.c"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/mods/tp_pace.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/mods/tp_flycam.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/mods/tp_research.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/mods/tp_screen.c"
@@ -153,7 +154,19 @@ target_sources(psx-runtime PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/src/mods/tp_customlevels.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/mods/tp_crash.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/mods/tp_render.c"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/mods/tp_sixty.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/mods/tp_report.c")
+# Smooth Motion (src/mods/tp_sixty.c) needs to know which vertex each polygon corner came from: the framework's
+# PGXP hook sites in the game's code, off in a normal build, carry that (psxrecomp/runtime/include/psx_motion.h).
+# With Smooth Motion off each site is one test of a flag. They feed Smooth Motion alone: the PGXP Precision mod and
+# [video] geometry_correction work as in a build without them.
+file(GLOB TP_GAME_C "${CMAKE_CURRENT_SOURCE_DIR}/generated/SCUS_946.47_full_*.c")
+if(TP_GAME_C)
+    set_property(SOURCE ${TP_GAME_C} TARGET_DIRECTORY psx-runtime APPEND PROPERTY COMPILE_DEFINITIONS PSX_PGXP=1
+        psx_pgxp_load=psx_motion_hook_load psx_pgxp_store=psx_motion_hook_store psx_pgxp_alu=psx_motion_hook_alu
+        psx_pgxp_muldiv=psx_motion_hook_muldiv psx_pgxp_cop2=psx_motion_hook_cop2)
+endif()
+
 # The setup host links empty stand-ins for the game functions the mods call directly.
 if(PSXRECOMP_FORCE_SETUP_HOST OR NOT TP_HAS_GAME_C)
     target_sources(psx-runtime PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/setup_host_stubs.c")

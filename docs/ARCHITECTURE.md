@@ -24,6 +24,8 @@ enters one chosen function.
 | `tp_console.c`, `tp_gamelog.c`, `tp_watch.c` | The console (`docs/CONSOLE.md`): the screen, the game's own messages, what the game is doing. |
 | `tp_screen.c` | The text layer over the picture, shared by the console and Debug Info. |
 | `tp_levelsel.c` | Level Select in the pause menu (`docs/LEVEL_SELECT.md`). |
+| `tp_sixty.c` | 60 FPS (Smooth Motion): a picture in between every two of the game's, from the framework's record of what the game's 3D chip projected (`psx_motion.h`). |
+| `tp_pace.c` | The game's own pace: its wait for the next screen costs nothing (always on); Steady Speed. |
 | `tp_customlevels.c` | Custom levels from packages, played in a spare level slot. |
 | `tp_render.c` | The larger render space (always on). |
 | `tp_report.c`, `tp_crash.c` | Crash reports a player can send; why and where the game stopped itself. |
@@ -54,6 +56,8 @@ package), the larger render space and the crash reports. These use the framework
 | Research Tools | `research` | `tp_research.c` | F5, F8 |
 | Console | `console` | `tp_console.c`, `tp_gamelog.c`, `tp_watch.c` | `` ` ``, Tab, PgUp, PgDn, End |
 | Level Select (pause menu) | `level-select` | `tp_levelsel.c` | |
+| 60 FPS (Smooth Motion) | `smooth-motion` | `tp_sixty.c` | |
+| Steady Speed | `steady-speed` | `tp_pace.c` | |
 | Instant Title | none: a patch in the manifest | | |
 
 A feature runs **only** when ticked. No feature depends on another: Crash does not

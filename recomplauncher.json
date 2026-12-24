@@ -81,12 +81,11 @@
     {
       "id": "renderer",
       "label": "Renderer",
-      "help": "Software draws exactly like the PlayStation. OpenGL and Vulkan use your graphics card and can raise the resolution.",
+      "help": "Software draws exactly like the PlayStation. OpenGL uses your graphics card and can raise the resolution.",
       "group": "Picture",
       "choices": [
         { "label": "Software", "set": { "video/renderer": "\"software\"" } },
-        { "label": "OpenGL", "set": { "video/renderer": "\"opengl\"" } },
-        { "label": "Vulkan", "set": { "video/renderer": "\"vulkan\"" } }
+        { "label": "OpenGL", "set": { "video/renderer": "\"opengl\"" } }
       ],
       "defaults": { "video/renderer": "\"software\"" }
     },
@@ -196,6 +195,30 @@
         { "label": "High", "set": { "audio/spu_hq": "true" } }
       ],
       "defaults": { "audio/spu_hq": "false" }
+    },
+    {
+      "id": "mod-smooth-motion",
+      "label": "60 FPS (Smooth Motion)",
+      "help": "Everything moves at 60 frames a second instead of 30, in levels, races and menus. The game itself runs exactly as before. Not for timed runs.",
+      "in": "mods",
+      "group": "Mods",
+      "choices": [
+        { "label": "Off", "set": { "treasureplanet.debug/smooth-motion": "off" } },
+        { "label": "On", "set": { "treasureplanet.debug/smooth-motion": "on" } }
+      ],
+      "defaults": { "treasureplanet.debug/smooth-motion": "off" }
+    },
+    {
+      "id": "mod-steady-speed",
+      "label": "Steady Speed",
+      "help": "Takes the PlayStation's slowdown out of busy places. It changes the game's timing a little, so not for timed runs. Experimental.",
+      "in": "mods",
+      "group": "Mods",
+      "choices": [
+        { "label": "Off", "set": { "treasureplanet.debug/steady-speed": "off" } },
+        { "label": "On", "set": { "treasureplanet.debug/steady-speed": "on" } }
+      ],
+      "defaults": { "treasureplanet.debug/steady-speed": "off" }
     },
     {
       "id": "mod-level-select",

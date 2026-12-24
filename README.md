@@ -22,7 +22,19 @@ Off until you switch it on:
 
 - Widescreen, with the HUD, menus and prompts laid out for it: the game's Options menu.
 
-On the Mods page (each one off until you tick it), under Debug & Practice:
+On the Mods page, each one off until you tick it. At the top, under 60 FPS:
+
+- **60 FPS (Smooth Motion)**: levels, races, scenes and menus move at 60 frames a second instead
+  of 30. The PlayStation game draws 30 pictures a second; the mod draws one more between every
+  two of them, from where things are in the game's own 3D world. So nothing smears, there is no
+  added delay, and the game itself runs exactly as before. It works with both renderers
+  (Software and OpenGL), in 4:3 and in widescreen. If your PC can't keep up, the mod takes a
+  break by itself rather than slow the game down. Films stay as they are.
+- **Steady Speed**: takes the PlayStation's own slowdown out of busy places, like the start of the
+  second Legacy level and the races. It gives the emulated processor more time, which changes the
+  game's timing a little.
+
+Under Debug & Practice:
 
 - **Level Select** in the pause menu: every level, boss, race and attract demo, grouped by
   world, plus Restart this level.
@@ -71,9 +83,9 @@ game again. Your saves and settings stay.
 
 ## Download (Linux, test build)
 
-The Linux build is new in 0.1.3 and still a test build: so far it is tested only on Ubuntu 24.04
-running inside Windows (WSL), not yet on a Linux PC. If it crashes or won't start, please report
-it (see below).
+The Linux build is still a test build. It is tested on Ubuntu 24.04 running inside Windows (WSL),
+and so far one player has it on a Linux PC, with Bazzite. If it crashes or won't start, please
+report it (see below).
 
 Get `treasureplanet-<version>-linux-x64.AppImage` from
 [Releases](https://github.com/kingTaven/TreasurePlanetRecomp/releases), make it executable
@@ -93,7 +105,6 @@ SteamOS 3 in desktop mode and Bazzite, on Wayland or X11. Nothing to install: it
   runs slower.
 - If the AppImage doesn't open (no FUSE on the system), start it with
   `--appimage-extract-and-run`.
-- Vulkan isn't in the Linux build yet: choosing it uses OpenGL.
 
 Or the `.tar.xz`: unpack it into a folder in your home and run `./AppRun` inside
 `TreasurePlanetRecompiled`. Everything then stays in that folder.

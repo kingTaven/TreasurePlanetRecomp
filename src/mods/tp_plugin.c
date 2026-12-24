@@ -21,6 +21,8 @@
 #include "tp_game.h"
 #include "tp_log.h"
 #include "tp_research.h"
+#include "tp_pace.h"
+#include "tp_sixty.h"
 #include "tp_spin.h"
 #include "tp_tag.h"
 #include "tp_title.h"
@@ -57,7 +59,14 @@ PSX_MOD_CONSTRUCTOR(tp_register_plugins) {
     REG(psx_game_register_vblank(tp_custom_frame));          /* custom levels: host record back once left */
     REG(psx_game_register_activation(tp_render_activate));   /* a larger render space: its two buffers */
     REG(psx_game_register_vblank(tp_render_frame));          /* ...kept in place, and each level's peak */
+    REG(psx_game_register_vblank(tp_sixty_ramlog));          /* research: compares runs (TP_RAMLOG) */
+    REG(psx_game_register_activation(tp_pace_activate));     /* the game's frame wait costs nothing */
+    REG(psx_game_register_vblank(tp_pace_frame));            /* research: how full each tick is (TP_PACELOG) */
     /* Mods page: Debug & Practice */
+    REG(psx_mod_register_activation_plugin(PKG "smooth-motion", tp_sixty_activate));
+    REG(psx_mod_register_function_entry_plugin(PKG "smooth-motion", TP_HOOK_FRAME, tp_sixty_projected));
+    REG(psx_mod_register_activation_plugin(PKG "steady-speed", tp_pace_steady_activate));
+    REG(psx_mod_register_vblank_plugin(PKG "steady-speed",  tp_pace_steady_frame));
     REG(psx_mod_register_vblank_plugin(PKG "all-levels",    tp_debug_all_levels));
     REG(psx_mod_register_vblank_plugin(PKG "invuln",        tp_debug_invuln));
     REG(psx_mod_register_vblank_plugin(PKG "ammo",          tp_debug_ammo));
