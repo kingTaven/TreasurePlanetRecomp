@@ -1,55 +1,56 @@
-/* test_pace.c - the game's frame wait (tp_pace.c): the framework may count its rounds only while the count of screens is
- * under the game's target and the loop is the one on the disc; Steady Speed asks for 150%
- * while the game draws one picture after another, and for 100% at the start, in a movie and where nothing is drawn. */
+/* test_pace.c - the game's own pace (tp_pace.c): the loop game.toml names for the framework's idle_skip is the game's
+ * frame wait on the disc; Steady Speed opens the gate for a faster processor only while the game draws one picture after
+ * another, not at the start, in a movie or where nothing is drawn. */
 #include "tp_test.h"
 #include "tp_game.h"
 #include "tp_pace.h"
 #include <stdlib.h>
 #include <string.h>
 
-extern uint32_t fake_wait_pc, fake_overclock;
-extern int (*fake_wait_test)(void);
+extern int fake_faster;
 
 static void w32(uint32_t a, uint32_t v) { memcpy(fake_ram() + (a - 0x80000000u), &v, 4); }
 
 void test_pace(void) {
-    tt_section("the frame wait: counted, not run");
+    tt_section("the frame wait: named in game.toml");
     fake_reset();
-    fake_wait_pc = 0; fake_wait_test = NULL;
-    tp_pace_activate();
-    CHECK(fake_wait_pc == 0x8001BDF0u && fake_wait_test, "the loop at 0x8001BDF0 is named");
-    if (!fake_wait_test) return;
-    w32(0x8001BDF0u, 0x0C01D68Cu); w32(0x8001BE04u, 0x1460FFFAu);     /* jal VSync; bne back to it */
-    w32(TP_VBLANKS, 1000u); w32(TP_FRAME_TARGET, 1001u);
-    CHECK(fake_wait_test() == 1, "one screen to go: only an interrupt can end the wait");
-    w32(TP_VBLANKS, 1001u);
-    CHECK(fake_wait_test() == 0, "the target is reached: the last round is the game's");
-    w32(TP_VBLANKS, 1000u); w32(0x8001BE04u, 0);
-    CHECK(fake_wait_test() == 0, "other code in the loop: left alone");
+    CHECK(tt_toml_has("idle_skip = true") && tt_toml_has("idle_skip_poll_sites = [\"0x8001BDF0\"]"), "game.toml names the loop at 0x8001BDF0");
+    char path[1024];
+    uint32_t loop[2] = { 0, 0 };
+    snprintf(path, sizeof path, "%s/disc/SCUS_946.47", tt_root);
+    FILE *f = fopen(path, "rb");
+    if (!f) tt_skip("disc/SCUS_946.47");
+    else {
+        fseek(f, 0x800 + 0xBDF0, SEEK_SET); if (fread(&loop[0], 4, 1, f) != 1) loop[0] = 0;
+        fseek(f, 0x800 + 0xBE04, SEEK_SET); if (fread(&loop[1], 4, 1, f) != 1) loop[1] = 0;
+        fclose(f);
+        CHECK(loop[0] == 0x0C01D68Cu && loop[1] == 0x1460FFFAu, "it is jal VSync ... bne back to it (%08X %08X)", loop[0], loop[1]);
+    }
     tt_section("Steady Speed");
-    fake_overclock = 7u;
+    CHECK(tt_toml_has("guest_cycle_scale_gated = true"), "the processor is faster only when the mod says so");
+    fake_faster = -1;
     w32(TP_FRAME_TARGET, 0u); w32(TP_VBLANKS, 3u);
-    tp_pace_steady_activate(); tp_pace_steady_frame();
-    CHECK(fake_overclock == 7u, "the game starts up, no picture drawn yet: nothing asked for");
+    tp_pace_steady_frame();
+    CHECK(fake_faster == 0, "the game starts up, no picture drawn yet: the PS1's own speed");
     w32(TP_FRAME_TARGET, 1002u); w32(TP_VBLANKS, 1000u);
     tp_pace_steady_frame();
-    CHECK(fake_overclock == 150u, "pictures one after another: half as fast again");
+    CHECK(fake_faster == 1, "pictures one after another: faster");
     w32(TP_VBLANKS, 1010u);
     tp_pace_steady_frame();
-    CHECK(fake_overclock == 150u, "a picture eight screens late is still play");
+    CHECK(fake_faster == 1, "a picture eight screens late is still play");
     w32(TP_VBLANKS, 1011u);
     tp_pace_steady_frame();
-    CHECK(fake_overclock == 100u, "longer without one: the PS1's own speed");
+    CHECK(fake_faster == 0, "longer without one: the PS1's own speed");
     w32(TP_VBLANKS, 1001u);
     tp_pace_steady_frame();
-    CHECK(fake_overclock == 150u, "drawing again: faster again");
+    CHECK(fake_faster == 1, "drawing again: faster again");
     w32(TP_MDEC_CALLBACK, TP_MOVIE_STRIP_DONE);
     tp_pace_steady_frame();
-    CHECK(fake_overclock == 100u, "a movie plays: the PS1's own speed, or its strips land in the next picture");
-    fake_overclock = 7u;
+    CHECK(fake_faster == 0, "a movie plays: the PS1's own speed, or its strips land in the next picture");
+    fake_faster = 7;
     tp_pace_steady_frame();
-    CHECK(fake_overclock == 7u, "set once, not at every screen");
+    CHECK(fake_faster == 0, "said at every screen: a loaded save state brings its own gate");
     w32(TP_MDEC_CALLBACK, 0u);
     tp_pace_steady_frame();
-    CHECK(fake_overclock == 150u, "the movie is over: faster again");
+    CHECK(fake_faster == 1, "the movie is over: faster again");
 }

@@ -16,6 +16,9 @@ typedef struct {
 extern const tp_action tp_spin_action;
 
 /* Called by tp_char.c: */
+void tp_spin_notes(void);        /* at activation: what a save state must carry (tp_mem.h) */
+int  tp_spin_sane(void);         /* ...and, back from one: its counts are within our tables */
+void tp_spin_none(void);         /* a save state without notes: as after the start */
 void tp_spin_parse(uint32_t base, uint32_t bytes, uint32_t block_off, uint32_t nvbuf, uint32_t version);   /* blob loaded */
 void tp_spin_forget(void);       /* blob unloaded */
 uint32_t tp_spin_model(void);    /* 0 if the blob has no spin */

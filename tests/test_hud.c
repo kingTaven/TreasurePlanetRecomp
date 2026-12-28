@@ -1,6 +1,7 @@
 /* test_hud.c - the widescreen HUD and the other widened values on real snapshots: 16:9 moves the level's HUD
  * panels, 4:3 puts every byte back (the shape can change while the game runs), and a save state made in either
- * shape comes out right in both: in a game just started, from another level and in the same one. */
+ * shape comes out right in both: in a game just started, from another level and in the same one. On the level map
+ * the strips beside the picture are black and everything stands as at 4:3. */
 #include "tp_test.h"
 #include "tp_game.h"
 #include "tp_guest.h"
@@ -68,6 +69,34 @@ static void loads(const level *l, const level *other) {
     }
 }
 
+/* A frame of the game: its tick runs, or the loading screen's count does; are the sides black after it? */
+static int black(uint32_t slot, int plays, int loads_screen) {
+    const unsigned was = fake_black_sides();
+    tp_w32(TP_LEVEL_CUR, slot);
+    tp_w32(TP_GAME_TICK, tp_r32(TP_GAME_TICK) + (plays ? 1u : 0u));
+    tp_w32(TP_LOADSCREEN_FRAMES, tp_r32(TP_LOADSCREEN_FRAMES) + (loads_screen ? 1u : 0u));
+    tp_widescreen_frame();
+    return fake_black_sides() != was;
+}
+static void on_the_map(void) {
+    fake_reset(); tp_w16(TP_CLIP2D + 4u, 512); tp_w16(TP_CLIP2D + 6u, 240);
+    tp_widescreen_set(1);
+    CHECK(!black(TP_SLOT_LEVEL1, 1, 0) && !black(TP_SLOT_LEVEL1, 1, 0), "a level has black sides at 16:9");
+    CHECK(tp_s16(TP_CLIP2D) == -85, "a level's 2D clip is not wide at 16:9");
+    CHECK(!black(TP_SLOT_HUB, 0, 0) && !black(TP_SLOT_HUB, 0, 0), "the level's last picture lost its sides before the loading screen");
+    CHECK(black(TP_SLOT_HUB, 0, 1) && black(TP_SLOT_HUB, 0, 0) && black(TP_SLOT_HUB, 1, 0), "the map's sides are not black");
+    CHECK(tp_s16(TP_CLIP2D) == 0 && tp_s16(TP_CLIP2D + 4u) == 512, "the map's 2D clip is not the game's own");
+    CHECK(black(TP_SLOT_LEVEL1 + 1u, 0, 0), "the map's last picture shows its sides");
+    CHECK(!black(TP_SLOT_LEVEL1 + 1u, 0, 1) && !black(TP_SLOT_LEVEL1 + 1u, 1, 0), "a level after the map has black sides");
+    CHECK(tp_s16(TP_CLIP2D) == -85, "the 2D clip is not wide again after the map");
+    CHECK((black(TP_SLOT_HUB, 1, 0), black(TP_SLOT_HUB, 1, 0)), "the map from a save state: its sides are not black");
+    tp_widescreen_set(0);
+    CHECK(!black(TP_SLOT_HUB, 1, 0), "at 4:3 there are no sides");
+    tp_widescreen_set(1);
+    CHECK(black(TP_SLOT_HUB, 1, 0), "back at 16:9 on the map: its sides are not black");
+    CHECK((black(TP_SLOT_LEVEL14, 1, 0), !black(TP_SLOT_LEVEL14, 1, 0)), "a level from a save state, loaded on the map: black sides");
+}
+
 void test_hud(void) {
     tt_section("widescreen HUD, live and from save states");
     tp_make_dir(DIR); fake_set_exe_dir(DIR);
@@ -106,6 +135,7 @@ void test_hud(void) {
         tp_w16(TP_INGAME_CLIP, (uint16_t)(30 - 85)); frames(1);
         CHECK(tp_s16(TP_INGAME_CLIP) == 30 && tp_s16(TP_INGAME_CLIP + 4u) == 452, "the clip did not follow once the game was done");
     }
+    on_the_map();
     fake_reset(); tp_widescreen_set(0); frames(1);
     tp_remove(DIR "tp_settings.ini");
     char exe[1100];

@@ -103,3 +103,5 @@ research/ovl/
 *.bak-*
 
 build-tests/
+# the framework's downloads for overlay_toolchain (psxrecomp_cli.py rebuild)
+/.cache/

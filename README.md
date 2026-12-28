@@ -1,7 +1,7 @@
 # Treasure Planet Recompiled
 
 A native PC version of Disney's Treasure Planet for the PlayStation (USA, SCUS-94647),
-built by static recompilation with [psxrecomp](https://github.com/mstan/psxrecomp).
+built by static recompilation with [psxrecomp](https://github.com/RetroPortingToolKit/psxrecomp).
 The game's code is translated to C from your own disc when you build it. None of the
 game's code, sound or pictures is in this repository (the one exception is the launcher's
 box art, the US cover): you need your own copy.
@@ -18,18 +18,28 @@ Always on:
   error.
 - Crash reports (see below).
 
+On from the start, and yours to change on the launcher's Settings page, under Display:
+
+- **Wobble fix**: on a PlayStation, walls, floors and textures swim and bend a little as the view
+  moves. The fix keeps them steady. It changes the picture only, the game itself runs exactly as
+  before. Untick it if you want the wobble back, or if the game runs slowly on your PC.
+- **A sharper picture**: the 3D is drawn at four times the PlayStation's size (Internal resolution).
+  The same page has smoother edges, softer textures, glow, sharpening, the look of an old TV with
+  its scanlines and more, and two buttons that set everything at once: Faithful, close to a
+  PlayStation, and Best.
+
 Off until you switch it on:
 
-- Widescreen, with the HUD, menus and prompts laid out for it: the game's Options menu.
+- Widescreen, with the HUD, menus and prompts laid out for it: the game's Options menu, or F12.
 
 On the Mods page, each one off until you tick it. At the top, under 60 FPS:
 
 - **60 FPS (Smooth Motion)**: levels, races, scenes and menus move at 60 frames a second instead
   of 30. The PlayStation game draws 30 pictures a second; the mod draws one more between every
   two of them, from where things are in the game's own 3D world. So nothing smears, there is no
-  added delay, and the game itself runs exactly as before. It works with both renderers
-  (Software and OpenGL), in 4:3 and in widescreen. If your PC can't keep up, the mod takes a
-  break by itself rather than slow the game down. Films stay as they are.
+  added delay, and the game itself runs exactly as before. It works in 4:3 and in widescreen.
+  If your PC can't keep up, the mod takes a break by itself rather than slow the game down.
+  Films stay as they are.
 - **Steady Speed**: takes the PlayStation's own slowdown out of busy places, like the start of the
   second Legacy level and the races. It gives the emulated processor more time, which changes the
   game's timing a little.
@@ -50,14 +60,43 @@ Under Debug & Practice:
 - **Research Tools**: RAM and VRAM snapshots (F5, F8, into `research\disc`) and logs, for
   reverse engineering.
 
-Under Characters:
+Under Characters and Custom Levels, if you also have the first Crash Bandicoot on disc
+([see below](#crash-bandicoot-and-cortex-power-1)):
 
 - **Crash Bandicoot** (F11): play as Crash on foot and on the race vehicles; Triangle spins.
-  His files are built from your own Crash Bandicoot disc, see below.
+- **Cortex Power 1**: Crash's level Cortex Power, to run through as Jim or as Crash.
 
-Level Select and Crash Bandicoot keep a part of the game's memory for themselves. So a save state
-only loads with the same of these two switched on as when you made it; if it doesn't fit, the game
-says so and nothing changes.
+Under Visual:
+
+- **HD Texture Packs**: shows the pictures of a texture pack in place of the game's own, or
+  collects the game's own so you can make one. PNG and JPEG.
+- **FPS Counter**: the frame rate and the game's speed over the picture; F hides and shows it.
+- **Bezel**: a picture of your own beside a 4:3 game.
+
+And under Diagnostics, **Playable Replays**: saves what you play as a replay file in `saves\replays`
+when you quit. To watch one, drag the file onto `TreasurePlanet_Recompiled.exe` (on Linux, start
+the game with `--replay <the file>`): the same version of the game plays it back from the start.
+
+Level Select, Crash Bandicoot and Cortex Power 1 keep a part of the game's memory for themselves. So
+a save state only loads with the same of these three switched on as when you made it; if it doesn't
+fit, the game says so and nothing changes. Save states made before version 0.3.0 don't load any
+more, so save in the game itself (on its memory card) before you update.
+
+## While you play
+
+| Key | What it does |
+|---|---|
+| F10, or Select + L3 on the controller | A small menu: full screen, window size, volume, back to the game |
+| Alt + Enter | Full screen |
+| F1 | Save states: twelve slots, each with a picture |
+| Shift + F1, Ctrl + F1 | Quick save, quick load |
+| Tab, F3 | Fast forward: while you hold Tab, or on and off with F3 |
+| F2 | Rewind, once you switched it on (Settings, General) |
+| F4 | Scanlines |
+| F12 | Widescreen |
+| + and - on the number pad | Volume |
+
+The launcher's Settings page lists most of them under Hotkeys, where you can change them.
 
 ## Download (Windows)
 
@@ -67,6 +106,8 @@ folder of its own and run `TreasurePlanet_Recompiled.exe` there. On first launch
 your disc: an image of the US release (SCUS-94647), the .cue with its .bin. It generates the
 game's code from it and builds the game on your PC. That takes a few minutes, and the first
 time it downloads a free compiler pack, which brings its own Python: nothing else to install.
+It also keeps a copy of the disc in the game folder (`disc`, about 560 MB), so your own file
+can be moved or deleted afterwards.
 The download holds none of the game's code, sound or pictures, only the launcher's box art.
 
 - Windows SmartScreen may stop the first start ("Windows protected your PC"): More info, then
@@ -78,8 +119,10 @@ The download holds none of the game's code, sound or pictures, only the launcher
   Delete both to remove it.
 
 To update, unzip the new version over your game folder, replacing the files, and run
-`TreasurePlanet_Recompiled.exe` in the main folder: it sees the new version and builds the
-game again. Your saves and settings stay.
+`TreasurePlanet_Recompiled.exe` in the main folder. The setup window opens with your disc
+already filled in: press "Generate & rebuild", and it builds the game again. Your memory cards,
+settings and mods stay. Save states made before version 0.3.0 don't load any more: save in the
+game itself first.
 
 ## Download (Linux, test build)
 
@@ -124,7 +167,7 @@ downloads above do. The game's settings there have:
   controller there, then press the key or button you want for it. "Controller sticks" turns the
   sticks and the vibration off, as on the first PlayStation controller.
 - **Play opens**: the game, or the game's own menu first. Its Mods page also has the options of
-  each mod, and its Controls page can give each of your controllers its own buttons.
+  each mod, and "Configure" on its first page gives each of your controllers its own buttons.
 
 A change in the launcher shows in the game's own menu, and the other way round: the last one
 counts.
@@ -157,7 +200,7 @@ No zip? `logs\last_run.log` in the game folder is the last run's log. If the set
 
 You need your own disc image of the game (the .cue and .bin), Git, Python 3, CMake 3.20
 or newer, Ninja and a C/C++ compiler. psxrecomp's
-[BUILDING.md](https://github.com/mstan/psxrecomp/blob/master/docs/BUILDING.md) lists the
+[BUILDING.md](https://github.com/RetroPortingToolKit/psxrecomp/blob/master/docs/BUILDING.md) lists the
 toolchains it supports; this project is developed on Windows.
 
 ```
@@ -169,8 +212,8 @@ cmake -S . -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build-release --target psx-runtime
 ```
 
-The first configure applies `patches/psxrecomp-local.patch` (our changes to the
-framework) to the psxrecomp checkout. Run `build-release/TreasurePlanet_Recompiled.exe`.
+The first configure applies the three patches in `patches/` (our changes to the framework, its
+disc reader and the launcher) to the checkouts. Run `build-release/TreasurePlanet_Recompiled.exe`.
 The launcher's box art is `launcher_assets/img/boxart.tga` (the USA cover, from
 [libretro-thumbnails](https://github.com/libretro-thumbnails/libretro-thumbnails)); put your own there to change it.
 The program icon is the game's memory-card skull, copied off your disc when the game is built
@@ -179,12 +222,26 @@ The program icon is the game's memory-card skull, copied off your disc when the 
 `tools/regen.ps1` regenerates the game code after a change to `game.toml`, and
 `tools/run_tests.ps1` builds and runs the mod tests (see `docs/TESTING.md`).
 
-## Crash Bandicoot
+## Crash Bandicoot and Cortex Power 1
 
-Crash comes from your own Crash Bandicoot disc (USA, SCUS-94900); Jim's animations come
-from memory snapshots of this game, taken with Research Tools. The steps and scripts are in
-[tools/README.md](tools/README.md). When the files are built, F11 swaps Jim for Crash and
-F7 reloads them after a rebuild.
+Do you also have the first Crash Bandicoot on disc (USA, SCUS-94900)? Then you can play as Crash,
+and run through his level Cortex Power. None of his game is in the download: your PC makes both,
+once, from your own two discs.
+
+1. Start the game once, so that it gets built, and close it again.
+2. On Windows, double-click `Add-Crash-Bandicoot.bat` in the game's folder (should Windows stop it:
+   More info, then Run anyway). On Linux, open a terminal there and run `./Add-Crash-Bandicoot.sh`
+   (with the AppImage, the game's folder is `~/.local/share/TreasurePlanetRecompiled`).
+3. Drag your Crash Bandicoot disc (its .cue, .chd or .pbp file) into the window and press Enter. It
+   takes less than a minute.
+
+In the game, F11 swaps Jim for Crash. The level is on the title screen: Start Game, down to "Warp to
+Level 1", then Left. It is only the level itself, for a walk: no enemies, no moving platforms, and
+nothing happens at its end. Both stay when you update the game, and both can be switched off on the
+Mods page.
+
+The programs that make them are in `tools/crash` and `tools/levels`; on GitHub,
+[tools/README.md](tools/README.md) says what each one does.
 
 ## How it's put together
 
@@ -196,7 +253,7 @@ The mods are C modules in `src/mods`, compiled into the game next to the recompi
 
 ## Credits and license
 
-Built on [psxrecomp](https://github.com/mstan/psxrecomp) and
+Built on [psxrecomp](https://github.com/RetroPortingToolKit/psxrecomp) and
 [recomp-ui](https://github.com/RetroPortingToolKit/recomp-ui) by Matthew Stanley.
 
 This project is made with AI assistance. Contributors: Taven and Claude (Anthropic).

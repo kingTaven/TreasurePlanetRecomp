@@ -62,8 +62,30 @@ static uint32_t vertex(int which, int x, int y, int z) {                     /* 
     sx = sx < -1024.0f ? -1024.0f : sx > 1023.0f ? 1023.0f : sx; sy = sy < -1024.0f ? -1024.0f : sy > 1023.0f ? 1023.0f : sy;
     v->sxy = ((uint32_t)(int32_t)sx & 0xFFFFu) | ((uint32_t)(int32_t)sy & 0xFFFFu) << 16;
     v->sz = (uint16_t)(v->p[2] < 0.0f ? 0.0f : v->p[2]);
+    v->exact[0] = v->exact[1] = PSX_MOTION_NOWHERE;
+    if (v->p[2] * 2.0f > SCREEN_H) {
+        v->exact[0] = (int32_t)floor((256.0 + (double)v->p[0] * SCREEN_H / v->p[2]) * 65536.0);
+        v->exact[1] = (int32_t)floor((120.0 + (double)v->p[1] * SCREEN_H / v->p[2]) * 65536.0);
+    }
     ++b->count;
     return p->vertices;
+}
+
+static void place_exactly(int which) {                  /* the wobble fix: the last polygon's corners where their vertices are, exactly */
+    PsxMotionPicture *p = &fm.p[which];
+    const PsxMotionCommand *m = &p->command[p->commands - 1u];
+    if (!p->exact) return;
+    PsxMotionExact *e = &p->exact[p->commands - 1u];
+    e->known = e->left_out = 0;
+    for (uint32_t k = 0; k < m->corners; ++k) {
+        const uint32_t t = m->tag[k];
+        if (!t) continue;
+        const PsxMotionVertex *v = &p->vertex[(t & PSX_MOTION_BLENDED ? p->blend[(t & PSX_MOTION_NUMBER) - 1u].own & PSX_MOTION_NUMBER : t & PSX_MOTION_NUMBER) - 1u];
+        if (v->exact[0] == PSX_MOTION_NOWHERE) continue;
+        e->known |= (uint16_t)(1u << k);
+        for (int j = 0; j < 2; ++j) e->at[k][j] = v->exact[j];
+        e->depth[k] = v->p[2];
+    }
 }
 
 static void triangle(int which, uint32_t colour, uint32_t a, uint32_t b, uint32_t c) {
@@ -73,6 +95,7 @@ static void triangle(int which, uint32_t colour, uint32_t a, uint32_t b, uint32_
     memset(m, 0, sizeof *m);
     m->addr = 0x1000u * p->commands; m->words = 4; m->corners = 3; m->w[0] = 0x20000000u | colour;
     for (int k = 0; k < 3; ++k) { m->at[k] = (uint8_t)(1 + k); m->tag[k] = t[k]; m->w[1 + k] = p->vertex[t[k] - 1u].sxy; }
+    place_exactly(which);
 }
 
 static void letter(int which, uint32_t colour, int x, int y) {               /* a flat thing: a textured square with no vertices */
@@ -102,7 +125,7 @@ static void far_off(int which) {                        /* some scenery that not
     for (int k = 0; k < 400; ++k) vertex(which, 10 * k - 2000 - (int)p->user[9], -9000 - (int)p->user[10], 20000 + 7 * k - (int)p->user[11]);
 }
 
-static int show(void) { if (doubled) { far_off(0); far_off(1); } fm.drawn = 0; fake_advance(1.0 / 60.0); return fm.present ? fm.present(0, 0, 512, 240) : -1; }
+static int show(void) { if (doubled) { far_off(0); far_off(1); } fm.drawn = fm.thins = 0; fake_advance(1.0 / 60.0); return fm.present ? fm.present(0, 0, 512, 240) : -1; }
 
 /* the drawn polygon of that colour: its corner k; 0 when it wasn't drawn */
 static int corner(uint32_t colour, int k, int *x, int *y) {
@@ -111,6 +134,17 @@ static int corner(uint32_t colour, int k, int *x, int *y) {
         if (w[0] >> 24 != 0x20u || (w[0] & 0xFFFFFFu) != colour) continue;
         *x = (int16_t)(w[1 + k] & 0xFFFFu); *y = (int16_t)(w[1 + k] >> 16);
         return 1;
+    }
+    return 0;
+}
+
+/* the same with the wobble fix: exactly where, in pixels, and how deep; 0: it wasn't drawn, or not exactly */
+static int exactly(uint32_t colour, int k, double at[3]) {
+    for (int i = 0; i < fm.drawn; ++i) {
+        if (fm.draw[i][0] >> 24 != 0x20u || (fm.draw[i][0] & 0xFFFFFFu) != colour) continue;
+        for (int j = 0; j < 2; ++j) at[j] = fm.exact[i].at[k][j] / 65536.0;
+        at[2] = fm.exact[i].depth[k];
+        return fm.exact[i].known >> k & 1;
     }
     return 0;
 }
@@ -219,8 +253,14 @@ static void pictures(void) {
         p->command[4].w[2] = (uint32_t)(272 - 8 * w) | 124u << 16;
         p->command[5].tag[1] = 3u | PSX_MOTION_BLENDED | PSX_MOTION_DERIVED;
     }
-    CHECK(show() == 1 && corner(8, 1, &x, &y) && abs(x - 268) <= 1 && y == 124, "a corner in the middle of an edge is halfway too: %d,%d", x, y);
-    CHECK(corner(9, 1, &x, &y) && x == 1023, "a corner far beyond the right side is not turned to the left one: %d,%d", x, y);
+    double at[3];
+    CHECK(show() == 1, "corners the game put there itself: a picture in between");
+    if (fm.fine) {                                      /* the wobble fix leaves a split corner at its own vertex's place, which goes from 256 to 240 */
+        CHECK(exactly(8, 1, at) && fabs(at[0] - 248.0) < 0.001 && fabs(at[1] - 120.0) < 0.001, "a corner in the middle of an edge, with the fix: at %f,%f", at[0], at[1]);
+    } else {
+        CHECK(corner(8, 1, &x, &y) && abs(x - 268) <= 1 && y == 124, "a corner in the middle of an edge is halfway too: %d,%d", x, y);
+        CHECK(corner(9, 1, &x, &y) && x == 1023, "a corner far beyond the right side is not turned to the left one: %d,%d", x, y);
+    }
 
     /* Jim's shadow: a flat model on the floor that runs 40 to the right and is turned another way round in the next picture. By half a
      * turn its corners would all meet in the middle: it stays as large as it is, halfway along. By a little: a model turns, a shadow of
@@ -1103,8 +1143,184 @@ static void flat_things(void) {
     if (getenv("TP_SEED")) fprintf(stderr, "    seed %s: %d lines, %d of %d halfway, %d wrong, %d taken, %d left\n", getenv("TP_SEED"), lines, half, both, wrong, taken, left);
 }
 
+/* ---- the wobble fix: corners at their exact places ---- */
+static double doubled_area(const double a[2], const double b[2], const double c[2]) { return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]); }
+
+static int covered(double x, double y, int *twice) {    /* how many of the drawn polygons have this place in them; twice: well inside two */
+    int n = 0, inside = 0;
+    for (int i = 0; i < fm.drawn; ++i) {
+        if (fm.draw[i][0] >> 29 != 1u) continue;
+        double p[3][2];
+        for (int k = 0; k < 3; ++k) for (int j = 0; j < 2; ++j)
+            p[k][j] = fm.exact[i].known >> k & 1 ? fm.exact[i].at[k][j] / 65536.0 : (double)(int16_t)(fm.draw[i][1 + k] >> (16 * j));
+        double least = 1e9;
+        const double at[2] = { x, y };
+        const double turn = doubled_area(p[0], p[1], p[2]) < 0.0 ? -1.0 : 1.0;
+        for (int k = 0; k < 3; ++k) {
+            const double *a = p[k], *b = p[(k + 1) % 3], length = hypot(b[0] - a[0], b[1] - a[1]);
+            const double off = length > 0.0 ? turn * doubled_area(a, b, at) / length : 0.0;
+            if (off < least) least = off;
+        }
+        n += least >= -0.001;
+        inside += least > 0.01;
+    }
+    if (inside > 1) ++*twice;
+    return n;
+}
+
+static void exact_places(void) {
+    double at[3];
+    tt_section("smooth motion with the wobble fix: exact corners");
+    fm.fine = 1;
+
+    /* a model that goes 30 to the right and 100 away, by odd amounts: halfway to a thousandth of a pixel, as deep as it is there */
+    fake_motion_reset();
+    static const int corner_at[4][3] = { { -51, -40, 0 }, { 61, -33, 7 }, { 3, 77, -5 }, { 90, 71, 31 } };
+    for (int w = 0; w < 2; ++w) {
+        begin(w, 0, 0, 0, TP_SLOT_LEVEL1);
+        run(w, 7 + 30 * w, 3, 901 + 100 * w, RA_MODEL);
+        uint32_t t[4];
+        for (int k = 0; k < 4; ++k) t[k] = vertex(w, corner_at[k][0], corner_at[k][1], corner_at[k][2]);
+        triangle(w, 0x11u, t[0], t[1], t[2]); triangle(w, 0x12u, t[2], t[1], t[3]);
+        run(w, -200, 3, 901, RA_MODEL + 0x100u);        /* and one that stands */
+        for (int k = 0; k < 3; ++k) t[k] = vertex(w, corner_at[k][0], corner_at[k][1], corner_at[k][2]);
+        triangle(w, 0x13u, t[0], t[1], t[2]);
+    }
+    CHECK(show() == 1, "exact corners: a picture in between");
+    for (int k = 0; k < 6; ++k) {
+        const int *c = corner_at[k < 3 ? k : k == 3 ? 2 : k == 4 ? 1 : 3];
+        const double z = 951.0 + c[2], wx = 256.0 + (22.0 + c[0]) * SCREEN_H / z, wy = 120.0 + (3.0 + c[1]) * SCREEN_H / z;
+        CHECK(exactly(k < 3 ? 0x11u : 0x12u, k % 3, at) && fabs(at[0] - wx) < 0.001 && fabs(at[1] - wy) < 0.001 && fabs(at[2] - z) < 0.01,
+              "corner %d is at %.4f,%.4f deep %.3f, not %.4f,%.4f deep %.0f", k, at[0], at[1], at[2], wx, wy, z);
+    }
+    for (int i = 0; i < fm.drawn; ++i) if ((fm.draw[i][0] & 0xFFFFFFu) == 0x13u)
+        CHECK(fm.addr[i] != 0xFFFFFFFFu && !fm.exact[i].known, "what stands is drawn from its own place in the list, as the first time");
+
+    /* the older picture's corners are rounded, its places are not: a model that creeps by a tenth of a pixel is halfway, not a whole pixel off */
+    fake_motion_reset();
+    for (int w = 0; w < 2; ++w) {
+        begin(w, 0, 0, 0, TP_SLOT_LEVEL1);
+        run(w, w, 0, 3000, RA_MODEL);
+        const uint32_t a = vertex(w, 0, 0, 0), b = vertex(w, 300, 0, 0), c = vertex(w, 0, 300, 0);
+        triangle(w, 0x14u, a, b, c);
+    }
+    CHECK(show() == 1 && exactly(0x14u, 0, at) && fabs(at[0] - (256.0 + 0.5 * SCREEN_H / 3000.0)) < 0.001, "a creeping model is at %.4f, not %.4f", at[0], 256.0 + 0.5 * SCREEN_H / 3000.0);
+
+    /* a face whose exact corners turn away: as wide as this it is left out; a sliver keeps its place and is marked, and the thin faces the game let
+     * through or left out by their rounded corners are told where their corners are now */
+    fake_motion_reset();
+    for (int w = 0; w < 2; ++w) {
+        begin(w, 0, 0, 0, TP_SLOT_LEVEL1);
+        run(w, 0, 0, 1000, RA_MODEL);
+        uint32_t t[12];
+        t[0] = vertex(w, 0, 0, 0); t[1] = vertex(w, 300, 0, 0); t[2] = vertex(w, 150, w ? 10 : -80, 0);        /* 3 below the edge, then 25 above it: 11 above */
+        t[3] = vertex(w, 0, 200, 0); t[4] = vertex(w, 300, 200, 0); t[5] = vertex(w, 150, w ? 202 : 180, 0);    /* 0.6 below, then 6 above: 3 above */
+        t[6] = vertex(w, 0, 300, 0); t[7] = vertex(w, 300, 300, 0); t[8] = vertex(w, 150, w ? 380 : 390, 0);    /* one the game shows from behind */
+        t[9] = vertex(w, -300, 300, 0); t[10] = vertex(w, -100, 300, 0); t[11] = vertex(w, -200, w ? 299 : 301, 0);
+        if (w) { triangle(w, 0x21u, t[0], t[1], t[2]); triangle(w, 0x22u, t[3], t[4], t[5]); }          /* the game shows these only from the front */
+        triangle(w, 0x23u, t[6], t[8], t[7]);
+        fm.p[w].thins = 1;
+        for (int k = 0; k < 3; ++k) fm.p[w].thin[0][k] = t[9 + k];
+    }
+    CHECK(show() == 1, "faces: a picture in between");
+    CHECK(!exactly(0x21u, 0, at) && !exactly(0x22u, 0, at), "one that faces away halfway is not drawn");
+    int left_out = -1;
+    for (int i = 0; i < fm.drawn; ++i) if ((fm.draw[i][0] & 0xFFFFFFu) == 0x23u) left_out = fm.exact[i].left_out;
+    CHECK(exactly(0x23u, 0, at) && left_out == 0, "one that the game shows from behind too is drawn whichever way it faces (%d)", left_out);
+    CHECK(fm.thins == 1 && fabs(fm.thin[0][2][0] / 65536.0 - (256.0 - 200.0 * 0.32)) < 0.001 && fabs(fm.thin[0][2][1] / 65536.0 - (120.0 + 300.0 * 0.32)) < 0.001,
+          "%d thin faces told of, a corner at %.4f,%.4f", fm.thins, fm.thin[0][2][0] / 65536.0, fm.thin[0][2][1] / 65536.0);
+
+    /* a floor of small squares, the camera runs over it and turns: pieces pass it, come in and leave the view, and there is no gap between any two */
+    seeded(5);
+    int gaps = 0, twice = 0, wrong_way = 0, looked = 0, pictures_made = 0, whole = 0, in_pieces = 0;
+    for (int round = 0; round < 40; ++round) {
+        enum { ACROSS = 14, ALONG = 14 };
+        const int step = 220 + some(150), dx = some(300) - 150, dz = 40 + some(200), deep = 150 + some(150), shift = some(200) - 100;
+        const float turn = (float)(some(100) - 50) * 0.001f;
+        fake_motion_reset();
+        for (int w = 0; w < 2; ++w) {
+            turned = w ? turn : 0.0f;
+            begin(w, (float)(shift + dx * w), 0, (float)(dz * w), TP_SLOT_LEVEL1);
+            run(w, 0, 0, 0, RA_SCENERY);
+            uint32_t t[ALONG + 1][ACROSS + 1];
+            for (int j = 0; j <= ALONG; ++j) for (int i = 0; i <= ACROSS; ++i)
+                t[j][i] = vertex(w, (i - ACROSS / 2) * step - shift - dx * w, deep, (j - 2) * step - dz * w);
+            for (int j = 0; j < ALONG; ++j) for (int i = 0; i < ACROSS; ++i) for (int h = 0; h < 2; ++h) {
+                const uint32_t v[3] = { h ? t[j + 1][i] : t[j][i], h ? t[j + 1][i + 1] : t[j + 1][i], t[j][i + 1] };     /* seen from above */
+                int in_front = 1;
+                for (int k = 0; k < 3; ++k) in_front &= fm.p[w].vertex[v[k] - 1u].p[2] * 2.0f > SCREEN_H;
+                if (!in_front) continue;                /* the game splits these; here they are left out of its own pictures */
+                triangle(w, 0x1000u + (uint32_t)(2 * (j * ACROSS + i) + h), v[0], v[1], v[2]);
+                if (doubled_area((double[2]){ fm.p[w].vertex[v[0] - 1u].exact[0], fm.p[w].vertex[v[0] - 1u].exact[1] }, (double[2]){ fm.p[w].vertex[v[1] - 1u].exact[0], fm.p[w].vertex[v[1] - 1u].exact[1] },
+                                 (double[2]){ fm.p[w].vertex[v[2] - 1u].exact[0], fm.p[w].vertex[v[2] - 1u].exact[1] }) < 0.0) ++wrong_way;
+            }
+        }
+        turned = 0.0f;
+        if (show() != 1) continue;
+        ++pictures_made;
+        for (int i = 0; i < fm.drawn; ++i) if (fm.draw[i][0] >> 29 == 1u) { if (fm.exact[i].known == 7u) ++whole; else ++in_pieces; }
+        /* from the first row that both pictures have whole to the far end: what lies on the floor there, on the screen */
+        const float c = cosf(turn * 0.5f), s = sinf(turn * 0.5f), cx = (float)shift + (float)dx * 0.5f, cz = (float)dz * 0.5f;
+        for (int k = 0; k < 400; ++k) {
+            const double sx = some(5120) * 0.1 + 0.037, sy = 121.0 + some(1180) * 0.1 + 0.041;
+            const double z = (double)deep * SCREEN_H / (sy - 120.0), x = (sx - 256.0) * z / SCREEN_H;       /* before the camera halfway */
+            const double wx = cx + c * x + s * z, wz = cz - s * x + c * z;                               /* in the world */
+            if (z < SCREEN_H * 0.5 + dz + step * 1.5 || fabs(wx) > step * (ACROSS / 2 - 1.0) || wz > step * (ALONG - 3.0) || wz < -step) continue;
+            ++looked;
+            gaps += !covered(sx, sy, &twice);
+        }
+    }
+    CHECK(pictures_made == 40 && looked > 4000, "floors: %d pictures in between, %d places looked at", pictures_made, looked);
+    CHECK(gaps == 0, "floors: %d of %d places have no floor", gaps, looked);
+    CHECK(twice == 0 && wrong_way == 0, "floors: %d places have two pieces over one another (%d the wrong way round)", twice, wrong_way);
+    CHECK(whole > 1000 && in_pieces * 100 <= whole, "floors: %d pieces drawn exactly, %d not", whole, in_pieces);
+    fm.fine = 0;
+}
+
+/* It rests where it makes the game slow, and only there: a slow loading screen before it draws is not its doing. */
+static void too_slow(void) {
+    int drawn = 0, k;
+    tt_section("smooth motion rests when it is too slow");
+    fm.fine = 0;
+    fake_motion_reset();
+    for (int w = 0; w < 2; ++w) {
+        begin(w, 0, 0, 0, TP_SLOT_LEVEL1);
+        run(w, 40 * w, 0, 1000, RA_MODEL);
+        const uint32_t a = vertex(w, 0, 0, 0), b = vertex(w, 50, 0, 0), c = vertex(w, 0, 50, 0);
+        triangle(w, 1, a, b, c);
+    }
+    fm.presents = 1;                                    /* nothing to draw, and slow */
+    for (k = 0; k < 600; ++k) { fake_advance(0.008); drawn += show(); }
+    CHECK(drawn == 0, "a slow loading screen: nothing drawn");
+    fm.presents = 2;
+    for (k = 0; k < 100; ++k) drawn += show();
+    CHECK(drawn == 100, "it draws right after it: %d of 100", drawn);
+    for (k = 0; k < 140 && show(); ++k) { }             /* to the end of that stretch of 120, whatever came before */
+    CHECK(k == 140, "still drawing");
+    for (int n = drawn = 0; n < 5; ++n)                 /* a level that just came up: a few late pictures, then none */
+        for (k = 0; k < 240; ++k) { if (k < 5) fake_advance(0.030); drawn += show(); }
+    CHECK(drawn == 5 * 240, "late pictures in one stretch only, five times: it goes on, %d of %d", drawn, 5 * 240);
+    for (k = 0; k < 1000 && show(); ++k) fake_advance(0.008);
+    CHECK(k > 120 && k <= 360, "slow all the time while it draws: it rests after %d", k);
+    for (k = 0; k < 2000 && !show(); ++k) { }
+    CHECK(k == 600, "10 seconds later it tries again: after %d", k);
+    for (k = 0; k < 1000 && show(); ++k) fake_advance(0.008);
+    CHECK(k > 0 && k <= 120, "still slow: it rests again after %d", k);
+    for (k = 0; k < 4000 && !show(); ++k) { }
+    CHECK(k == 1200, "and twice as long: %d", k);
+}
+
 void test_sixty(void) {
-    for (doubled = 0; doubled < 2; ++doubled) pictures();
+    for (fm.fine = 0; fm.fine < 2; ++fm.fine)            /* without and with the wobble fix */
+        for (doubled = 0; doubled < 2; ++doubled) pictures();
     doubled = 0;
+    exact_places();
+    tt_section("smooth motion follows a picture while it is drawn");
+    const int rests = fm.rests;
+    fake_enter(TP_HOOK_FRAME);
+    CHECK(fm.rests == rests, "the level's own drawing is still to come");
+    fake_enter(TP_HOOK_LOGIC);
+    CHECK(fm.rests == rests + 1, "the next frame's logic begins: at rest");
     flat_things();
+    too_slow();
 }

@@ -29,7 +29,7 @@ static void tp_fly_call(CPUState *cpu, void (*fn)(CPUState *), uint32_t a0) {
     fn(cpu);
 }
 
-static void tp_jim_place(int32_t x, int32_t y, int32_t z) {    /* every copy of Jim's position */
+void tp_jim_place(int32_t x, int32_t y, int32_t z) {           /* every copy of Jim's position */
     static const uint32_t s16s[] = { TP_PLAYER_POS, TP_PLAYER_PREV_POS, TP_JIM_POS_S16_3 };
     static const uint32_t fx12[] = { TP_JIM_POS_FX_1, TP_JIM_POS_FX_2 };
     for (unsigned i = 0; i < sizeof s16s / sizeof s16s[0]; ++i) {

@@ -68,6 +68,18 @@ fi
 if [[ -f "${ROOT}/scripts/game_icon.py" ]]; then
   EXTRA_PROJECT+=(--project-file scripts/game_icon.py)
 fi
+# Crash Bandicoot and his level Cortex Power, made on the player's PC from their own discs (tools/crash/make_crash.py):
+# its start file for this system, and the programs it uses. Nothing of either game is in the zip.
+case "${ARTIFACT_TAG}" in
+  windows*) EXTRA_PROJECT+=(--project-file Add-Crash-Bandicoot.bat) ;;
+  *)        EXTRA_PROJECT+=(--project-file Add-Crash-Bandicoot.sh) ;;
+esac
+for _tool in crash/{make_crash,jim_disc,crash1_common,crash1_export,crash1_world,crash1_zones}.py \
+             crash/{crash_bones,crash_mesh,crash_ride,crash_space,crash_to_tp,ride_bones,tpcr_blob}.py \
+             levels/{tp_customlevel,tp_crashlevel,tp_crashscene,tp_crashtex,tp_decimate,tp_package}.py \
+             levels/{tp_lpf,tp_lpf_patch,tp_place,tp_points,tp_world}.py levels/cortex_power_1.toml; do
+  EXTRA_PROJECT+=(--project-file "tools/${_tool}")
+done
 # Launcher box art (launcher_assets/img/boxart.tga, from libretro-thumbnails): the launcher's game card.
 if [[ -d "${ROOT}/launcher_assets" ]]; then
   EXTRA_PROJECT+=(--project-dir launcher_assets)
@@ -80,6 +92,11 @@ for _sym in psx_symbols.h psx_symbols_overlays.h; do
 done
 
 cd "${ROOT}"
+# Either disc may be a .chd. Its reader goes along with the emitters (stage_setup_sdk.sh), so it has to be there.
+if [[ ! -f "${RECOMPILER_BUILD}/libchdr.dll" && ! -f "${RECOMPILER_BUILD}/libchdr.so" ]]; then
+  echo "error: no libchdr in ${RECOMPILER_BUILD}: cmake --build ${RECOMPILER_BUILD} --target chdr" >&2
+  exit 1
+fi
 exec bash "${PACKAGER}" \
   --root "${ROOT}" \
   --build-dir "${BUILD_DIR}" \

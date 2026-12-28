@@ -29,6 +29,7 @@ const tp_char_state *tp_char(void);
 
 void tp_char_activate(void);   /* feature activation: reserve memory */
 void tp_char_frame(void);      /* every frame (feature vblank): keys, keep the swap right */
+void tp_char_state_loaded(void);   /* a save state was loaded: whoever was in when it was made is in now */
 
 /* For the spin: decode frame 0 of one of his records into his vertex buffer. */
 void tp_char_write_key(uint32_t rec);
@@ -36,6 +37,8 @@ void tp_char_write_key(uint32_t rec);
 int tp_char_owns(uint32_t addr);
 
 /* Attachments (tp_char_attach.c): Jim's head and weapon arms, see there. */
+void tp_att_notes(void);           /* at activation: what a save state must carry (tp_mem.h) */
+int  tp_att_sane(void);            /* ...and, back from one: its counts are within our tables */
 void tp_att_begin(void);           /* a new swap: forget all copies */
 void tp_att_scan(void);            /* add attachments the game created since */
 void tp_att_update(int spinning);  /* hide them / show only the weapon in action */

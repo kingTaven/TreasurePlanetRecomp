@@ -9,5 +9,6 @@ int  tp_widescreen_get(void);
 void tp_widescreen_set(int on);
 void tp_widescreen_activate(void);   /* standard activation */
 void tp_widescreen_frame(void);      /* standard vblank */
+void tp_widescreen_map_sides(void);  /* the level map: black beside the picture. After anything is drawn there between frames */
 
 #endif

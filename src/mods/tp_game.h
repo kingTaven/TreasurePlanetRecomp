@@ -65,6 +65,7 @@
 /* ---------------------------------------------------------------- controller --
  * Raw pad halfword, active-low (a held button reads 0). Bit order is the PS1's. */
 #define TP_PAD_RAW           0x800C6F30u
+#define TP_JIM_STICK         0x800C42B0u   /* u8 x, y as Jim gets them, 0x80 in the middle; 0x54 to 0xAC counts as that */
 #define TP_BTN_SELECT        0x0001u
 #define TP_BTN_START         0x0008u
 #define TP_BTN_UP            0x0010u
@@ -105,6 +106,8 @@
 #define TP_PLAYER_POS        (TP_PLAYER + 0x00u)   /* s16 x, y, z */
 #define TP_PLAYER_FACE       (TP_PLAYER + 0x08u)   /* s16 x, y, z facing */
 #define TP_PLAYER_PREV_POS   (TP_PLAYER + 0x60u)   /* s16 x, y, z: last frame (0x800C7610) */
+#define TP_JIM_SHADOW        (TP_PLAYER + 0xD8u)   /* s16 x, y, z: where Jim's shadow lies (0x800C7688), while... */
+#define TP_JIM_SHADOW_ON     0x800B5A64u           /* ...this is not 0 */
 #define TP_PLAYER_ATT_LIST   (TP_PLAYER + 0x84u)   /* -> attachment list (0x800C7634) */
 #define TP_ATT_ENTRY_SIZE    0x28u                 /*   entry: +0 instance, +4 animation record, +7 step */
 #define TP_ATT_MAX           8u
@@ -120,6 +123,16 @@
 #define TP_JIM_POS_S16_3     0x800B5BA4u
 #define TP_JIM_POS_FX_1      0x800B5CA0u
 #define TP_JIM_POS_FX_2      0x800B5BF8u
+#define TP_JIM_STATE         0x800B5DE4u   /* u32 what Jim does (docs/JIM_STATES.md) */
+#define TP_JIM_ON_GROUND     0x60u
+#define TP_JIM_IN_AIR        0x61u
+#define TP_JIM_SLIDING       0x62u         /*   on a place too steep to stand on */
+#define TP_JIM_AIR_SLASH     0x6Eu
+#define TP_JIM_GLIDING       0x70u
+#define TP_MOVE_FLAGS        0x800B5820u   /* u32 of the move that is being worked out; 0x20000: Jim's */
+#define TP_MOVE_JIM          0x20000u
+#define TP_JIM_CONTACTS      0x800B5808u   /* u16 what Jim's last move met; at 16 it ends where it began (0x80091774) */
+#define TP_JIM_FLOOR         0x800B5DE8u   /* u32 what Jim touches: 4 a floor, 0x200 a steep place, 0x10 a wall */
 #define TP_CAMERA_HEIGHT     0x800B429Cu   /* s32: the camera's height over what it looks at; FlyCam's exit lowers z by half of it */
 
 /* Jim's animation slots (Square/Cross/... logged with the input logger). */
@@ -178,10 +191,17 @@
  * checks. */
 #define TP_ENTITY_HEAD       0x800B6480u
 #define TP_BREAKABLE_HEAD    0x800B53D4u
+#define TP_BREAKABLE_KINDS   0x800B542Cu   /* 12 bytes a kind: u16 radius, height, ... */
+#define TP_PICKUP_LISTS      0x800C7910u   /* a list for each kind of pickup, of so many: */
+#define TP_PICKUP_KINDS_N    0x800B5394u   /* (their place and next are where an entity's are) */
 #define TP_ENT_POS           0x00u         /* s16 x, y, z */
+#define TP_ENT_KIND          0x07u         /* u8 */
+#define TP_ENT_FACE          0x08u         /* s16 x, y facing (4096 = 1); a breakable is drawn larger or smaller by it, */
+#define TP_ENT_UP            0x14u         /* s16 and higher or lower by this (4096 = 1) */
 #define TP_ENT_FLAGS         0x16u         /* u16: hit bits (below); 0x2000 drawn this frame */
 #define TP_ENT_NEXT          0x1Cu         /* u32 -> next in its list */
 #define TP_ENT_RADIUS        0x66u         /* u16 */
+#define TP_ENT_HEIGHT        0x6Eu         /* u16: its body is a ball of that radius, drawn out this far up */
 #define TP_ENT_BRAIN         0x7Cu         /* u32 -> behaviour table; 0 = inactive */
 #define TP_ENT_DYING         0x8Cu         /* s8 death countdown (48 at the killing hit) */
 #define TP_ENT_METHODS       0xB4u         /* u32 -> method table (enemies only) */
@@ -200,7 +220,7 @@
 /* -------------------------------------------------------------------- races --
  * In the races the player is one model (board/boat, sail and Jim) animated by raw
  * frame records (flags 4/5). Jim is one block of vertices after the anchors.
- * See tools/crash/surfer_extract.py and docs/FORMATS.md (TPRD). */
+ * See tools/crash/jim_disc.py and docs/FORMATS.md (TPRD). */
 #define TP_RIDER_MIN_RECORDS 8u
 
 /* --------------------------------------------------------------------- HUD --
@@ -253,6 +273,7 @@
 #define TP_FE_FREE_ARRAYS    0x800E3F90u   /* past items 52-55: relocated anim arrays (56 phases, 56 fades) .. */
 #define TP_FE_FREE_LABEL     0x800E4038u   /* .. then our Warp label (24 bytes) .. */
 #define TP_FE_QUIT_LABEL     0x800E4050u   /* .. and "Quit to Desktop" (20 bytes), never in a game record */
+#define TP_FE_EMPTY_LABEL    0x800E4063u   /* "": its last byte, for a row without a second line of text */
 #define TP_FE_FREE_END       0x800E4064u
 /* Options items (shared record format; "Screen Setup" becomes our Widescreen toggle) */
 #define TP_OPTS_TITLE_ITEM   0x800E3A6Cu   /* FRONTEND item 9, stock handler 0x800DC8E8 */
@@ -314,6 +335,39 @@
  * function-entry hook (game.toml mod_function_entry_funcs). Code that must run inside
  * the game's frame - calling game routines, writing VRAM - runs from there. */
 #define TP_HOOK_FRAME        0x8001D048u
+/* main_loop: frame_logic, frame_end, camera_step, draw_step. A picture is drawn from draw_step's entry to the next
+ * frame_logic's: after TP_HOOK_FRAME draw_step still calls the level's own drawing (0x800B5A04: menus, race things). */
+#define TP_HOOK_DRAW         0x8001BE50u   /* draw_step */
+#define TP_HOOK_LOGIC        0x8001B6D0u   /* frame_logic */
+
+/* ---------------------------------------------------------------- the loaded world --
+ * The level's world record (docs/FORMATS.md, "The world record") once it is in memory, and where a level with a
+ * scenery file of its own steps in (tp_scene.c): the drawing of the world, and the four routines that read the
+ * collision grid's lists. Their arguments: a0-a3, then the stack from sp + 0x10. */
+#define TP_WORLD_VERTICES    0x800C0660u   /* u32 -> s16 x, y, z, 0 */
+#define TP_WORLD_FACES       0x800C0664u   /* u32 -> solid faces of 16 bytes: u16 vertices, normal; s16 the faces across
+                                            * the edges 0-1, 1-2, 2-0 (-1 none); u16 surface (0xFFFF plain ground) */
+#define TP_WORLD_NORMALS     0x800C0668u   /* u32 -> s16 x, y, z (4096 = 1), 0 */
+#define TP_WORLD_CELL_LISTS  0x800C0688u   /* u32 -> u16 faces, each grid cell's list ended by 0xFFFF */
+#define TP_WORLD_N_REGIONS   0x800C06A2u   /* u16 counts: the scenery's objects; 0 and world_draw draws nothing */
+#define TP_WORLD_N_VERTICES  0x800C06A4u
+#define TP_WORLD_N_FACES     0x800C06A6u
+#define TP_WORLD_N_NORMALS   0x800C06A8u
+#define TP_WORLD_HIDDEN      0x800B59F4u   /* u32 nonzero: world_draw draws nothing */
+#define TP_VIEW_FAR          0x80010004u   /* u32 how far scenery is drawn (LEVEL.PAR) */
+#define TP_SKY_ON            0x800B5854u   /* u32 the level's sky is drawn (0x80093740) */
+#define TP_FACES_SEEN        0x800AFBB8u   /* a bit a solid face: tested in this pass (cleared by 0x8008F5B0) */
+#define TP_SWEEP_RADIUS      0x1F800008u   /* s32 the moving sphere's radius (level_move_collide 0x80091774) */
+#define TP_VIEW_MATRIX       0x1F8003E0u   /* s16 m[3][3] 4.12, s32 t[3]: the frame's camera */
+#define TP_VIEW_POS          0x800B5B4Cu   /* s16 x, y, z: its place */
+#define TP_BUCKETS           0x800B6754u   /* the depth buckets, u32 first and last packet: a depth of 8 each, linked from the
+                                            * last down (0x8001A11C), 0x20 more before these for what is in front of all */
+#define TP_BUCKET_LAST       0x101Fu       /* the last one emptied each frame (0x80085684) */
+#define TP_HOOK_WORLD        0x8001AEC4u   /* world_draw */
+#define TP_HOOK_SWEEP_CELL   0x80090DA4u   /* a sphere's move: from, to, s16 cell[3], ... */
+#define TP_HOOK_RAY_CELL     0x80091ECCu   /* straight up or down: from, how far, s16 cell[3], ..., sp + 0x14 radius */
+#define TP_HOOK_PROBE_CELL   0x800327B0u   /* the camera's sphere: s16 cell[3], ..., a3 its place, sp + 0x10 radius */
+#define TP_HOOK_TOUCH_CELL   0x800308B4u   /* another of its spheres: place, ..., a2 radius; sp + 0x10 the cell's list */
 
 /* ---- The game's own messages (docs/RESEARCH.md, "Game messages") -----------------
  * The retail game still prints: its loading steps, debug notes and error reports go
@@ -356,6 +410,7 @@
 #define TP_GP_RENDER_CUR     0x10u         /* gp+: u32 the struct being built this frame */
 #define TP_GP_RENDER_ALLOC   0x14u         /* gp+: u32 its bump pointer */
 #define TP_RB_BASE           0x88u         /* render struct+: u32 its buffer's base */
+#define TP_RB_BACK           0x19u         /* render struct+: u8 r, g, b behind the picture */
 #define TP_RENDER_ORIG_BASE  0x800B59F8u   /* u32 the game's own base for A (teardown restores it) */
 #define TP_RENDER_STOCK      117760u       /* the game's own bytes a frame (two buffers of it) */
 

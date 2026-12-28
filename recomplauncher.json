@@ -79,28 +79,29 @@
       "defaults": { "widescreen": "0" }
     },
     {
-      "id": "renderer",
-      "label": "Renderer",
-      "help": "Software draws exactly like the PlayStation. OpenGL uses your graphics card and can raise the resolution.",
-      "group": "Picture",
-      "choices": [
-        { "label": "Software", "set": { "video/renderer": "\"software\"" } },
-        { "label": "OpenGL", "set": { "video/renderer": "\"opengl\"" } }
-      ],
-      "defaults": { "video/renderer": "\"software\"" }
-    },
-    {
       "id": "resolution",
       "label": "Internal resolution",
       "help": "How many times the PlayStation's resolution the game draws at. Higher is sharper and needs a faster graphics card.",
       "group": "Picture",
       "choices": [
-        { "label": "1x (native)", "set": { "video/supersampling": "1" } },
-        { "label": "2x", "set": { "video/supersampling": "2" } },
-        { "label": "3x", "set": { "video/supersampling": "3" } },
-        { "label": "4x", "set": { "video/supersampling": "4" } }
+        { "label": "1x (native)", "set": { "video/internal_resolution": "\"1x\"" } },
+        { "label": "2x", "set": { "video/internal_resolution": "\"2x\"" } },
+        { "label": "3x", "set": { "video/internal_resolution": "\"3x\"" } },
+        { "label": "4x", "set": { "video/internal_resolution": "\"4x\"" } },
+        { "label": "8x", "set": { "video/internal_resolution": "\"8x\"" } }
       ],
-      "defaults": { "video/supersampling": "1" }
+      "defaults": { "video/internal_resolution": "\"4x\"" }
+    },
+    {
+      "id": "wobble",
+      "label": "Wobble fix",
+      "help": "Keeps shapes and textures from swimming and bending as the view moves, as they do on a PlayStation. Off brings the wobble back. The shapes need Internal resolution 2x or more.",
+      "group": "Picture",
+      "choices": [
+        { "label": "On", "set": { "video/wobble_fix": "true" } },
+        { "label": "Off", "set": { "video/wobble_fix": "false" } }
+      ],
+      "defaults": { "video/wobble_fix": "true" }
     },
     {
       "id": "window",
@@ -120,14 +121,14 @@
       "group": "Picture",
       "choices": [
         { "label": "On", "set": { "video/vsync": "\"on\"" } },
-        { "label": "Off", "set": { "video/vsync": "\"off\"" } },
+        { "label": "Off", "set": { "video/vsync": "\"immediate\"" } },
         { "label": "Adaptive", "set": { "video/vsync": "\"adaptive\"" } }
       ],
       "defaults": { "video/vsync": "\"on\"" }
     },
     {
       "id": "aa",
-      "label": "Smooth edges",
+      "label": "Smooth scaling",
       "help": "Smooths the picture when it's scaled to your window.",
       "group": "Picture",
       "choices": [
@@ -135,6 +136,18 @@
         { "label": "Off", "set": { "video/antialiasing": "false" } }
       ],
       "defaults": { "video/antialiasing": "true" }
+    },
+    {
+      "id": "edges",
+      "label": "Smooth edges",
+      "help": "Softens the stair steps along the edges of shapes.",
+      "group": "Picture",
+      "choices": [
+        { "label": "Off", "set": { "video/antialiasing_mode": "\"off\"" } },
+        { "label": "On", "set": { "video/antialiasing_mode": "\"fxaa\"" } },
+        { "label": "High quality", "set": { "video/antialiasing_mode": "\"fxaa_hq\"" } }
+      ],
+      "defaults": { "video/antialiasing_mode": "\"off\"" }
     },
     {
       "id": "textures",
@@ -162,8 +175,8 @@
     },
     {
       "id": "screen",
-      "label": "Screen colours",
-      "help": "Raw is the exact colours. The others copy a TV's look.",
+      "label": "Screen colors",
+      "help": "Raw shows the exact colors. The others copy a TV's look.",
       "group": "Picture",
       "advanced": true,
       "choices": [
@@ -270,22 +283,47 @@
       "defaults": { "psx.enhancement.cd-speed/cd-speed": "off" }
     },
     {
-      "id": "mod-pgxp",
-      "label": "PGXP Precision",
-      "help": "Steadies the wobbling edges of 3D shapes, in this game only a few of them. Needs Internal resolution 2x or more.",
+      "id": "mod-fps-counter",
+      "label": "FPS Counter",
+      "help": "Shows the frame rate and the game speed (1.00x is normal) over the picture. F hides and shows it.",
+      "in": "mods",
+      "group": "Mods",
+      "choices": [
+        { "label": "Off", "set": { "psx.presentation.fps-counter/fps-counter": "off" } },
+        { "label": "On", "set": { "psx.presentation.fps-counter/fps-counter": "on" } }
+      ],
+      "defaults": { "psx.presentation.fps-counter/fps-counter": "off" }
+    },
+    {
+      "id": "mod-hd-textures",
+      "label": "HD Texture Packs",
+      "help": "Shows the pictures of a texture pack: put its PNG or JPEG files into build-release/mods/texture-packs/SCUS-94647/replacements in the game folder.",
       "in": "mods",
       "group": "Mods",
       "advanced": true,
       "choices": [
-        { "label": "Off", "set": { "psx.enhancement.pgxp/pgxp": "off" } },
-        { "label": "On", "set": { "psx.enhancement.pgxp/pgxp": "on" } }
+        { "label": "Off", "set": { "psx.enhancement.hd-textures/hd-textures": "off" } },
+        { "label": "On", "set": { "psx.enhancement.hd-textures/hd-textures": "on" } }
       ],
-      "defaults": { "psx.enhancement.pgxp/pgxp": "off" }
+      "defaults": { "psx.enhancement.hd-textures/hd-textures": "off" }
+    },
+    {
+      "id": "mod-replays",
+      "label": "Playable Replays (Single Player)",
+      "help": "Saves what you play as a replay file in saves/replays when you quit. For playing one back, see the README.",
+      "in": "mods",
+      "group": "Mods",
+      "advanced": true,
+      "choices": [
+        { "label": "Off", "set": { "psx.integration.playable-replays/playable-replays": "off" } },
+        { "label": "On", "set": { "psx.integration.playable-replays/playable-replays": "on" } }
+      ],
+      "defaults": { "psx.integration.playable-replays/playable-replays": "off" }
     },
     {
       "id": "mod-characters",
       "label": "Crash Bandicoot (F11)",
-      "help": "F11 swaps Jim for Crash Bandicoot, once his files are built from your own Crash Bandicoot disc (see the README).",
+      "help": "F11 swaps Jim for Crash Bandicoot. Needs your own Crash Bandicoot disc: run Add-Crash-Bandicoot in the game folder once.",
       "in": "mods",
       "group": "Mods",
       "advanced": true,
@@ -413,7 +451,7 @@
         { "label": "Controller", "set": { "controller/p1_device": "\"auto\"" } },
         { "label": "Keyboard", "set": { "controller/p1_device": "\"keyboard\"" } }
       ],
-      "defaults": { "controller/p1_device": "\"keyboard\"" }
+      "defaults": { "controller/p1_device": "\"auto\"" }
     },
     {
       "id": "keys",

@@ -21,9 +21,9 @@ Bug reports and fixes are welcome. Crashes go on the
 2. After a change, run `pwsh tools\run_tests.ps1`, and check in game what the tests can't
    see (the end of `docs/TESTING.md`).
 3. A framework change: make it in `psxrecomp/` (or `recomp-ui/`), commit it there, then write
-   the patch again from the pinned commit, e.g.
-   `git -C psxrecomp diff 19b5a65f HEAD > patches/psxrecomp-local.patch`, and add a test under
-   `psxrecomp/runtime/tests` when you can.
+   the patch again from the commit `framework_pins.txt` names, e.g.
+   `git -C psxrecomp diff --ignore-submodules=all 229ab6d9 HEAD > patches/psxrecomp-local.patch`, and
+   add a test under `psxrecomp/runtime/tests` when you can.
 
 ## Code
 

@@ -2,6 +2,7 @@
  * and everything registered is in the manifest (a typo on either side would silently
  * disable a feature). */
 #include "tp_test.h"
+#include "tp_game.h"
 #include <string.h>
 
 #define MANIFEST "mods/preloaded/packages/treasureplanet.debug/1.0.0/manifest.toml"
@@ -34,4 +35,32 @@ void test_plugin(void) {
         CHECK(found, "registered plugin %s is not in the manifest", r[k].id);
     }
     CHECK(nids >= 9, "only %d plugins in the manifest", nids);
+
+    tt_section("every function hook is compiled into the game");
+    int hooks = 0;
+    for (int k = 0; k < nr; ++k) {
+        if (!r[k].address) continue;
+        char hex[16];
+        snprintf(hex, sizeof hex, "\"0x%08X\"", r[k].address);
+        CHECK(tt_toml_line_has("mod_function_entry_funcs", hex), "%s (%s) is not in game.toml's mod_function_entry_funcs", hex, r[k].id);
+        ++hooks;
+    }
+    CHECK(hooks >= 10, "only %d function hooks", hooks);
+
+    tt_section("the game's messages and crashes are caught with every mod off");
+    static const uint32_t always[] = { TP_HOOK_PUTS, TP_HOOK_PRINTF, TP_HOOK_DEBUG_PRINT, TP_HOOK_ERROR, TP_HOOK_EXCEPTION, TP_HOOK_RENDER_OVERFLOW };
+    for (size_t i = 0; i < sizeof always / sizeof always[0]; ++i) {
+        int standard = 0, mods = 0;
+        for (int k = 0; k < nr; ++k) if (r[k].address == always[i]) { if (r[k].kind == 3) ++standard; else ++mods; }
+        CHECK(standard == 1 && mods == 0, "hook 0x%08X: %d standard, %d of a mod (the framework runs those only while the mod is on)", always[i], standard, mods);
+    }
+
+    tt_section("the wobble fix follows a picture while it is drawn");
+    fake_wobble_rest = -1;
+    fake_enter(TP_HOOK_DRAW);
+    CHECK(fake_wobble_rest == 0, "draw_step begins: awake");
+    fake_enter(TP_HOOK_FRAME);
+    CHECK(fake_wobble_rest == 0, "the level's own drawing is still to come: awake");
+    fake_enter(TP_HOOK_LOGIC);
+    CHECK(fake_wobble_rest == 1, "the next frame's logic begins: at rest");
 }

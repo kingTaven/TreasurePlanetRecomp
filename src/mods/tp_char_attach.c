@@ -22,6 +22,13 @@ static unsigned tp_natt = 0;
 static struct { uint32_t orig, copy; int weapon; } tp_copy[TP_COPY_MAX];
 static unsigned tp_ncopy = 0;
 
+void tp_att_notes(void) {
+    tp_mem_note(tp_att, sizeof tp_att); tp_mem_note(&tp_natt, sizeof tp_natt);
+    tp_mem_note(tp_copy, sizeof tp_copy); tp_mem_note(&tp_ncopy, sizeof tp_ncopy);
+}
+
+int tp_att_sane(void) { return tp_natt <= TP_ATT_MAX && tp_ncopy <= TP_COPY_MAX; }
+
 unsigned tp_att_count(void) { return tp_natt; }
 
 void tp_att_begin(void) {
@@ -114,7 +121,7 @@ static int tp_skin_triangle(uint32_t cw, uint32_t pal, uint32_t npal) {
 
 /* Frame 0 (keyframe) of one of the game's compressed records (flag 2): per-frame
  * header [Lx, Ly, Ry, Lz, Rz, bits/vertex], field = ((w << L) >>a (R - 1)) & ~1, the
- * vertices a bit stream (tools/crash/jim_extract.py reads the same format). */
+ * vertices a bit stream (tools/crash/jim_disc.py reads the same format). */
 static int tp_keyframe(uint32_t rec, uint32_t nv, int16_t *out) {
     if (!tp_is_record(rec)) return 0;
     const uint32_t fa = tp_r32(rec + 4u);

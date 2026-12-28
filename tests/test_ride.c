@@ -2,7 +2,8 @@
  *   - F11 finds the rider and builds the copy; the board, sail and boat keep every
  *     vertex of every frame, only Jim's block is replaced;
  *   - the copy fits the ride arena (and shows how much it needs);
- *   - F11 again leaves the game's RAM exactly as it was. */
+ *   - F11 again leaves the game's RAM exactly as it was;
+ *   - a save state brings the rider back who was riding when it was made. */
 #include "tp_test.h"
 #include "tp_char.h"
 #include "tp_game.h"
@@ -62,6 +63,42 @@ static void race(const char *snap, const char *name) {
     CHECK(n == 0, "%s: %u bytes of RAM differ after restoring Jim (first %08X %08X)", name, n, first[0], first[1]);
 }
 
+static uint8_t st_new[FAKE_STATE_SIZE], st_jim[FAKE_STATE_SIZE], st_crash[FAKE_STATE_SIZE];
+static void load_state(const uint8_t *state) { fake_state_load(state); tp_char_state_loaded(); }
+static int rider_is_crash(void) {                                /* an instance draws the copy, and the copy is there */
+    for (uint32_t p = 0x80010000u; p < 0x801FFFE0u; p += 4u)
+        if (tp_mem_owns(&tp_mem_ride, tp_r32(p + TP_INST_MODEL)) && tp_is_ram(tp_r32(p + TP_INST_TABLE)))
+            return tp_r32(tp_r32(p + TP_INST_MODEL)) == TP_MODEL_TAG && tp_mem_owns(&tp_mem_ride, tp_r32(tp_r32(p + TP_INST_TABLE)));
+    return 0;
+}
+static void race_states(const char *snap, const char *name) {
+    if (!fake_load_ram(snap)) return;
+    fake_state_save(st_new);
+    memset(st_new + 0x200000, 0, FAKE_STATE_SIZE - 0x200000u);
+    load_state(st_new);
+    tp_char_frame();
+    fake_state_save(st_jim);
+    memcpy(before, fake_ram(), sizeof before);
+    press(TP_KEY_F11);
+    if (!tp_ride_on()) { CHECK(0, "%s: F11 did not put Crash on the rider", name); return; }
+    fake_state_save(st_crash);
+    for (int again = 0; again < 2; ++again) {                    /* loaded as Jim, then in the game's next run */
+        if (again) load_state(st_new); else press(TP_KEY_F11);
+        load_state(st_crash);
+        for (int i = 0; i < 10; ++i) tp_char_frame();
+        CHECK(tp_ride_on() && rider_is_crash(), "%s: a state made as Crash%s: he does not ride", name, again ? ", in the next run" : "");
+        press(TP_KEY_F11);
+        CHECK(!tp_ride_on() && memcmp(before, fake_ram(), sizeof before) == 0, "%s: a state made as Crash%s: F11 does not give Jim back", name, again ? ", in the next run" : "");
+    }
+    press(TP_KEY_F11);
+    load_state(st_jim);
+    for (int i = 0; i < 10; ++i) tp_char_frame();
+    CHECK(!tp_ride_on() && memcmp(before, fake_ram(), sizeof before) == 0, "%s: a state made as Jim: the game's memory was changed", name);
+    press(TP_KEY_F11);
+    CHECK(tp_ride_on() && rider_is_crash(), "%s: a state made as Jim, then F11: Crash does not ride", name);
+    press(TP_KEY_F11);
+}
+
 void test_ride(void) {
     tt_section("Crash on the race vehicles");
     if (!tt_file_exists("build-release/crash_ride.bin")) { tt_skip("build-release/crash_ride.bin"); return; }
@@ -70,5 +107,9 @@ void test_ride(void) {
     race("research/disc/race/race_L11.bin", "Level 11 (coat Jim surfer)");
     race("research/disc/race/race_L14.bin", "Level 14 (surfer)");
     race("research/disc/race/race_D2.bin",  "Demo 2");
+    tt_section("save states in the races");
+    race_states("research/disc/race/race_L09.bin", "Level 9");
+    race_states("research/disc/race/race_L10.bin", "Level 10");
+    race_states("research/disc/race/race_L14.bin", "Level 14");
     CHECK(tp_mem_ride.peak <= tp_mem_ride.size && !tp_mem_ride.failed, "ride arena: peak %u of %u, %u failed", tp_mem_ride.peak, tp_mem_ride.size, tp_mem_ride.failed);
 }

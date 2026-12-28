@@ -22,6 +22,7 @@
 #include "tp_guest.h"
 #include "tp_log.h"
 #include "tp_platform.h"
+#include "tp_widescreen.h"
 #include "mod_plugins.h"
 #include "psx_motion.h"
 #include <math.h>
@@ -51,9 +52,12 @@ static const char *const sx_why[SX_WHY] = { "drawn", "first showing", "no two pi
 enum { SX_STATIC, SX_FOUND, SX_LOST };                 /* a batch: scenery; found in the older picture; not found */
 
 typedef struct { float r[9], inv[9], c[3]; } sx_cam;   /* in front of the camera = r * (world - c) */
-typedef struct { float p[3], scale; int32_t x, y; uint8_t done; } sx_spot;     /* in front of the camera (at a scale), on screen; done: 1, + 2: marked (the seams) */
+typedef struct { float p[3], scale; int32_t x, y, e[2]; uint8_t done; } sx_spot;     /* in front of the camera (at a scale), on screen, there exactly (16.16); done: 1, + 2: marked (the seams) */
 
 static int sx_on, sx_quiet;
+static uint32_t sx_since_drawn = 1000u;                 /* presents since the last extra picture */
+static int sx_fine;                                    /* the wobble fix is on: corners at their exact places, not on whole pixels */
+static int sx_again;                                   /* TP_SIXTY_FINE: research, exact places for polygons that did not move too */
 static float sx_at = 0.5f;                             /* how far from the older picture to the newer */
 static int sx_test = -1;                               /* TP_SIXTY_TEST: 0 or 1, compare with that picture */
 static const PsxMotionPicture *sx_p0, *sx_p1;          /* the older (on screen), the newer */
@@ -70,6 +74,7 @@ static uint32_t *sx_spun;                              /* p1's batches: 1 + a ve
 static sx_spot *sx_mid;                                /* p1's vertices, worked out once */
 static struct { uint32_t before, next, command, behind, mode, sxy[4], was[4]; } *sx_extra;  /* p0's polygons the camera turned away from; was: in the newer picture */
 static uint32_t sx_extras;
+static PsxMotionExact *sx_extra_exact;                 /* the same number: its corners' exact places */
 static uint32_t sx_mode;                               /* the drawing mode at the end of p0's list (sx_mode_after) */
 static uint32_t *sx_first;                             /* by p1's command: 1 + the first of them drawn before it (next: the one after) */
 static uint32_t sx_hash[SX_HASH];                      /* p1's polygons by their vertices: 1 + the command */
@@ -162,6 +167,25 @@ static void sx_project(const PsxMotionBatch *b, const float *p, int32_t *x, int3
     const float fx = floorf((float)b->ofx / 65536.0f + px * q), fy = floorf((float)b->ofy / 65536.0f + py * q);
     *x = (int32_t)(fx < -1024.0f ? -1024.0f : fx > 1023.0f ? 1023.0f : fx);      /* the GTE's limits: the game counts on them */
     *y = (int32_t)(fy < -1024.0f ? -1024.0f : fy > 1023.0f ? 1023.0f : fy);      /* for what is beside or behind the camera */
+}
+
+/* The same without its rounding and its limits, as the wobble fix places a corner (PGXP). For one in front of the camera */
+static void sx_project_fine(const PsxMotionBatch *b, const float *p, double *x, double *y) {
+    const double q = p[2] * 2.0f > (float)b->h ? (double)b->h / (double)p[2] : 2.0;
+    *x = (double)b->ofx / 65536.0 + (double)p[0] * q;
+    *y = (double)b->ofy / 65536.0 + (double)p[1] * q;
+}
+
+/* The exact place on screen, 16.16, of a corner that was at exact when its vertex goes from p to to. As far out as the fix itself keeps one */
+#define SX_FAR_OUT (4096 * 65536 - 1)
+static int32_t sx_fixed(double v) { return v > -4095.0 ? v < 4095.0 ? (int32_t)floor(v * 65536.0 + 0.5) : SX_FAR_OUT : -SX_FAR_OUT; }
+static void sx_fine_place(const PsxMotionBatch *b, const float *p, const int32_t *exact, const float *to, int32_t *at) {
+    double was[2], is[2];
+    if (memcmp(p, to, 3u * sizeof *p) == 0) { at[0] = exact[0]; at[1] = exact[1]; return; }      /* it stays */
+    sx_project_fine(b, to, &is[0], &is[1]);
+    sx_project_fine(b, p, &was[0], &was[1]);
+    const int known = p[2] * 2.0f > (float)b->h && abs(exact[0]) < SX_FAR_OUT - 65536 && abs(exact[1]) < SX_FAR_OUT - 65536;
+    for (int k = 0; k < 2; ++k) at[k] = sx_fixed(known ? exact[k] / 65536.0 + (is[k] - was[k]) : is[k]);
 }
 
 /* ---- the objects: each of the newer picture's batches, found again in the older ---- */
@@ -937,7 +961,7 @@ static int sx_there(const PsxMotionPicture *p, uint32_t i, uint32_t beside, floa
 /* A vertex halfway: from its place in front of the newer picture's camera (p1, at a scale) and of the older one's, and the
  * same in the world's directions (q1, q0). NULL for the older: it stands still in the world */
 static void sx_halfway(const float *p1, const float *q1, float scale, const float *p0, const float *q0, float scale0, float *p) {
-    float q[3], was[3];
+    float q[3];
     int still = 1;
     if (p0) {
         float world = 0.0f, view = 0.0f;
@@ -954,9 +978,11 @@ static void sx_halfway(const float *p1, const float *q1, float scale, const floa
         still = world > SX_JUMP * SX_JUMP;
     }
     if (still) for (int k = 0; k < 3; ++k) q[k] = q1[k] + sx_c1.c[k] - sx_cm.c[k];
-    sx_turn(sx_cm.r, q, p);
-    sx_turn(sx_c1.r, q1, was);
-    for (int k = 0; k < 3; ++k) p[k] = p1[k] + (p[k] - was[k]) * scale;  /* nothing moved: exactly the game's */
+    for (int k = 0; k < 3; ++k) {                      /* in double: pieces that meet must agree to a small part of a pixel */
+        const float *m = sx_cm.r + 3 * k, *n = sx_c1.r + 3 * k;
+        const double is = (double)m[0] * q[0] + (double)m[1] * q[1] + (double)m[2] * q[2], was = (double)n[0] * q1[0] + (double)n[1] * q1[1] + (double)n[2] * q1[2];
+        p[k] = (float)(p1[k] + (is - was) * scale);     /* nothing moved: exactly the game's */
+    }
 }
 
 /* How far a model's screen centre moved between the two pictures (the level map's icons slide that way), as a packet's word;
@@ -1010,6 +1036,10 @@ static const sx_spot *sx_vertex(uint32_t i) {
     sx_project(b, p, &x1, &y1);
     s->x = (int16_t)(v->sxy & 0xFFFFu) + x1 - x0 - sx_rest(slide, 0);
     s->y = (int16_t)(v->sxy >> 16) + y1 - y0 - sx_rest(slide, 1);
+    if (sx_fine && v->exact[0] != PSX_MOTION_NOWHERE) {
+        sx_fine_place(b, v->p, v->exact, p, s->e);
+        for (int k = 0; k < 2; ++k) s->e[k] -= sx_rest(slide, k) * 65536;
+    } else s->e[0] = s->e[1] = PSX_MOTION_NOWHERE;
     return s;
 }
 
@@ -1027,6 +1057,9 @@ typedef struct {
     float p[3], q[3];                                   /* its place in front of the camera: in the extra picture, in its own */
     const PsxMotionBatch *b;
     int behind, gone;                                   /* the camera has passed it: in the extra picture, in the newer one */
+    int fine;                                           /* with the wobble fix: these are known, and at[2] is not rounded */
+    int32_t from[2], by[2];                             /* its exact place in its own picture and the way to the one in the extra picture, 16.16 */
+    float far;                                          /* its depth there, as a part of the one in its own picture */
 } sx_point;
 
 static float sx_carry(uint32_t i, float *there, float *half);
@@ -1039,6 +1072,8 @@ static void sx_corner(int older, uint32_t tag, sx_point *o, int depth) {
         o->at[0][1] = (float)(int16_t)(sxy >> 16);
         o->b = &p->batch[p->vertex[i].batch];
         const float limit = (float)o->b->h * 0.5f;
+        const int32_t *exact = p->vertex[i].exact;
+        o->fine = 0;
         float from[3];
         const float own = older ? sx_from(sx_p0, i, &sx_c0, from) : sx_vertex(i)->scale;
         for (int k = 0; k < 3; ++k) o->q[k] = p->vertex[i].p[k] / own;
@@ -1051,6 +1086,10 @@ static void sx_corner(int older, uint32_t tag, sx_point *o, int depth) {
             o->at[2][0] = (float)s->x;
             o->at[2][1] = (float)s->y;
             for (int k = 0; k < 3; ++k) o->p[k] = s->p[k] / s->scale;
+            if (sx_fine && exact[0] != PSX_MOTION_NOWHERE && s->e[0] != PSX_MOTION_NOWHERE) {
+                o->fine = 1;
+                for (int k = 0; k < 2; ++k) o->by[k] = s->e[k] - exact[k];
+            }
         } else {
             const PsxMotionBatch *b = &p->batch[p->vertex[i].batch];
             float there[3], half[3];
@@ -1063,6 +1102,15 @@ static void sx_corner(int older, uint32_t tag, sx_point *o, int depth) {
             o->at[1][0] = (float)x; o->at[1][1] = (float)y;
             sx_project(b, half, &x, &y);
             o->at[2][0] = (float)x; o->at[2][1] = (float)y;
+            if (sx_fine && exact[0] != PSX_MOTION_NOWHERE) {
+                o->fine = 1;
+                sx_fine_place(b, p->vertex[i].p, exact, half, o->by);
+                for (int k = 0; k < 2; ++k) o->by[k] -= exact[k];
+            }
+        }
+        if (o->fine) {
+            o->far = o->q[2] > 0.0f ? o->p[2] / o->q[2] : 1.0f;
+            for (int k = 0; k < 2; ++k) { o->from[k] = exact[k]; o->at[2][k] = (float)(exact[k] + o->by[k]) / 65536.0f; }
         }
         return;
     }
@@ -1070,9 +1118,13 @@ static void sx_corner(int older, uint32_t tag, sx_point *o, int depth) {
     sx_point a, b, c;
     sx_corner(older, m->a, &a, depth + 1);
     sx_corner(older, m->b, &b, depth + 1);
-    if (m->share > 0.0f) sx_corner(older, m->own, &c, depth + 1); else c = a;
+    if (m->share > 0.0f || sx_fine) sx_corner(older, m->own, &c, depth + 1); else c = a;
     for (int j = 0; j < 3; ++j) for (int k = 0; k < 2; ++k)                 /* rounded down each time, like the game's: a seam stays shut */
         o->at[j][k] = floorf(c.at[j][k] * m->share + (a.at[j][k] + b.at[j][k]) * 0.5f * (1.0f - m->share) + 1.0f / 512.0f);
+    if ((o->fine = sx_fine && c.fine) != 0) {                               /* the wobble fix has it at its own place (pgxp_set_split_corners) */
+        for (int k = 0; k < 2; ++k) { o->from[k] = c.from[k]; o->by[k] = c.by[k]; o->at[2][k] = c.at[2][k]; }
+        o->far = c.far;
+    }
     for (int k = 0; k < 3; ++k) { o->p[k] = (a.p[k] + b.p[k]) * 0.5f; o->q[k] = (a.q[k] + b.q[k]) * 0.5f; }
     o->b = a.b;
     o->behind = a.behind | b.behind;
@@ -1081,8 +1133,41 @@ static void sx_corner(int older, uint32_t tag, sx_point *o, int depth) {
 
 /* The corner's word in the packet, moved */
 static void sx_put(uint32_t *w, const sx_point *o) {
+    if (o->fine) {                                      /* as many whole pixels as its exact place passed */
+        *w = sx_word(sx_clamp((int16_t)(*w & 0xFFFFu) + ((o->from[0] + o->by[0]) >> 16) - (o->from[0] >> 16)),
+                     sx_clamp((int16_t)(*w >> 16) + ((o->from[1] + o->by[1]) >> 16) - (o->from[1] >> 16)));
+        return;
+    }
     const int32_t dx = sx_int(floorf(o->at[2][0] - o->at[0][0] + 0.5f)), dy = sx_int(floorf(o->at[2][1] - o->at[0][1] + 0.5f));
     *w = sx_word(sx_clamp((int16_t)(*w & 0xFFFFu) + dx), sx_clamp((int16_t)(*w >> 16) + dy));
+}
+
+/* The exact places of a command's corners in the extra picture. w: its words there; o: its corners, NULL: only the words count.
+ * Returns whether any corner is somewhere else than in its own picture */
+static int sx_exact_corners(int older, const PsxMotionCommand *c, const uint32_t *w, const sx_point *o, PsxMotionExact *e) {
+    const PsxMotionPicture *p = older ? sx_p0 : sx_p1;
+    const PsxMotionExact *own = &p->exact[c - p->command];
+    int moved = 0;
+    e->known = own->known;
+    e->left_out = 0;
+    for (uint32_t k = 0; k < c->corners; ++k) if (own->known >> k & 1u) {
+        const uint32_t is = w[c->at[k]], was = c->w[c->at[k]];
+        int32_t by[2] = { ((int16_t)(is & 0xFFFFu) - (int16_t)(was & 0xFFFFu)) * 65536, ((int16_t)(is >> 16) - (int16_t)(was >> 16)) * 65536 };
+        e->depth[k] = own->depth[k];
+        if (o && c->tag[k] && o[k].fine) { by[0] = o[k].by[0]; by[1] = o[k].by[1]; e->depth[k] *= o[k].far; }
+        for (int j = 0; j < 2; ++j) {
+            const int64_t at = (int64_t)own->at[k][j] + by[j];
+            e->at[k][j] = at < -SX_FAR_OUT ? -SX_FAR_OUT : at > SX_FAR_OUT ? SX_FAR_OUT : (int32_t)at;
+        }
+        moved |= by[0] | by[1];
+    }
+    return moved;
+}
+
+/* c with these words, to the GPU. exact, moved: what sx_exact_corners gave. addr: its own place in the list, when it is to be treated as the first time */
+static void sx_send(const PsxMotionCommand *c, const uint32_t *w, const PsxMotionExact *exact, int moved, uint32_t addr) {
+    if (exact && exact->known && (moved || sx_again || addr == 0xFFFFFFFFu)) psx_motion_draw_exact(w, c->words, addr, c->at, c->corners, exact);
+    else psx_motion_draw(w, c->words, addr);
 }
 
 /* #define SX_SPY 1 */
@@ -1218,6 +1303,40 @@ static int sx_thin(const sx_point *o, int which, uint32_t corners) {
     return 1;
 }
 
+/* Does one that its own picture shows face away in the extra one? With exact places that is known even of one seen from the edge. older: whose
+ * command c it is. thin: with exact places, the halves of it that are not to be drawn although the rest is */
+static int64_t sx_double_area(const sx_point *a, const sx_point *b, const sx_point *c, int there) {
+    int64_t p[3][2];
+    for (int k = 0; k < 2; ++k) { p[0][k] = a->from[k]; p[1][k] = b->from[k]; p[2][k] = c->from[k]; }
+    if (there) for (int k = 0; k < 2; ++k) { p[0][k] += a->by[k]; p[1][k] += b->by[k]; p[2][k] += c->by[k]; }
+    return (p[1][0] - p[0][0]) * (p[2][1] - p[0][1]) - (p[1][1] - p[0][1]) * (p[2][0] - p[0][0]);
+}
+
+static int sx_turned_away(int older, const PsxMotionCommand *c, const sx_point *o, uint16_t *thin) {
+    static const uint8_t half[2][3] = { { 0, 1, 2 }, { 2, 1, 3 } };
+    const PsxMotionPicture *p = older ? sx_p0 : sx_p1;
+    int all = sx_fine;
+    uint32_t away = 0;
+    if (thin) *thin = 0;
+    for (uint32_t k = 0; k < c->corners; ++k) all &= o[k].fine;
+    if (!all) return sx_faces(o, 0, c->corners) * sx_faces(o, 2, c->corners) < 0 && !sx_thin(o, 2, c->corners);
+    for (uint32_t t = 0; t + 3u <= c->corners; ++t) {
+        const sx_point *a = &o[half[t][0]], *b = &o[half[t][1]], *d = &o[half[t][2]];
+        if (sx_double_area(a, b, d, 0) < 0 && !(p->exact[c - p->command].left_out >> t & 1u)) continue;       /* its own picture shows it from behind too */
+        const double area = (double)sx_double_area(a, b, d, 1) / 4294967296.0;
+        if (area >= 0.0) continue;
+        away |= 1u << t;
+        double side = 0.0;                              /* the longest, squared: is it thinner than a pixel? */
+        const sx_point *v[4] = { a, b, d, a };
+        for (int k = 0; k < 3; ++k) {
+            const double x = (double)v[k]->at[2][0] - v[k + 1]->at[2][0], y = (double)v[k]->at[2][1] - v[k + 1]->at[2][1];
+            if (x * x + y * y > side) side = x * x + y * y;
+        }
+        if (thin && area * area < side) *thin |= (uint16_t)(1u << t);
+    }
+    return away == (c->corners == 4u ? 3u : 1u);
+}
+
 /* The GPU leaves out a polygon more than 1023 wide or 511 high */
 static int sx_too_big(const PsxMotionCommand *c, const uint32_t *w) {
     int32_t l = 9999, r = -9999, t = 9999, b = -9999;
@@ -1323,7 +1442,7 @@ static void sx_cover(float *g, uint16_t *run, uint32_t b, const sx_area *a, cons
         const float e1 = (((float)i - x[0]) * (y[2] - y[0]) - (x[2] - x[0]) * ((float)j - y[0])) / all;
         const float e2 = ((x[1] - x[0]) * ((float)j - y[0]) - ((float)i - x[0]) * (y[1] - y[0])) / all;
         if (e1 < 0.0f || e2 < 0.0f || e1 + e2 > 1.0f) continue;
-        g[j * SX_ACROSS + i] = 1.0f / (n0 + (n1 - n0) * e1 + (n2 - n0) * e2);
+        g[j * SX_ACROSS + i] = 1.0f / (n0 * (1.0f - e1 - e2) + n1 * e1 + n2 * e2);
         if (run) run[j * SX_ACROSS + i] = (uint16_t)b;
     }
 }
@@ -1493,9 +1612,104 @@ static void sx_draw_cut(int older, const PsxMotionCommand *c, const uint32_t *mo
     }
 }
 
+/* The same with exact corners: nothing is rounded, so the pieces meet as the whole ones do. A texture is cut by depth, the way the wobble
+ * fix lays it on. near_too: some of it is behind the camera */
+typedef struct { double x, y, q; float p[3], c[5]; int own; } sx_piece;     /* on screen, 1 / depth; in front of the camera; c: r g b, u v */
+
+static int sx_cut_fine(const sx_piece *in, int n, const double *side, sx_piece *out) {
+    int m = 0;
+    for (int i = 0; i < n; ++i) {
+        const sx_piece *a = &in[i], *b = &in[(i + 1) % n];
+        const double da = side[0] * a->x + side[1] * a->y + side[2], db = side[0] * b->x + side[1] * b->y + side[2];
+        if (da >= 0.0) out[m++] = *a;
+        if ((da >= 0.0) == (db >= 0.0)) continue;
+        const double t = da / (da - db), q = a->q + (b->q - a->q) * t;
+        sx_piece *o = &out[m++];
+        o->x = a->x + (b->x - a->x) * t;
+        o->y = a->y + (b->y - a->y) * t;
+        o->q = q;
+        o->own = 0;
+        for (int k = 0; k < 5; ++k)
+            o->c[k] = (float)(k < 3 || !(q > 0.0) ? a->c[k] + (b->c[k] - a->c[k]) * t : (a->c[k] * a->q * (1.0 - t) + b->c[k] * b->q * t) / q);
+    }
+    return m;
+}
+
+static void sx_draw_cut_fine(int older, const PsxMotionCommand *c, const uint32_t *moved, const PsxMotionExact *e, const sx_point *o, const sx_area *a, int near_too) {
+    const PsxMotionPicture *p = older ? sx_p0 : sx_p1;
+    const int sky = sx_is_sky(older, p->vertex[sx_own(p, c->tag[0])].batch);
+    const uint32_t op = c->w[0] >> 24, gouraud = (op >> 4) & 1u, textured = (op >> 2) & 1u, step = 1u + gouraud + textured;
+    const double side[4][3] = { { 1.0, 0.0, a->ox - a->l + a->side + 8 }, { -1.0, 0.0, a->r - a->ox + a->side + 8 }, { 0.0, 1.0, a->oy - a->t + 8 }, { 0.0, -1.0, a->b - a->oy + 8 } };
+    static const uint8_t at3[3][4] = { { 1, 2, 3 }, { 1, 3, 5 }, { 1, 4, 7 } };
+    sx_piece all[4], v[2][12];
+    int deep = 1;
+    for (uint32_t k = 0; k < c->corners; ++k) {
+        const uint32_t rgb = c->w[gouraud ? k * step : 0u], uv = textured ? c->w[c->at[k] + 1u] : 0u, at = moved[c->at[k]];
+        const int known = e->known >> k & 1u;
+        memcpy(all[k].p, o[k].p, sizeof all[k].p);
+        all[k].x = known ? e->at[k][0] / 65536.0 : (double)(int16_t)(at & 0xFFFFu);
+        all[k].y = known ? e->at[k][1] / 65536.0 : (double)(int16_t)(at >> 16);
+        all[k].q = o[k].p[2] > 0.0f ? 1.0 / (double)o[k].p[2] : 0.0;
+        deep &= all[k].q > 0.0;
+        all[k].own = (int)k + 1;
+        for (int j = 0; j < 3; ++j) all[k].c[j] = (float)((rgb >> (8 * j)) & 0xFFu);
+        all[k].c[3] = (float)(uv & 0xFFu);
+        all[k].c[4] = (float)((uv >> 8) & 0xFFu);
+    }
+    if (!near_too && !deep) for (uint32_t k = 0; k < c->corners; ++k) all[k].q = 0.0;
+    for (uint32_t t = 0; t + 3u <= c->corners; ++t) {
+        int n = 3;
+        v[0][0] = all[t]; v[0][1] = all[t ? 3 : 1]; v[0][2] = all[2];
+        if (near_too) {
+            int m = 0;
+            for (int i = 0; i < n; ++i) {               /* at SX_NEAR, in front of the camera */
+                const sx_piece *f = &v[0][i], *g = &v[0][(i + 1) % n];
+                const float df = f->p[2] - SX_NEAR, dg = g->p[2] - SX_NEAR;
+                if (df >= 0.0f) v[1][m++] = *f;
+                if ((df >= 0.0f) == (dg >= 0.0f)) continue;
+                const float u = df / (df - dg);
+                sx_piece *h = &v[1][m++];
+                for (int k = 0; k < 3; ++k) h->p[k] = f->p[k] + (g->p[k] - f->p[k]) * u;
+                for (int k = 0; k < 5; ++k) h->c[k] = f->c[k] + (g->c[k] - f->c[k]) * u;
+                h->own = 0;
+            }
+            n = m;
+            for (int k = 0; k < n; ++k) {
+                sx_piece *h = &v[0][k];
+                *h = v[1][k];
+                if (!(h->p[2] > 0.0f && h->p[2] < 1e9f)) { n = 0; break; }
+                h->q = 1.0 / (double)h->p[2];
+                if (h->own && h->p[2] * 2.0f > (float)o[0].b->h) continue;       /* a corner the GTE can still place: where the pieces beside it have it */
+                h->x = (double)o[0].b->ofx / 65536.0 + (double)h->p[0] * (double)o[0].b->h * h->q;
+                h->y = (double)o[0].b->ofy / 65536.0 + (double)h->p[1] * (double)o[0].b->h * h->q;
+            }
+        }
+        for (int k = 0; k < 4 && n; ++k) n = sx_cut_fine(v[k & 1], n, side[k], v[(k + 1) & 1]);
+        for (int i = 2; i < n; ++i) {
+            const sx_piece *f[3] = { &v[0][0], &v[0][i - 1], &v[0][i] };
+            uint32_t w[12], m = 0;
+            PsxMotionExact x = { .known = 7u };
+            float on[3][2];
+            for (uint32_t k = 0; k < 3u; ++k) {
+                uint32_t d[5];
+                for (int j = 0; j < 5; ++j) { const float q = f[k]->c[j] + 0.5f; d[j] = q > 0.0f ? q < 255.0f ? (uint32_t)q : 255u : 0u; }
+                if (!k) w[m++] = ((op & ~8u) << 24) | (gouraud ? d[0] | d[1] << 8 | d[2] << 16 : c->w[0] & 0xFFFFFFu);
+                else if (gouraud) w[m++] = d[0] | d[1] << 8 | d[2] << 16;
+                x.at[k][0] = sx_fixed(f[k]->x); x.at[k][1] = sx_fixed(f[k]->y);
+                x.depth[k] = f[k]->q > 0.0 ? (float)(1.0 / f[k]->q) : 0.0f;
+                on[k][0] = (float)f[k]->x; on[k][1] = (float)f[k]->y;
+                w[m++] = sx_word(sx_clamp(x.at[k][0] >> 16), sx_clamp(x.at[k][1] >> 16));
+                if (textured) w[m++] = d[3] | d[4] << 8 | (k < 2u ? c->w[c->at[k] + 1u] & 0xFFFF0000u : 0u);
+            }
+            if (near_too && !(op & 2u)) sx_cover(sx_deep[2], NULL, 0u, a, on[0], on[1], on[2], sky ? SX_FAR : x.depth[0], sky ? SX_FAR : x.depth[1], sky ? SX_FAR : x.depth[2]);
+            psx_motion_draw_exact(w, (int)m, 0xFFFFFFFFu, at3[gouraud + textured], 3u, &x);
+        }
+    }
+}
+
 /* One that the camera passes on the way: what is left of it in front, if anything */
-static void sx_draw_near(int older, const PsxMotionCommand *c, const uint32_t *moved, const sx_point *o, const sx_area *a, int there) {
-    if (there) sx_draw_cut(older, c, moved, o, a);
+static void sx_draw_near(int older, const PsxMotionCommand *c, const uint32_t *moved, const PsxMotionExact *exact, const sx_point *o, const sx_area *a, int there) {
+    if (there && exact) sx_draw_cut_fine(older, c, moved, exact, o, a, 1); else if (there) sx_draw_cut(older, c, moved, o, a);
     ++sx_behind;
 }
 
@@ -1506,7 +1720,7 @@ static int sx_paint(const PsxMotionCommand *c, uint32_t *w, uint32_t bgr);
  * exactly in the middle of a large one's edge. On whole pixels it may lie beside that line, and a dark slit opens. The game
  * closes it with a sliver in the pictures that have one; the extra picture rounds its own way, so it has slits of its own ---- */
 #define SX_MARKS 16384u
-typedef struct { int32_t w[3]; uint32_t was, is, picture; } sx_mark;        /* a corner of the scenery: in the world (1/256), its words in the newer and in the extra picture */
+typedef struct { int32_t w[3]; uint32_t was, is, picture; int32_t at[2]; } sx_mark;     /* a corner of the scenery: in the world (1/256), its words in the newer and in the extra picture, there exactly */
 static sx_mark sx_marks[SX_MARKS];                                          /* by their place in the world */
 static uint32_t sx_marked;
 
@@ -1532,7 +1746,8 @@ static uint32_t sx_mark_key(const int32_t *w) {
     return (h ^ (h >> 16)) & (SX_MARKS - 1u);
 }
 
-static void sx_mark_corner(const int32_t *w, uint32_t was, uint32_t is) {
+static const int32_t sx_nowhere[2] = { PSX_MOTION_NOWHERE, PSX_MOTION_NOWHERE };
+static void sx_mark_corner(const int32_t *w, uint32_t was, uint32_t is, const int32_t *at) {
     uint32_t h = sx_mark_key(w);
     for (; sx_marks[h].picture == sx_p1->serial; h = (h + 1u) & (SX_MARKS - 1u))
         if (memcmp(sx_marks[h].w, w, sizeof sx_marks[h].w) == 0 && sx_marks[h].is == is && sx_marks[h].was == was) return;
@@ -1541,6 +1756,7 @@ static void sx_mark_corner(const int32_t *w, uint32_t was, uint32_t is) {
     memcpy(sx_marks[h].w, w, sizeof sx_marks[h].w);
     sx_marks[h].was = was;
     sx_marks[h].is = is;
+    sx_marks[h].at[0] = at[0]; sx_marks[h].at[1] = at[1];
     sx_marks[h].picture = sx_p1->serial;
 }
 
@@ -1554,19 +1770,22 @@ static void sx_mark_corners(void) {
         for (uint32_t k = 0; k < c->corners; ++k) {
             const uint32_t tag = c->tag[k], v = tag - 1u, was = c->w[c->at[k]];
             uint32_t is = was;
+            int32_t at[2] = { PSX_MOTION_NOWHERE, PSX_MOTION_NOWHERE };
             if (!tag) continue;
             if (!(tag & ~PSX_MOTION_NUMBER)) {                              /* most: a vertex as it is, once is enough */
                 if ((sx_mid[v].done & 2u) || !sx_place(0, tag, w, 0)) continue;
                 const sx_spot *s = sx_vertex(v);
                 is = sx_word(sx_clamp(s->x), sx_clamp(s->y));
+                at[0] = s->e[0]; at[1] = s->e[1];
                 sx_mid[v].done |= 2u;
             } else {
                 sx_point o;
                 if (!sx_place(0, tag, w, 0)) continue;
                 sx_corner(0, tag, &o, 0);
                 sx_put(&is, &o);
+                if (o.fine) { at[0] = o.from[0] + o.by[0]; at[1] = o.from[1] + o.by[1]; }
             }
-            sx_mark_corner(w, was, is);
+            sx_mark_corner(w, was, is, at);
         }
     }
 }
@@ -1637,7 +1856,7 @@ static void sx_close_slits(int older, const PsxMotionCommand *c, const uint32_t 
     static const uint8_t edge[2][4][3] = { { { 0, 1, 2 }, { 1, 2, 0 }, { 2, 0, 1 } }, { { 0, 1, 2 }, { 1, 3, 2 }, { 3, 2, 1 }, { 2, 0, 1 } } };   /* two ends, a corner inside */
     const uint32_t op = c->w[0] >> 24, step = 1u + ((op >> 4) & 1u) + ((op >> 2) & 1u);
     sx_end e[4];
-    if ((op >> 5) != 1u || (op & 2u)) return;                               /* see-through: twice would show */
+    if (sx_fine || (op >> 5) != 1u || (op & 2u)) return;                    /* exact corners leave none; see-through: twice would show */
     for (uint32_t k = 0; k < c->corners; ++k) {
         if (!sx_place(older, c->tag[k], e[k].w, 0)) return;
         e[k].was = was[k];
@@ -1661,7 +1880,7 @@ static int sx_older_shows(const PsxMotionCommand *c) {
     if (!i) return 0;
     c = &sx_p0->command[i - 1u];
     for (uint32_t k = 0; k < c->corners; ++k) { sx_corner(1, c->tag[k], &o[k], 0); behind |= o[k].behind; }
-    return behind ? !sx_passed(o, c->corners) : sx_faces(o, 0, c->corners) * sx_faces(o, 2, c->corners) >= 0;
+    return behind ? !sx_passed(o, c->corners) : o[0].fine ? !sx_turned_away(1, c, o, NULL) : sx_faces(o, 0, c->corners) * sx_faces(o, 2, c->corners) >= 0;
 }
 
 /* ---- flat things: text, panels, counters, dots on a map, the light that runs over the title's menu, fades. They have no vertex, so each
@@ -2081,8 +2300,9 @@ static void sx_spy_grown(int older, const PsxMotionCommand *c, const uint32_t *w
 static void sx_move(const PsxMotionCommand *c, const sx_area *a) {
     uint32_t w[12], plain = 0;
     int32_t sum_x = 0, sum_y = 0, known = 0;
-    int behind = 0;
+    int behind = 0, moved = 0;
     sx_point o[4];
+    PsxMotionExact fine, *exact = NULL;
     memcpy(w, c->w, 4u * c->words);
     for (uint32_t k = 0; k < c->corners; ++k) {
         if (!c->tag[k]) { plain |= 1u << k; ++sx_plain; continue; }
@@ -2102,17 +2322,21 @@ static void sx_move(const PsxMotionCommand *c, const sx_area *a) {
         if (plain & (1u << k)) w[c->at[k]] = sx_word(sx_clamp((int16_t)(w[c->at[k]] & 0xFFFFu) + sum_x / known),
                                                      sx_clamp((int16_t)(w[c->at[k]] >> 16) + sum_y / known));
     if (known && !plain && sx_twin[c - sx_p1->command]) sx_light_between(w, c, &sx_p0->command[sx_twin[c - sx_p1->command] - 1u]);
+    if (sx_fine && c->corners) { exact = &fine; moved = sx_exact_corners(0, c, w, o, exact); }
     if (behind && c->corners >= 3u && !plain && !sx_show) {                 /* what is left of it in front of the camera */
         const int passed = sx_passed(o, c->corners) && !sx_older_shows(c);
         sx_spy(passed ? "near, passed" : "near", (uint32_t)(c - sx_p1->command), w, c);
-        sx_draw_near(0, c, w, o, a, !passed);
+        sx_draw_near(0, c, w, exact, o, a, !passed);
         return;
     }
-    if (c->corners >= 3u && !plain && sx_faces(o, 0, c->corners) * sx_faces(o, 2, c->corners) < 0 && !sx_thin(o, 2, c->corners) && !sx_older_shows(c)) {
+    uint16_t thin = 0;
+    const int away = c->corners >= 3u && !plain && sx_turned_away(0, c, o, &thin);
+    if (away && !sx_older_shows(c)) {
         sx_spy("turned", (uint32_t)(c - sx_p1->command), w, c);             /* still facing away */
         ++sx_turned;
         return;
     }
+    if (exact) exact->left_out = away ? 0u : thin;
     sx_spy("newer", (uint32_t)(c - sx_p1->command), w, c);
     if (sx_show && (c->w[0] >> 29) == 1u) { psx_motion_draw(w, sx_paint(c, w, sx_class(c)), 0xFFFFFFFFu); return; }
     if (c->corners >= 3u && !plain) {
@@ -2122,8 +2346,12 @@ static void sx_move(const PsxMotionCommand *c, const sx_area *a) {
         for (uint32_t k = 0; k < c->corners; ++k) { was[k] = c->w[c->at[k]]; is[k] = w[c->at[k]]; }
         sx_close_slits(0, c, was, is, a);
     }
-    if (c->corners >= 3u && sx_too_big(c, w) && !sx_too_big(c, c->w)) { sx_draw_cut(0, c, w, NULL, a); ++sx_cuts; return; }
-    psx_motion_draw(w, c->words, known && memcmp(w, c->w, 4u * c->words) ? 0xFFFFFFFFu : c->addr);
+    if (c->corners >= 3u && sx_too_big(c, w) && !sx_too_big(c, c->w)) {
+        if (exact && !plain) sx_draw_cut_fine(0, c, w, exact, o, a, 0); else sx_draw_cut(0, c, w, NULL, a);
+        ++sx_cuts;
+        return;
+    }
+    sx_send(c, w, exact, moved, known && (moved || memcmp(w, c->w, 4u * c->words)) ? 0xFFFFFFFFu : c->addr);
 }
 
 /* ---- the edges: what the newer picture left out because the camera has turned away from it ---- */
@@ -2337,8 +2565,9 @@ static void sx_find_extras(const sx_area *a) {
             sx_corner(1, c->tag[k], &o[k], 0);
             if ((same[k] = sx_same_corner(c->tag[k], &o[k])) != NULL) for (int j = 1; j < 3; ++j) {     /* it fits the pieces that are there */
                 const uint32_t at = j == 1 ? same[k]->was : same[k]->is;
-                o[k].at[j][0] = (float)(int16_t)(at & 0xFFFFu);
-                o[k].at[j][1] = (float)(int16_t)(at >> 16);
+                const int exact = j == 2 && sx_fine && same[k]->at[0] != PSX_MOTION_NOWHERE;
+                o[k].at[j][0] = exact ? (float)same[k]->at[0] / 65536.0f : (float)(int16_t)(at & 0xFFFFu);
+                o[k].at[j][1] = exact ? (float)same[k]->at[1] / 65536.0f : (float)(int16_t)(at >> 16);
             }
             out1 &= sx_outside(a, o[k].at[1]);
             outm &= sx_outside(a, o[k].at[2]);
@@ -2351,16 +2580,29 @@ static void sx_find_extras(const sx_area *a) {
         if (!out1 && !past && face * sx_faces(o, 1, c->corners) >= 0) { sx_spy_old("in view", i, c); continue; }     /* all of it is in view: it left for a reason
                                                                                       * of the game's own. Past the edge it may be
                                                                                       * there split up, without the pieces outside */
-        if (behind ? sx_passed(o, c->corners) : face * sx_faces(o, 2, c->corners) < 0 && !sx_thin(o, 2, c->corners)) { sx_spy_old("turned", i, c); continue; }
+        uint16_t thin = 0;
+        if (behind ? sx_passed(o, c->corners) : sx_turned_away(1, c, o, &thin)) { sx_spy_old("turned", i, c); continue; }
         sx_spy_old("taken", i, c);
         for (uint32_t k = 0; k < c->corners; ++k) {
             sx_extra[sx_extras].sxy[k] = c->w[c->at[k]];
             if (same[k]) sx_extra[sx_extras].sxy[k] = same[k]->is; else sx_put(&sx_extra[sx_extras].sxy[k], &o[k]);
             sx_extra[sx_extras].was[k] = sx_word(sx_clamp(sx_int(o[k].at[1][0])), sx_clamp(sx_int(o[k].at[1][1])));
         }
+        PsxMotionExact *exact = &sx_extra_exact[sx_extras];
+        exact->known = exact->left_out = 0;
+        if (sx_fine) {
+            uint32_t v[12];
+            memcpy(v, c->w, 4u * c->words);
+            for (uint32_t k = 0; k < c->corners; ++k) v[c->at[k]] = sx_extra[sx_extras].sxy[k];
+            (void)sx_exact_corners(1, c, v, o, exact);
+            exact->left_out = thin;
+            for (uint32_t k = 0; k < c->corners; ++k)                       /* bit for bit where the pieces beside it are */
+                if (same[k] && (exact->known >> k & 1u) && same[k]->at[0] != PSX_MOTION_NOWHERE) { exact->at[k][0] = same[k]->at[0]; exact->at[k][1] = same[k]->at[1]; }
+        }
         for (uint32_t k = 0; k < c->corners; ++k) {
             int32_t w[3];
-            if (!same[k] && sx_place(1, c->tag[k], w, 0)) sx_mark_corner(w, sx_extra[sx_extras].was[k], sx_extra[sx_extras].sxy[k]);
+            if (!same[k] && sx_place(1, c->tag[k], w, 0))
+                sx_mark_corner(w, sx_extra[sx_extras].was[k], sx_extra[sx_extras].sxy[k], exact->known >> k & 1u ? exact->at[k] : sx_nowhere);
         }
         sx_extra[sx_extras].command = i;
         sx_extra[sx_extras].behind = behind;
@@ -2642,6 +2884,12 @@ static void sx_draw_all(const sx_area *a1, int32_t dx, int32_t dy, const uint8_t
     for (int i = 0; i < SX_ACROSS * SX_DOWN; ++i) sx_deep[2][i] = SX_NONE;
     memset(sx_edge[2], 0, sizeof sx_edge[2]);
     uint32_t v[12];
+    if (sx_fine) for (uint32_t i = 0; i < sx_p1->thins; ++i) {               /* where its neighbours will be, so that they close it */
+        int32_t at[3][2];
+        int known = 1;
+        for (int k = 0; k < 3; ++k) { const sx_spot *s = sx_vertex(sx_p1->thin[i][k] - 1u); at[k][0] = s->e[0]; at[k][1] = s->e[1]; known &= s->e[0] != PSX_MOTION_NOWHERE && s->p[2] > 0.0f; }
+        if (known) psx_motion_thin_face((const int32_t (*)[2])at);
+    }
     for (uint32_t i = 0; i <= sx_p1->commands; ++i) {
         for (uint32_t n = sx_extras ? sx_first[i] : 0u; n; n = sx_extra[n - 1u].next) {
             const uint32_t e = n - 1u;
@@ -2654,12 +2902,16 @@ static void sx_draw_all(const sx_area *a1, int32_t dx, int32_t dy, const uint8_t
             now = 0u;
             sx_point o[4];
             for (uint32_t k = 0; k < c->corners; ++k) sx_corner(1, c->tag[k], &o[k], 0);
-            if (!sx_show && sx_extra[e].behind) { sx_draw_near(1, c, v, o, a1, 1); continue; }
+            const PsxMotionExact *exact = sx_fine ? &sx_extra_exact[e] : NULL;
+            if (!sx_show && sx_extra[e].behind) { sx_draw_near(1, c, v, exact, o, a1, 1); continue; }
             sx_spy_grown(1, c, v, o, a1);
             sx_cover_extra(1, c, v, o, a1);
             if (!sx_show) sx_close_slits(1, c, sx_extra[e].was, sx_extra[e].sxy, a1);
-            if (!sx_show && sx_too_big(c, v)) { sx_draw_cut(1, c, v, NULL, a1); continue; }
-            psx_motion_draw(v, sx_show ? sx_paint(c, v, 0x00FFFFu) : c->words, 0xFFFFFFFFu);
+            if (!sx_show && sx_too_big(c, v)) {
+                if (exact) sx_draw_cut_fine(1, c, v, exact, o, a1, 0); else sx_draw_cut(1, c, v, NULL, a1);
+                continue;
+            }
+            if (sx_show) psx_motion_draw(v, sx_paint(c, v, 0x00FFFFu), 0xFFFFFFFFu); else sx_send(c, v, exact, 1, 0xFFFFFFFFu);
         }
         if (i == sx_p1->commands) break;
         const PsxMotionCommand *c = &sx_p1->command[i];
@@ -2724,6 +2976,7 @@ static int sx_make(int x, int y, int w, int h) {
     if (a0.r - a1.r != dx || a0.b - a1.b != dy || a0.ox - a1.ox != dx || a0.oy - a1.oy != dy) return SX_NO_AREA;
     if (x < a0.l || y < a0.t || x > a0.r || y > a0.b) return SX_NO_AREA;   /* what is on screen is not the older picture */
     memset(sx_mid, 0, sx_p1->vertices * sizeof *sx_mid);
+    sx_fine = sx_p0->exact != NULL && sx_p1->exact != NULL;
 #ifdef SX_SPY
     const int seen = getenv("TP_SIXTY_HOLES") && sx_whole(x, y, w, h, sx_px[0]) && sx_whole(x - dx, y - dy, w, h, sx_px[1]);
 #endif
@@ -2767,18 +3020,24 @@ static int sx_make(int x, int y, int w, int h) {
     const int full = seen ? sx_whole(x, y, w, h, sx_px[2]) : 0;
     if (full) sx_hole(full, h, &a1);
 #endif
+    tp_widescreen_map_sides();
     if (sx_test >= 0) sx_compare(x, y, x - (sx_test ? dx : 0), y - (sx_test ? dy : 0), w, h);
     return SX_DRAWN;
 }
 
 /* The game must never run slower for this. When pictures come late while it draws (a high resolution on a slow
- * graphics card), it rests for 10 seconds, then tries again; each time it was still too slow it rests twice as long. */
+ * graphics card), it rests for 10 seconds, then tries again; each time it was still too slow it rests twice as long.
+ * Only time it draws in counts: a loading screen or the start of the game can be slow without it. And one slow stretch
+ * of 2 seconds alone doesn't count: a level or the title that just came up has a few late pictures without any fault of
+ * this. Two in a row do, and after a rest the first one. */
 static int sx_too_slow(void) {
     static double last, sum;
     static uint32_t seen, late, rest, next_rest = 600u;
+    static int warned;
     const double now = (double)tp_time_now() * 1000.0 / (double)tp_time_freq(), ms = now - last;
     last = now;
     if (rest) { --rest; return 1; }
+    if (sx_since_drawn > 3u) return 0;                  /* at 30 pictures a second it draws at every other one */
     if (ms > 250.0) return 0;                           /* a load, a pause, the window being moved */
     ++seen;
     if (ms > 25.0) ++late; else sum += ms;
@@ -2787,7 +3046,8 @@ static int sx_too_slow(void) {
     const uint32_t missed = late;
     seen = late = 0u;
     sum = 0.0;
-    if (!slow) { next_rest = 600u; return 0; }
+    if (!slow) { next_rest = 600u; warned = 0; return 0; }
+    if (!warned) { warned = 1; return 0; }
     rest = next_rest;
     if (next_rest < 9600u) next_rest *= 2u;
     tp_log(TPL_SIXTY, "too slow for extra pictures here (%u of 120 late): resting for %u seconds", missed, rest / 60u);
@@ -2802,6 +3062,7 @@ static int sx_present(int x, int y, int w, int h) {
     const int why = sx_quiet ? SX_FIRST : slow ? SX_SLOW : sx_make(x, y, w, h);
     const double ms = ((double)tp_time_now() - t0) * 1000.0 / (double)tp_time_freq();
     ++sx_n[why];
+    sx_since_drawn = why == SX_DRAWN ? 0u : sx_since_drawn + 1u;
     if (why == SX_DRAWN) {
         sx_ms += ms;
         if (ms > sx_ms_max) sx_ms_max = ms;
@@ -2881,12 +3142,12 @@ void tp_sixty_ramlog(void) {
     if (whole) { fwrite(&r[1], 4, 1, whole); fwrite(g_psx_ram + block, 1, 0x10000u, whole); fflush(whole); }
 }
 
-/* draw_step's end (TP_HOOK_FRAME): all of the picture is projected, the game's logic comes next */
+/* The next frame's logic begins (TP_HOOK_LOGIC): all of the picture is projected */
 void tp_sixty_projected(struct CPUState *cpu, uint32_t address) {
     static int never = -1;                               /* TP_SIXTY_NOREST: research, follow it all the time */
     (void)cpu; (void)address;
     if (never < 0) never = getenv("TP_SIXTY_NOREST") != NULL;
-    if (!never) psx_motion_rest();
+    if (!never && sx_on) psx_motion_rest();
 }
 
 void tp_sixty_activate(void) {
@@ -2909,10 +3170,11 @@ void tp_sixty_activate(void) {
     sx_near1 = (uint8_t *)malloc(SX_MAX_VERTEX);
     sx_mid = (sx_spot *)malloc(SX_MAX_VERTEX * sizeof *sx_mid);
     sx_extra = malloc(SX_MAX_EXTRA * sizeof *sx_extra);
+    sx_extra_exact = (PsxMotionExact *)malloc(SX_MAX_EXTRA * sizeof *sx_extra_exact);
     sx_twin = (uint32_t *)malloc(SX_MAX_COMMAND * sizeof *sx_twin);
     sx_first = (uint32_t *)malloc((SX_MAX_COMMAND + 1u) * sizeof *sx_first);
     sx_layers = (sx_layer *)malloc(SX_MAX_COMMAND * sizeof *sx_layers);
-    if (!sx_kind || !sx_used || !sx_scale0 || !sx_scale1 || !sx_unit0 || !sx_unit1 || !sx_pair || !sx_back || !sx_mate1 || !sx_mate0 || !sx_spun || !sx_lone || !sx_layers || !sx_flat || !sx_slide || !sx_near0 || !sx_near1 || !sx_mid || !sx_extra || !sx_twin || !sx_first || !psx_motion_set_enabled(1)) {
+    if (!sx_kind || !sx_used || !sx_scale0 || !sx_scale1 || !sx_unit0 || !sx_unit1 || !sx_pair || !sx_back || !sx_mate1 || !sx_mate0 || !sx_spun || !sx_lone || !sx_layers || !sx_flat || !sx_slide || !sx_extra_exact || !sx_near0 || !sx_near1 || !sx_mid || !sx_extra || !sx_twin || !sx_first || !psx_motion_set_enabled(1)) {
         tp_log(TPL_SIXTY, "no memory: stays off");
         return;
     }
@@ -2920,6 +3182,7 @@ void tp_sixty_activate(void) {
     const char *e = getenv("TP_SIXTY_TEST");            /* research: 1 draws the next picture again, 0 the shown one */
     if (e && (*e == '0' || *e == '1')) { sx_test = *e - '0'; sx_at = (float)sx_test; }
     sx_show = getenv("TP_SIXTY_SHOW") != NULL;
+    sx_again = getenv("TP_SIXTY_FINE") != NULL;
     sx_quiet = getenv("TP_SIXTY_QUIET") != NULL;        /* research: record, draw nothing */
     if ((e = getenv("TP_SIXTY_DUMP")) != NULL && *e) sx_dump = fopen(e, "wb");
     psx_motion_set_callbacks(sx_flip, sx_present);

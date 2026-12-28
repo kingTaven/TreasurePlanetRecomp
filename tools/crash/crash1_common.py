@@ -1,7 +1,11 @@
 # crash1_common.py - shared readers for Crash Bandicoot (SCUS-94900):
-# CUE/BIN + ISO 9660, NSF pages/entries, page decompression.
+# disc images + ISO 9660, NSF pages/entries, page decompression.
 # Formats from the c1 decompilation: src/ns.h, src/ns.c.
-import os, re, struct
+import os, re, struct, sys
+
+# the setup's own readers of disc images (.chd, .pbp, .ccd, .mds, .m3u ...); last on the path, so that no name of ours is hidden
+SETUP_TOOLS = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), 'psxrecomp', 'tools')
+if SETUP_TOOLS not in sys.path: sys.path.append(SETUP_TOOLS)
 
 ALPHA = '0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_!'
 
@@ -12,21 +16,65 @@ def eid_name(e):
     for _ in range(5): s = ALPHA[e & 63] + s; e >>= 6
     return s
 
+class DiscError(Exception):
+    """what is wrong with a disc image, in words for the player"""
+
+def cue_track(cue):
+    """the first file a .cue names, beside it"""
+    text = open(cue, encoding='utf-8', errors='replace').read()
+    m = re.search(r'FILE\s+"([^"]+)"', text) or re.search(r'FILE\s+(\S+)', text)
+    if not m: raise DiscError(f'{os.path.basename(cue)} names no disc file.')
+    path = os.path.join(os.path.dirname(os.path.abspath(cue)), m.group(1))
+    if not os.path.exists(path): raise DiscError(f'{os.path.basename(cue)} names {m.group(1)}, which is not beside it.')
+    return path
+
+def data_of(raw):
+    """a whole sector's 2048 bytes of data: its mode byte picks the place (Mode 1: 16, Mode 2: 24)"""
+    return raw[16:16 + 2048] if raw[15] == 1 else raw[24:24 + 2048]
+
+def sectors_of(path):
+    """read(lba) -> the 2048 bytes of a sector's data, for any image the setup takes"""
+    if not os.path.isfile(path): raise DiscError(f'There is no file {path}')
+    import pathlib, disc_diagnose, psx_chd, psx_pbp
+    try: path = str(disc_diagnose.image_for(pathlib.Path(path)))                     # .m3u, .ccd, .mds: the image they name
+    except FileNotFoundError as e: raise DiscError(str(e)) from e
+    name = os.path.basename(path)
+    if path.lower().endswith('.cue'): path = cue_track(path)
+    packed = disc_diagnose.archive_kind(pathlib.Path(path))
+    if packed: raise DiscError(f'{name} is a {packed} file: unpack it first, then give the .cue (or .chd) in it.')
+    if psx_pbp.is_pbp(pathlib.Path(path)):
+        try: return psx_pbp.PbpDisc(pathlib.Path(path)).user_data
+        except psx_pbp.PbpError as e: raise DiscError(str(e)) from e
+    if path.lower().endswith('.chd'):
+        lib = psx_chd.find_libchdr(None, pathlib.Path(SETUP_TOOLS).parent)
+        if lib is None: raise DiscError(psx_chd.unsupported_message(pathlib.Path(path)))
+        try: chd = psx_chd.ChdDisc(pathlib.Path(path), psx_chd.LibChdr(lib))
+        except psx_chd.ChdError as e: raise DiscError(str(e)) from e
+        size, first = psx_chd.CD_FRAME_SIZE, chd.tracks[0].chd_frame_start
+        def packed_sector(lba):
+            hunk, at = divmod(first + lba, chd.frames_per_hunk)
+            return data_of(chd._hunk(hunk)[at * size:at * size + 2352])
+        return packed_sector
+    stride = {'raw2352': 2352, 'raw2448': 2448, 'cooked2048': 2048}.get(disc_diagnose.sector_layout(pathlib.Path(path)))
+    if stride is None: raise DiscError(f'{name} is not a PlayStation disc image.')
+    f = open(path, 'rb')
+    def sector(lba):
+        f.seek(lba * stride)
+        return f.read(2048) if stride == 2048 else data_of(f.read(2352))
+    return sector
+
 class Disc:
-    def __init__(self, cue):
-        text = open(cue, encoding='latin1').read()
-        self.bin = os.path.join(os.path.dirname(os.path.abspath(cue)),
-                                re.search(r'FILE\s+"([^"]+)"', text).group(1))
-        self.f = open(self.bin, 'rb')
-        self.files = {}
+    def __init__(self, image):
+        self.image, self.sector, self.files = image, sectors_of(image), {}
         pvd = self.sector(16)
-        assert pvd[1:6] == b'CD001', 'not an ISO 9660 data track'
+        if pvd[1:6] != b'CD001': raise DiscError(f'{os.path.basename(image)} is not a PlayStation disc image.')
         self._walk(pvd[156:156 + 34], '/')
 
-    def sector(self, lba):                  # mode byte picks the data offset (Mode 1: 16, Mode 2: 24)
-        self.f.seek(lba * 2352)
-        raw = self.f.read(2352)
-        return raw[16:16 + 2048] if raw[15] == 1 else raw[24:24 + 2048]
+    def serial(self):
+        """what is printed on the disc, by the program it starts: SCUS-94900"""
+        text = self.read('/SYSTEM.CNF').decode('latin1') if '/SYSTEM.CNF' in self.files else ''
+        m = re.search(r'([A-Z]{4})[_-](\d{3})\.?(\d{2})', text.upper())
+        return f'{m.group(1)}-{m.group(2)}{m.group(3)}' if m else ''
 
     def read_extent(self, lba, size):
         out = bytearray()

@@ -365,12 +365,42 @@ static void rp_squeeze(char *s) {                   /* runs of spaces to one, en
     *o = '\0';
 }
 
-typedef struct { long long since; int newer; } rp_dumps;
+/* The freeze watch's dumps since `since`: "requested" was asked for, "slow_frames" is a game under five pictures a
+ * second for two seconds (a slow PC, or a busy one), the others stood still. */
+typedef struct { long long since; int froze, slow; } rp_dumps;
 static void rp_dump_seen(const char *name, void *ctx) {
     rp_dumps *d = (rp_dumps *)ctx;
-    char path[600];
+    char path[600], kind[40] = "";
     const size_t n = strlen(name);
-    if (n > 5u && strcmp(name + n - 5u, ".json") == 0 && rp_mtime(rp_path(name, path, sizeof path)) >= d->since) ++d->newer;
+    size_t len;
+    if (n <= 5u || strcmp(name + n - 5u, ".json") != 0 || rp_mtime(rp_path(name, path, sizeof path)) < d->since) return;
+    char *t = rp_read(path, &len, RP_FILE_CAP);
+    if (t) {
+        rp_json_str(t, "wedge_kind_name", kind, sizeof kind);
+        free(t);
+    }
+    if (strcmp(kind, "slow_frames") == 0) ++d->slow;
+    else if (strcmp(kind, "requested") != 0) ++d->froze;
+}
+
+/* How the run that started at `start` stood at its end: 2 frozen, 1 very slow, 0 neither. The framework writes its
+ * heartbeat file whenever a stall starts or ends, so the file's last "wedge_kind" says it: 1 no picture for two
+ * seconds, 2 stuck in its interrupts, 5 stuck in a loop, 3 under five pictures a second, 0 fine (again). A dump
+ * alone doesn't: one is left by a stall that passed, too (2026-12-27: three seconds to the first picture on a busy
+ * PC, then ended from outside, came out as "it froze"). It counts only without that file. */
+static int rp_froze(long long start) {
+    char path[600];
+    size_t n;
+    char *t;
+    if (rp_mtime(rp_path("psx_freeze_heartbeat.json", path, sizeof path)) >= start && (t = rp_read(path, &n, RP_FILE_CAP))) {
+        const int told = strstr(t, "\"wedge_kind\"") != NULL;
+        const long long kind = told ? rp_json_num(t, "wedge_kind") : rp_json_num(t, "automatic_freeze_dumps") > 0;
+        free(t);
+        return kind == 3 ? 1 : kind ? 2 : 0;           /* not told: written by 0.2.0 or older, by its count */
+    }
+    rp_dumps d = { start, 0, 0 };
+    tp_list_dir(rp_root, "psx_freeze_dump_", rp_dump_seen, &d);
+    return d.froze ? 2 : d.slow ? 1 : 0;
 }
 
 /* The framework's reason for a stop, in words (starting lower case): "seh" is a Windows exception, "signal_<n>"
@@ -409,18 +439,13 @@ static int rp_why(long long start, char *what, size_t cap) {
             rp_squeeze(reason);
             snprintf(what, cap, "the game stopped on an error: %s", reason);
             found = 1;
-        } else if (rp_json_num(t, "automatic_freeze_dumps") > 0) {
-            snprintf(what, cap, "the game stopped responding (it froze)");
-            found = 1;
         }
         free(t);
     }
-    if (!found) {
-        rp_dumps d = { start, 0 };
-        tp_list_dir(rp_root, "psx_freeze_dump_", rp_dump_seen, &d);
-        if (d.newer) { snprintf(what, cap, "the game stopped responding (it froze)"); found = 1; }
-    }
-    return found;
+    if (!found && (found = rp_froze(start)) != 0)
+        snprintf(what, cap, found == 2 ? "the game stopped responding (it froze)"
+                                       : "the game ran very slowly (under five pictures a second)");
+    return found != 0;
 }
 
 /* ---- the report ----------------------------------------------------------------------------- */
@@ -627,8 +652,8 @@ static int rp_ended_by_itself(void) {
 }
 
 /* A frozen game closed by a signal (Linux: Steam's Stop, Ctrl+C, kill; a console's close on Windows) runs the
- * normal exit, so the next start would see a clean end. Closed that way after the freeze watch dumped a
- * freeze this run, it is reported now, as a freeze. (Not "no frame for a while": the rewind filmstrip and
+ * normal exit, so the next start would see a clean end. Closed that way while it stood still by the freeze
+ * watch's own files (rp_froze), it is reported now, as a freeze. (Not "no frame for a while": the rewind filmstrip and
  * the frame pacer stop frames on purpose; the watch is told about those, a timer isn't.) */
 static int rp_closed_while_frozen(void) {
     char path[600], origin[64];
@@ -640,13 +665,7 @@ static int rp_closed_while_frozen(void) {
     const int by_signal = rp_json_str(t, "exit_origin", origin, sizeof origin) &&
                           (strncmp(origin, "signal_", 7) == 0 || strncmp(origin, "console_", 8) == 0);
     free(t);
-    if (!by_signal) return 0;
-    int dumped = 0;
-    if (rp_mtime(rp_path("psx_freeze_heartbeat.json", path, sizeof path)) >= rp_start && (t = rp_read(path, &n, RP_FILE_CAP))) {
-        dumped = rp_json_num(t, "automatic_freeze_dumps") > 0;
-        free(t);
-    }
-    return dumped;
+    return by_signal && rp_froze(rp_start) == 2;
 }
 
 static void rp_at_exit(void) {

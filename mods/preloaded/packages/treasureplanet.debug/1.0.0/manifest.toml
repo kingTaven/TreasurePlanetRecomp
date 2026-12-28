@@ -36,7 +36,7 @@ id = "treasureplanet.debug.debug-info"
 [[feature]]
 id = "smooth-motion"
 name = "60 FPS (Smooth Motion)"
-description = "Everything moves at 60 frames a second instead of 30: levels, races, scenes and menus. An extra picture is drawn between every two of the game's. The game itself runs exactly as before. Not for timed runs."
+description = "Everything moves at 60 frames a second instead of 30: levels, races, scenes and menus. An extra picture is drawn between every two of the game's. The game itself runs exactly as before. Works up to 16x Internal resolution. Not for timed runs."
 group = "60 FPS"
 default_enabled = false
 
@@ -269,7 +269,7 @@ id = "treasureplanet.debug.flycam"
 [[feature]]
 id = "characters"
 name = "Crash Bandicoot (F11)"
-description = "F11 swaps Jim for Crash Bandicoot, on foot and on the race vehicles; Triangle on the ground spins (it hits like the sword and the plasma shot). F7 reloads Crash's files after rebuilding them with tools/crash/build_crash.ps1."
+description = "F11 swaps Jim for Crash Bandicoot, on foot and on the race vehicles; Triangle on the ground spins (it hits like the sword and the plasma shot). Needs your own Crash Bandicoot disc: run Add-Crash-Bandicoot in the game's folder once."
 group = "Characters"
 default_enabled = false
 

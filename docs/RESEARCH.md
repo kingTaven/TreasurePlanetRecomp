@@ -127,8 +127,8 @@ At the end, the game's notice: "Level Soak has looped, press start to exit or ig
 continue" (Cheats.c line 433), in its notice screen.
 
 **The notice screen** (`0x8003BB74`, the error report). A box cleared in the severity's
-colour - **red** for errors, **green** for warnings, **blue** for notices - with "file line
-N" and the message centred in the game's font; warnings add "(press start to continue)".
+color - **red** for errors, **green** for warnings, **blue** for notices - with "file line
+N" and the message centered in the game's font; warnings add "(press start to continue)".
 It is not modal: each call draws it for four frames (with VSync, holding the game) and
 returns; the soak calls it each frame while it waits for Start. Without its usual font it
 falls back to Sony's debug font (FntOpen/FntPrint, `0x8009CCF4`/`0x8009D2CC`).
@@ -193,7 +193,7 @@ For Level Select. The pause menu is built each time the game pauses by `0x8006B5
 * **The engine** finds the selected item as `0x800C4DB0 + sel * 0x1C` (hard-wired, not
   through the page's pool pointer), so every page's items must be in this pool. A back or
   submenu item runs an 8-frame slide (`+0x12`); then a submenu pushes the page
-  (`0x8006AFC8`, stack of four at `0x800C4D9C`, depth `0x800B4F20`) and initialises the
+  (`0x8006AFC8`, stack of four at `0x800C4D9C`, depth `0x800B4F20`) and initializes the
   new one (`0x8006AF34`, which picks its selected item), and a back item pops
   (`0x8006B028`). Leaving the Options pages applies their settings (special-cased by
   address).

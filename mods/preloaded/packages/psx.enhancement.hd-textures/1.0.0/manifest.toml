@@ -1,0 +1,47 @@
+# The framework's own package with our words: this build reads PNG and JPEG (no WebP), and only OpenGL draws here.
+format_version = 5
+id = "psx.enhancement.hd-textures"
+version = "1.0.0"
+name = "HD Texture Packs"
+author = "psxrecomp"
+description = "Shows the pictures of a texture pack in place of the game's own, or collects the game's own for making one. No pictures come with it."
+resolver = "declarative"
+save_compatibility = "shared"
+
+[[target]]
+game_id = "*"
+
+[[feature]]
+id = "hd-textures"
+name = "HD Texture Packs"
+description = "Shows the pictures of a texture pack in place of the game's own. Open the folder below, put the pack's PNG or JPEG files into replacements, then press Play. To make a pack, turn on Dump textures: it collects the game's own pictures."
+group = "Visual"
+default_enabled = false
+
+[[resource]]
+feature = "hd-textures"
+id = "pack"
+label = "Texture pack folder"
+description = "build-release/mods/texture-packs/SCUS-94647 in the game folder. Open folder shows it, Change folder picks another pack."
+format = "directory"
+required = true
+
+[[option]]
+feature = "hd-textures"
+id = "replacements"
+label = "Load replacements"
+description = "Shows the pictures in replacements. What has none there keeps the game's own."
+type = "boolean"
+default = "true"
+
+[[option]]
+feature = "hd-textures"
+id = "dump"
+label = "Dump textures"
+description = "Saves the pictures the game uses while you play, as PNG files in dumps. They are complete once you quit the game."
+type = "boolean"
+default = "false"
+
+[[plugin]]
+feature = "hd-textures"
+id = "psx.hd-textures"

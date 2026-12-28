@@ -15,6 +15,18 @@ int tt_file_exists(const char *relpath) {
     if (f) fclose(f);
     return f != NULL;
 }
+static int toml(const char *start, const char *part) {
+    char path[1024], line[4096];
+    int found = 0;
+    snprintf(path, sizeof path, "%s/game.toml", tt_root);
+    FILE *f = fopen(path, "r");
+    if (!f) return 0;
+    while (!found && fgets(line, sizeof line, f)) found = strncmp(line, start, strlen(start)) == 0 && (!part || strstr(line, part));
+    fclose(f);
+    return found;
+}
+int tt_toml_has(const char *line) { return toml(line, NULL); }
+int tt_toml_line_has(const char *key, const char *part) { return toml(key, part); }
 void tt_skip(const char *what) { ++tt_skipped; fprintf(stderr, "    SKIP: %s not found\n", what); }
 void tt_section(const char *name) { fprintf(stderr, "  %s\n", name); fprintf(stdout, "==== %s\n", name); fflush(stdout); }
 
@@ -41,6 +53,8 @@ int main(int argc, char **argv) {
     test_customlevels();
     test_crash();
     test_render();
+    test_order();
+    test_scene();                       /* after test_render: that one wants the start of the GPU DMA aperture, as in the game */
     test_pace();
     test_sixty();
     test_cull();

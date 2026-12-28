@@ -5,4 +5,6 @@
 
 # Linux start scripts and packagers: a CR at a line end breaks the #! line on Linux.
 *.sh text eol=lf
+# cmd loses its place in a batch file with bare LFs.
+*.bat text eol=crlf
 scripts/linux/* text eol=lf

@@ -25,6 +25,8 @@ _Static_assert(TP_FE_ITEM(TT_LAST_MAX + 1u) <= TP_FE_FREE_ARRAYS, "the anim arra
 _Static_assert(TP_FE_FREE_ARRAYS + 2u * (TT_LAST_MAX + 1u) + (TT_LAST_MAX + 1u) <= TP_FE_FREE_LABEL, "arrays fit");
 _Static_assert(TP_FE_FREE_LABEL + TT_LABEL_MAX <= TP_FE_QUIT_LABEL, "the Warp label fits");
 _Static_assert(TP_FE_QUIT_LABEL + TT_QUIT_MAX <= TP_FE_FREE_END && TP_FE_FREE_END <= TP_HEAP_BASE, "below the heap");
+_Static_assert(TP_FE_EMPTY_LABEL >= TP_FE_QUIT_LABEL + sizeof "Quit to Desktop" && TP_FE_EMPTY_LABEL < TP_FE_QUIT_LABEL + TT_QUIT_MAX,
+               "a zero tp_write_string leaves behind the Quit label");
 
 static const struct { uint32_t slot; const char *name; } tt_levels[] = {
     {5, "Level 1"}, {6, "Level 2"}, {7, "Level 3"}, {8, "Level 4"}, {9, "Level 5"}, {10, "Level 6"},
@@ -110,7 +112,7 @@ static void tt_install(void) {
     if (tt.warp_on) {
         tt_copy_item(TP_FE_ITEM(n), TP_FE_ITEM(4));                    /* Warp to ... (same handler) */
         tp_w32(TP_FE_ITEM(n) + 0x0Cu, TP_FE_FREE_LABEL);
-        tp_w32(TP_FE_ITEM(n) + 0x10u, 0u);
+        tp_w32(TP_FE_ITEM(n) + 0x10u, TP_FE_EMPTY_LABEL);
         ++n;
         tt_write_label();
     }
@@ -124,7 +126,9 @@ static void tt_install(void) {
         tp_w16(TP_FE_ITEM(TT_QUIT_ITEM) + 0u, 0x007Fu);                /* unknown id: the handler just logs */
         tp_w32(TP_FE_ITEM(TT_QUIT_ITEM) + 0x04u, 0u);
         tp_w32(TP_FE_ITEM(TT_QUIT_ITEM) + 0x0Cu, TP_FE_QUIT_LABEL);
-        tp_w32(TP_FE_ITEM(TT_QUIT_ITEM) + 0x10u, 0u);
+        /* A row has two lines of text; an empty second one puts the first in the middle of its box. 0 would be read
+         * as the text at address 0, the kernel's own memory: up to 0.2.0 "Quit to Desktop" stood too high. */
+        tp_w32(TP_FE_ITEM(TT_QUIT_ITEM) + 0x10u, TP_FE_EMPTY_LABEL);
         tp_w32(TP_FE_ITEM(TT_QUIT_ITEM) + 0x18u, 0u);
         tp_w32(TP_FE_MENU_MAIN + 0x0Cu, (mrange & 0xFFFF00FFu) | (TT_QUIT_ITEM << 8));
     }

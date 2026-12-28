@@ -8,6 +8,9 @@
 #define TP_RIDE_H
 #include <stdint.h>
 
+void tp_ride_notes(void);       /* at activation: what a save state must carry (tp_mem.h) */
+int  tp_ride_sane(void);        /* ...and, back from one: its counts are within our tables */
+void tp_ride_none(void);        /* a save state without notes: no copy, nobody swapped */
 int  tp_ride_on(void);
 int  tp_ride_available(void);   /* riding, or a rider with a matching set is in RAM: F11 goes here */
 void tp_ride_toggle(void);      /* F11 */

@@ -161,8 +161,8 @@ static void tp_rs_hits(void) {
  * Whenever the level or the player's model changes: log level, model, vertex count,
  * animation slots and radius (tools/tour_summary.py reads these). Each new (level,
  * model) pair also gets one RAM snapshot once the game is in normal play, as
- * research/disc/player_L<slot>_<model>.bin - what jim_extract.py needs to build a
- * blob for that model. Existing snapshots are not overwritten. */
+ * research/disc/player_L<slot>_<model>.bin (the tests play on some of them).
+ * Existing snapshots are not overwritten. */
 static void tp_rs_level_report(void) {
     static uint32_t last_level = 0xFFFFFFFFu, last_model = 0xFFFFFFFFu, pend_model = 0;
     const uint32_t level = tp_r32(TP_LEVEL_CUR), inst = tp_r32(TP_ANIM_INST);

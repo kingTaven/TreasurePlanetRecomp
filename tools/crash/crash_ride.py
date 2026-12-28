@@ -1,6 +1,6 @@
 # crash_ride.py - build crash_ride.bin: Crash on the riding vehicles of the races
 # (solar surfer, longboat). One SET per distinct rider animation set found in the
-# ride_*.json files (tools/crash/surfer_extract.py); identical sets (Level 11 and
+# ride_*.json files (tools/crash/jim_disc.py); identical sets (Level 11 and
 # Demo 2) are stored once.
 # Per set: Crash simplified to exactly the riding Jim's vertex count, his triangles and
 # colours (within what's left of the 128 colours after the race's own), and his
@@ -10,6 +10,7 @@
 #   python tools\crash\crash_ride.py <crash.json> <jim.json> <jim_shirt.json> "<ride dir>\ride_*.json" <out crash_ride.bin>
 import glob, json, os, struct, sys
 from collections import Counter
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # not there by itself in the setup's Python
 import crash_bones as cb
 import ride_bones as rb
 from crash_mesh import decimate

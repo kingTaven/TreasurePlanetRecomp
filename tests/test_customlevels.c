@@ -3,7 +3,8 @@
  * with the level's own WAD, INF, name (the WAD's: the game opens <name>.PAK in it) and
  * placement file, every cached disc position and the donor's intro movie cleared; the host's
  * own record comes back, word for word, once the level has been left - or at once when a
- * stock level is picked instead. */
+ * stock level is picked instead, or after a save state made in the level was loaded in a
+ * game just started, whose memory it fits. */
 #include "tp_test.h"
 #include "tp_customlevels.h"
 #include "tp_game.h"
@@ -11,7 +12,6 @@
 #include "tp_watch.h"
 #include <string.h>
 
-void fake_set_level_records(const char *const (*levels)[6], int n);
 static void w32(uint32_t a, uint32_t v) { memcpy(fake_ram() + (a - 0x80000000u), &v, 4); }
 static int str_at(uint32_t ptr, const char *want) {
     char s[64];
@@ -21,19 +21,28 @@ static int str_at(uint32_t ptr, const char *want) {
 void test_customlevels(void) {
     tt_section("custom levels from package records");
     fake_reset();
-    static const char *const levels[3][6] = {
+    static const char *const levels[4][7] = {
         { "testlevel", "\\D1\\TESTLVL.WAD;1", "\\D1\\TESTLVL.INF;1", "6", NULL, "treasureplanet.levels" },
         { "bad donor", "\\D1\\BAD.WAD;1", "\\D1\\BAD.INF;1", "40", NULL, "other.pkg" },
         { "no inf", "\\D1\\NOINF.WAD;1", NULL, "6", NULL, "other.pkg" },
+        { "bad scenery", "\\D1\\SCENE.WAD;1", "\\D1\\SCENE.INF;1", "6", NULL, "other.pkg", "SCENE.GEO" },
     };
-    fake_set_level_records(levels, 3);
+    fake_set_level_records(levels, 4);
     uint32_t host_words[TP_LR_SIZE / 4u], donor_words[TP_LR_SIZE / 4u];
     for (uint32_t k = 0; k < TP_LR_SIZE / 4u; ++k) {                    /* slot 4 and slot 6, distinct */
         host_words[k] = 0x44440000u + k; donor_words[k] = 0x66660000u + k;
         w32(TP_LR(4) + 4u * k, host_words[k]); w32(TP_LR(6) + 4u * k, donor_words[k]);
     }
+    fake_set_level_records(NULL, 0);
+    uint32_t used = fake_pool_used();
+    tp_custom_activate();
+    CHECK(fake_pool_used() == used, "without a custom level no memory is set aside");
+    fake_set_level_records(levels, 4);
+    tp_custom_activate();
+    used = fake_pool_used();
     CHECK(tp_custom_count() == 1, "only the valid record is listed (%d)", tp_custom_count());
     CHECK(strcmp(tp_custom_label(0), "testlevel") == 0, "its name");
+    CHECK(!tp_custom_has_scenery(), "none with a scenery file");
     CHECK(tp_custom_prepare(0) == 4u, "it loads through slot 4");
     const uint32_t rec = TP_LR(4);
     CHECK(str_at(tp_r32(rec + TP_LR_NAME), "TESTLVL"), "record name: the WAD's (the game opens TESTLVL.PAK in it)");
@@ -70,5 +79,27 @@ void test_customlevels(void) {
     restored = 1;
     for (uint32_t k = 0; k < TP_LR_SIZE / 4u; ++k) restored = restored && tp_r32(rec + 4u * k) == host_words[k];
     CHECK(restored, "a stock pick before playing it puts slot 4 back at once");
+
+    static uint8_t state[0x200000];                          /* a save state: the game's memory and ours */
+    uint32_t ours[49];
+    CHECK(tp_custom_prepare(0) == 4u && fake_pool_used() == used, "no pick takes more memory: a state made in the level fits a game just started");
+    const uint32_t block = tp_r32(rec + TP_LR_NAME);
+    w32(TP_LEVEL_CUR, 4u); tp_custom_frame();
+    memcpy(state, fake_ram(), sizeof state);
+    for (uint32_t k = 0; k < 49u; ++k) ours[k] = tp_r32(block + 4u * k);
+    w32(TP_LEVEL_CUR, 1u); tp_custom_frame();                /* left, and the game started anew: nothing picked, nothing of ours in memory */
+    for (uint32_t k = 0; k < 49u; ++k) tp_w32(block + 4u * k, 0u);
+    tp_custom_frame();
+    CHECK(!tp_custom_active(4), "a game just started: slot 4 is its own");
+    memcpy(fake_ram(), state, sizeof state);
+    for (uint32_t k = 0; k < 49u; ++k) tp_w32(block + 4u * k, ours[k]);
+    tp_custom_frame();
+    CHECK(tp_custom_active(4) && str_at(tp_r32(rec + TP_LR_WAD), "\\D1\\TESTLVL.WAD;1"), "the state made in the level loaded: slot 4 is the level");
+    w32(TP_LEVEL_CUR, 1u); tp_custom_frame();
+    restored = 1;
+    for (uint32_t k = 0; k < TP_LR_SIZE / 4u; ++k) restored = restored && tp_r32(rec + 4u * k) == host_words[k];
+    CHECK(restored && !tp_custom_active(4), "left after that: slot 4's own record back, word for word");
+    CHECK(tp_custom_prepare(0) == 4u && str_at(tp_r32(rec + TP_LR_WAD), "\\D1\\TESTLVL.WAD;1"), "and it can be picked again");
+    tp_custom_release();
     CHECK(fake_stray_writes() == 0u, "no writes outside RAM and our memory");
 }

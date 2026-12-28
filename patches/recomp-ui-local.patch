@@ -1,8 +1,8 @@
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index f7835bc..660a705 100644
+index a33401d..4c3e405 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
-@@ -189,6 +189,20 @@ if(BUILD_TESTING)
+@@ -479,6 +479,20 @@ if(BUILD_TESTING)
          COMMAND $<TARGET_FILE:recomp-ui-n64-pad-binds-test>
                  "${CMAKE_CURRENT_BINARY_DIR}")
  
@@ -24,19 +24,19 @@ index f7835bc..660a705 100644
          tests/psx_binds_test.c
          src/consoles/psx/psx_binds.c)
 diff --git a/src/common/backends/imgui/launcher_imgui.cpp b/src/common/backends/imgui/launcher_imgui.cpp
-index 80ea578..48fc7a5 100644
+index 151b7b4..ca2ac0c 100644
 --- a/src/common/backends/imgui/launcher_imgui.cpp
 +++ b/src/common/backends/imgui/launcher_imgui.cpp
-@@ -381,7 +381,7 @@ int         g_pad_count = 0;
+@@ -476,7 +476,7 @@ int         g_pad_count = 0;
  // PLAY button. See the arming note in the event loop.
  static bool s_pad_nav_armed = false;
  
--char        g_pick_buf[512] = {};    // ROM picker result
+-char        g_pick_buf[1024] = {};    // ROM picker result
 +char        g_pick_buf[4096] = {};   // ROM picker result (a full path: 512 cut deep folders)
  
  /* ---------------------------------------------------------------------------
   * File pickers: ONE entry point, and a fallback nothing can bypass.
-@@ -496,6 +496,11 @@ static bool prefer_builtin_file_picker(void) {
+@@ -600,6 +600,11 @@ static bool prefer_builtin_file_picker(void) {
                 std::strcmp(env, "false") != 0 &&
                 std::strcmp(env, "FALSE") != 0;
      }
@@ -48,8 +48,8 @@ index 80ea578..48fc7a5 100644
  #endif
      return false;
  }
-@@ -551,6 +556,22 @@ static void builtin_picker_finish(const char* path) {
-     if (cb) cb(path);
+@@ -667,6 +672,22 @@ static void builtin_picker_finish_many(std::vector<std::string> paths) {
+     if(cb)cb(std::move(paths));
  }
  
 +/* While a Linux native picker is open, ui_pick waits for it: the window's
@@ -71,16 +71,16 @@ index 80ea578..48fc7a5 100644
  /* THE picker entry point. Native first, built-in browser when native cannot
   * run. Every Browse button in this file goes through here. */
  static void ui_pick(LauncherModel* m, PickRequest req) {
-@@ -566,6 +587,7 @@ static void ui_pick(LauncherModel* m, PickRequest req) {
+@@ -685,6 +706,7 @@ static void ui_pick(LauncherModel* m, PickRequest req) {
          const char* title = req.title.empty() ? nullptr : req.title.c_str();
  
          int r = -1;
 +        launcher_files_set_wait_hook(ui_pick_wait_pump);
          switch (req.mode) {
+         case PickMode::OpenFiles: break; // handled by the shared browser above
          case PickMode::OpenFile:
-             r = launcher_try_pick_file(title, pp, npat, desc, g_pick_buf,
-@@ -579,6 +601,8 @@ static void ui_pick(LauncherModel* m, PickRequest req) {
-             r = launcher_try_pick_folder(title, g_pick_buf, sizeof(g_pick_buf));
+@@ -701,6 +723,8 @@ static void ui_pick(LauncherModel* m, PickRequest req) {
+                 g_pick_buf, sizeof(g_pick_buf));
              break;
          }
 +        launcher_files_set_wait_hook(nullptr);
@@ -88,75 +88,201 @@ index 80ea578..48fc7a5 100644
          if (r == 1) {
              if (req.on_pick) req.on_pick(g_pick_buf);
              return;
-@@ -4084,7 +4108,7 @@ void draw_display_controls(LauncherModel* m, const LauncherTheme& th) {
+@@ -6970,7 +6994,7 @@ void draw_display_controls(LauncherModel* m, const LauncherTheme& th) {
              launcher_model_toggle_rewind_enabled(m);
          if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) {
              ImGui::SetTooltip(
--                "Rewind the last few seconds of play (F8, or Select+R3).\n"
-+                "Rewind the last few seconds of play (F2, or Select+R3).\n"
-                 "Off by default: it keeps whole-machine snapshots in memory,\n"
-                 "which costs hundreds of MB and a capture every few frames.\n"
-                 "Turning it off frees that immediately.");
-@@ -11750,10 +11774,11 @@ static SetupPlatKind setup_platform_kind(const char* platform) {
+-                "Preview earlier moments and continue from one (F8, or Select+R3).\n"
++                "Preview earlier moments and continue from one (F2, or Select+R3).\n"
+                 "Turning rewind off clears the stored history.");
+         }
+         /* The two tuning rows only mean anything once it is on. */
+@@ -17382,6 +17406,12 @@ static SetupPlatKind setup_platform_kind(const char* platform) {
      return SETUP_PLAT_GENERIC;
  }
  
 +/* The toolchain's home, and the release the setup installs (its pin, TOOLCHAIN_PACK_TAG). */
- static const char* kRetcommToolchainsUrl =
--    "https://github.com/TechnicallyComputers/retcomm-toolchains";
++static const char* kRetcommToolchainsUrl =
 +    "https://github.com/RetroPortingToolKit/RetroPorting-Toolchains";
- static const char* kRetcommToolchainsReleasesUrl =
--    "https://github.com/TechnicallyComputers/retcomm-toolchains/releases";
++static const char* kRetcommToolchainsReleasesUrl =
 +    "https://github.com/RetroPortingToolKit/RetroPorting-Toolchains/releases/tag/v1.0.14";
- 
++
  /* TextLinkOpenURL is 1.91+; HOST_IMGUI may be older — fall back to a button. */
  static void setup_url_link(const char* label, const char* url) {
-@@ -11973,7 +11998,7 @@ static void draw_setup_disc_frame(LauncherModel* m, const LauncherTheme& th,
+ #if defined(IMGUI_VERSION_NUM) && IMGUI_VERSION_NUM >= 19100
+@@ -17610,7 +17640,7 @@ static void draw_setup_disc_frame(LauncherModel* m, const LauncherTheme& th,
                  ImGui::SetCursorPosX(ImGui::GetCursorPosX() + avail - btn_w);
              if (ImGui::Button("Browse", ImVec2(btn_w, 0))) {
                  char title[96];
--                std::snprintf(title, sizeof(title), "Select %s (.cue/.bin/.car)",
+-                std::snprintf(title, sizeof(title), "Select %s (.cue/.bin/.car/.chd)",
 +                std::snprintf(title, sizeof(title), "Select %s (.cue/.chd/.pbp/.bin/.img/.mdf/.iso/.m3u)",
                                launcher_model_disc_label(m, i));
                  request_disc_slot_picker(m, i, title, patterns, pattern_count,
                                           pattern_desc, true);
-@@ -12086,13 +12111,13 @@ void draw_setup_wizard_modal(LauncherModel* m, const LauncherTheme& th) {
-         ImGui::Dummy(ImVec2(0, px(4)));
-         ImGui::TextColored(col(th.text_muted), "Source / manual download:");
-         ImGui::SameLine();
--        setup_url_link("TechnicallyComputers/retcomm-toolchains",
-+        setup_url_link("RetroPortingToolKit/RetroPorting-Toolchains",
-                        kRetcommToolchainsUrl);
-         ImGui::Dummy(ImVec2(0, px(6)));
+@@ -17679,6 +17709,156 @@ void draw_setup_wizard_modal(LauncherModel* m, const LauncherTheme& th) {
+         return;
+     }
  
-         if (ImGui::Checkbox(want_update
-                                 ? "Download toolchain update##tc"
--                                : "Download latest portable toolchain##tc",
++    /* ---- Page 0: portable toolchain ------------------------------------ */
++    if (m->setup_needs_toolchain && m->setup_page == 0) {
++        const bool want_update =
++            m->setup_tc_ready && m->setup_tc_update_available &&
++            !m->setup_tc_update_skipped;
++        ImGui::TextColored(col(th.accent),
++                           want_update ? "Toolchain update" : "Build tools");
++        ImGui::PushTextWrapPos(wrap_x);
++        if (want_update) {
++            ImGui::TextColored(col(th.text_muted),
++                "%s found a newer portable cmake/clang pack. Update now "
++                "(recommended), keep your current install for this session, "
++                "or install from an offline zip.",
++                game);
++        } else {
++            ImGui::TextColored(col(th.text_muted),
++                "%s builds game sources on your machine. Install the portable "
++                "cmake/clang pack (cmake-clang-v1), or provide a matching zip "
++                "for offline setup.",
++                game);
++        }
++        ImGui::PopTextWrapPos();
++        ImGui::Dummy(ImVec2(0, px(12)));
++
++        ImGui::TextUnformatted("1. Portable toolchain");
++        ImGui::PushTextWrapPos(wrap_x);
++        ImGui::TextColored(col(th.text_muted),
++            "Automatic download pulls the latest cmake-clang-v1 release and "
++            "caches it for reuse across titles (no per-game version pin). "
++            "Uncheck to browse a local zip instead "
++            "(for offline machines, grab a release asset from the repo below).");
++        ImGui::PopTextWrapPos();
++        if (want_update || m->setup_tc_local_ver[0] ||
++            m->setup_tc_remote_ver[0]) {
++            ImGui::Dummy(ImVec2(0, px(4)));
++            char ver_line[160];
++            std::snprintf(
++                ver_line, sizeof(ver_line), "Installed: %s   Latest: %s",
++                m->setup_tc_local_ver[0] ? m->setup_tc_local_ver : "—",
++                m->setup_tc_remote_ver[0] ? m->setup_tc_remote_ver : "—");
++            ImGui::TextColored(col(want_update ? th.warn : th.good), "%s",
++                               ver_line);
++        }
++        ImGui::Dummy(ImVec2(0, px(4)));
++        ImGui::TextColored(col(th.text_muted), "Source / manual download:");
++        ImGui::SameLine();
++        setup_url_link("RetroPortingToolKit/RetroPorting-Toolchains",
++                       kRetcommToolchainsUrl);
++        ImGui::Dummy(ImVec2(0, px(6)));
++
++        if (ImGui::Checkbox(want_update
++                                ? "Download toolchain update##tc"
 +                                : "Download the portable toolchain##tc",
-                             &m->setup_tc_auto)) {
-             if (m->setup_tc_auto)
-                 m->setup_error[0] = '\0';
-@@ -12103,10 +12128,10 @@ void draw_setup_wizard_modal(LauncherModel* m, const LauncherTheme& th) {
-             ImGui::TextUnformatted("Toolchain zip");
-             ImGui::PushTextWrapPos(wrap_x);
-             ImGui::TextColored(col(th.text_muted),
--                "Select a cmake-clang-v1-*.zip from "
--                "TechnicallyComputers/retcomm-toolchains releases.");
++                            &m->setup_tc_auto)) {
++            if (m->setup_tc_auto)
++                m->setup_error[0] = '\0';
++        }
++
++        if (!m->setup_tc_auto) {
++            ImGui::Dummy(ImVec2(0, px(8)));
++            ImGui::TextUnformatted("Toolchain zip");
++            ImGui::PushTextWrapPos(wrap_x);
++            ImGui::TextColored(col(th.text_muted),
 +                "Select a cmake-clang-v1-*.zip from the "
 +                "RetroPorting-Toolchains v1.0.14 release.");
-             ImGui::PopTextWrapPos();
--            setup_url_link("Open retcomm-toolchains releases",
++            ImGui::PopTextWrapPos();
 +            setup_url_link("Open the toolchain release",
-                            kRetcommToolchainsReleasesUrl);
-             ImGui::Dummy(ImVec2(0, px(4)));
-             const char* zp = m->setup_tc_zip[0] ? m->setup_tc_zip
-@@ -12346,9 +12371,11 @@ void draw_setup_wizard_modal(LauncherModel* m, const LauncherTheme& th) {
++                           kRetcommToolchainsReleasesUrl);
++            ImGui::Dummy(ImVec2(0, px(4)));
++            const char* zp = m->setup_tc_zip[0] ? m->setup_tc_zip
++                                                : "(none selected)";
++            char zelided[220];
++            elide_left(zp, px(320), zelided, sizeof(zelided));
++            ImGui::AlignTextToFramePadding();
++            ImGui::TextColored(col(m->setup_tc_zip[0] ? th.good : th.warn), "%s",
++                               m->setup_tc_zip[0] ? "OK" : "Needed");
++            ImGui::SameLine();
++            ImGui::TextColored(
++                col(m->setup_tc_zip[0] ? th.text : th.text_muted), "%s",
++                zelided);
++            ImGui::SameLine();
++            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(px(12), px(6)));
++            if (ImGui::Button("Browse zip…##tc", ImVec2(px(128), px(32)))) {
++                PickRequest req;
++                req.title = "Select cmake-clang-v1 toolchain zip";
++                req.patterns = {"*.zip"};
++                req.description = "Toolchain zip archives";
++                if (m->setup_tc_zip[0]) req.start_path = m->setup_tc_zip;
++                req.from_setup = true;
++                req.on_pick = [m](const char* path) {
++                    if (!path) return;
++                    std::snprintf(m->setup_tc_zip, sizeof(m->setup_tc_zip),
++                                  "%s", path);
++                    m->setup_error[0] = 0;
++                };
++                ui_pick(m, std::move(req));
++            }
++            ImGui::PopStyleVar();
++        }
++
++        if (m->setup_status[0]) {
++            ImGui::Dummy(ImVec2(0, px(8)));
++            ImGui::PushTextWrapPos(wrap_x);
++            ImGui::TextColored(col(th.good), "%s", m->setup_status);
++            ImGui::PopTextWrapPos();
++        }
++        if (m->setup_error[0]) {
++            ImGui::Dummy(ImVec2(0, px(6)));
++            ImGui::PushTextWrapPos(wrap_x);
++            ImGui::TextColored(col(th.warn), "%s", m->setup_error);
++            ImGui::PopTextWrapPos();
++        }
++
++        ImGui::Dummy(ImVec2(0, px(14)));
++        const bool can_next = launcher_model_can_advance_toolchain(m);
++        if (!can_next) ImGui::BeginDisabled();
++        if (ImGui::Button(want_update ? "Update##tc_next" : "Next##tc_next",
++                          ImVec2(px(140), px(34)))) {
++            launcher_model_start_ensure_toolchain(m);
++            if (m->setup_preparing) {
++                ImGui::CloseCurrentPopup();
++                ImGui::EndPopup();
++                draw_setup_progress_modal(m, th);
++                return;
++            }
++        }
++        if (!can_next) {
++            ImGui::EndDisabled();
++            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
++                ImGui::SetTooltip(
++                    "Enable automatic download or select a toolchain zip");
++        }
++        if (want_update) {
++            ImGui::SameLine();
++            if (ImGui::Button("Skip for now##tc_skip", ImVec2(px(140), px(34))))
++                launcher_model_skip_toolchain_update(m);
++            if (ImGui::IsItemHovered())
++                ImGui::SetTooltip(
++                    "Keep the installed toolchain for this session.");
++        }
++        ImGui::SameLine();
++        if (ImGui::Button("Quit", ImVec2(px(100), px(34))))
++            m->action = LNG_ACTION_QUIT;
++
++        if (m->setup_wizard_open && !ImGui::IsPopupOpen("First-run setup"))
++            ImGui::OpenPopup("First-run setup");
++        ImGui::EndPopup();
++        return;
++    }
++
+     /* ---- Page 1: BIOS / disc / generate -------------------------------- */
+     const SetupPlatKind plat = setup_platform_kind(m->platform);
+     const bool media_confirm = launcher_model_setup_media_confirm_only(m);
+@@ -17864,9 +18044,11 @@ void draw_setup_wizard_modal(LauncherModel* m, const LauncherTheme& th) {
       * long note behind a (?). See draw_setup_disc_frame. */
      const bool multi_disc = launcher_model_disc_count(m) > 1;
      static const char* kPsxDiscNote =
--        "psxrecomp games require a .cue + .bin dump of the disc, or an "
--        "official re-release image (.car, e.g. from the Steam Special "
--        "Edition).\n\n"
+-        "psxrecomp games require a .cue + .bin dump of the disc, a .chd "
+-        "compressed dump, or an official re-release image (.car, e.g. from "
+-        "the Steam Special Edition).\n\n"
 +        "psxrecomp games take a full dump of the disc: a .cue with its .bin "
 +        "files beside it, a .chd, a PSP-style .pbp, a single .bin, .img, .mdf "
 +        "or .iso of the whole disc (or the .ccd/.mds beside one), a playlist "
@@ -165,14 +291,14 @@ index 80ea578..48fc7a5 100644
          "A single-track .bin or .iso cannot be converted to multitrack. "
          "Redump-style dumps are the usual source; you can make your own from "
          "the original disc with redumper "
-@@ -12363,10 +12390,12 @@ void draw_setup_wizard_modal(LauncherModel* m, const LauncherTheme& th) {
+@@ -17881,10 +18063,12 @@ void draw_setup_wizard_modal(LauncherModel* m, const LauncherTheme& th) {
      ImGui::PushTextWrapPos(wrap_x);
      if (multi_disc) {
          ImGui::PopTextWrapPos();
 -        static const char* kDiscPatterns[] = {"*.cue", "*.bin", "*.img",
--                                              "*.iso", "*.car"};
--        draw_setup_disc_frame(m, th, kDiscPatterns, 5,
--                              "Disc image (.cue .bin .img .iso .car)",
+-                                              "*.iso", "*.car", "*.chd"};
+-        draw_setup_disc_frame(m, th, kDiscPatterns, 6,
+-                              "Disc image (.cue .bin .img .iso .car .chd)",
 +        static const char* kDiscPatterns[] = {"*.cue", "*.chd", "*.pbp",
 +                                              "*.bin", "*.img", "*.ccd",
 +                                              "*.mds", "*.mdf", "*.iso",
@@ -182,31 +308,29 @@ index 80ea578..48fc7a5 100644
                                kPsxDiscNote);
          ImGui::PushTextWrapPos(wrap_x);
      } else if (plat == SETUP_PLAT_PSX) {
-@@ -12374,9 +12403,11 @@ void draw_setup_wizard_modal(LauncherModel* m, const LauncherTheme& th) {
+@@ -17892,8 +18076,10 @@ void draw_setup_wizard_modal(LauncherModel* m, const LauncherTheme& th) {
           * TextLinkOpenURL after a wrapped line leaves a huge empty gap in
           * BeginPopupModal (Windows first-run wizard regression). */
          ImGui::TextColored(col(th.text_muted),
 -            "NOTE: psxrecomp games require a .cue + .bin dump of the disc, "
--            "or an official re-release image (.car, e.g. from the Steam "
--            "Special Edition). "
+-            "a .chd compressed dump, or an official re-release image (.car, "
 +            "NOTE: psxrecomp games take a full dump of the disc: a .cue with "
 +            "its .bin beside it, a .chd, a PSP-style .pbp, or a single .bin, "
 +            ".img, .mdf or .iso of the whole disc (or the .ccd/.mds beside "
 +            "one, or a playlist .m3u); or an official re-release image (.car, "
-+            "e.g. from the Steam Special Edition). "
+             "e.g. from the Steam Special Edition). "
              "Note the number of tracks required by this project; multitrack "
              "discs are often Redump-formatted dumps. You can generate your own "
-             "from the original disc with redumper "
-@@ -12416,7 +12447,7 @@ void draw_setup_wizard_modal(LauncherModel* m, const LauncherTheme& th) {
+@@ -17934,7 +18120,7 @@ void draw_setup_wizard_modal(LauncherModel* m, const LauncherTheme& th) {
              char title[96];
              if (plat == SETUP_PLAT_PSX)
                  std::snprintf(title, sizeof(title),
--                              "Select %s (.cue/.bin/.car)", noun);
+-                              "Select %s (.cue/.bin/.car/.chd)", noun);
 +                              "Select %s (.cue/.chd/.pbp/.bin/.img/.mdf/.iso/.m3u)", noun);
              else
                  std::snprintf(title, sizeof(title), "Select %s", noun);
-             if (prof && prof->rom_filter.pattern_count > 0)
-@@ -12472,8 +12503,8 @@ void draw_setup_wizard_modal(LauncherModel* m, const LauncherTheme& th) {
+             const RomFilterSpec filter = active_rom_filter(m, prof);
+@@ -17990,8 +18176,8 @@ void draw_setup_wizard_modal(LauncherModel* m, const LauncherTheme& th) {
                  ? m->prepare_disc_note
                  : (plat == SETUP_PLAT_PSX
                         ? "Uses the selected disc image (.cue + track .bin "
@@ -217,7 +341,7 @@ index 80ea578..48fc7a5 100644
                           "verifies digests against the game identity. Always "
                           "point Generate at the .cue when one exists."
                         : "If your disc image is a raw dump that this game "
-@@ -12503,16 +12534,18 @@ void draw_setup_wizard_modal(LauncherModel* m, const LauncherTheme& th) {
+@@ -18025,16 +18211,18 @@ void draw_setup_wizard_modal(LauncherModel* m, const LauncherTheme& th) {
                   * used to dead-end right here, before the player had a game. */
                  PickRequest req;
                  req.title = (plat == SETUP_PLAT_PSX)
@@ -240,40 +364,33 @@ index 80ea578..48fc7a5 100644
                                        : "Disc dump";
                  req.from_setup = true;
                  req.on_pick = [m](const char* path) {
-diff --git a/src/common/keybinds.c b/src/common/keybinds.c
-index 070508f..36ac8fa 100644
---- a/src/common/keybinds.c
-+++ b/src/common/keybinds.c
-@@ -5,6 +5,7 @@
-  * defaults when missing. Edit and restart to apply.
-  */
- #include "keybinds.h"
-+#include "launcher_atomic_file.h"
- 
- #include <stdio.h>
- #include <string.h>
-@@ -173,8 +174,10 @@ static void write_player_section(FILE *f, const char *section, const PlayerBinds
-     fprintf(f, "\n");
- }
- 
-+/* Whole or not at all (launcher_atomic_file.h). */
- static void write_defaults(const char *path) {
--    FILE *f = fopen(path, "w");
-+    char tmp[LAUNCHER_ATOMIC_TMP_MAX];
-+    FILE *f = launcher_atomic_open(path, "w", tmp, sizeof tmp);
-     if (!f) return;
-     fprintf(f,
-         "# Controller Keybinds\n"
-@@ -192,8 +195,7 @@ static void write_defaults(const char *path) {
-         "\n");
-     write_player_section(f, "player1", &s_binds.p1);
-     write_player_section(f, "player2", &s_binds.p2);
--    fclose(f);
--    printf("[Keybinds] Wrote %s\n", path);
-+    if (launcher_atomic_commit(f, tmp, path)) printf("[Keybinds] Wrote %s\n", path);
- }
- 
- static void load_ini(const char *path) {
+diff --git a/src/common/backends/imgui/launcher_psx_settings.inc b/src/common/backends/imgui/launcher_psx_settings.inc
+index d1798bd..8a58683 100644
+--- a/src/common/backends/imgui/launcher_psx_settings.inc
++++ b/src/common/backends/imgui/launcher_psx_settings.inc
+@@ -55,10 +55,11 @@ static const PsxPresetValue kPsxPreset[] = {
+     {kPsxSettingsPackage, nullptr, "video.antialiasing", "false", "true"},
+     {kPsxSettingsPackage, nullptr, "video.texture_filtering", "nearest", "bilinear"},
+     {kPsxSettingsPackage, nullptr, "video.fmv_filter", "nearest", "bicubic"},
++    {kPsxSettingsPackage, nullptr, "video.wobble_fix", "false", "true"},
+     {kPsxSettingsPackage, nullptr, "video.geometry_correction", "false", "true"},
+     {kPsxSettingsPackage, nullptr, "video.perspective_texturing", "false", "true"},
+     {kPsxSettingsPackage, nullptr, "video.antialiasing_mode", "off", "fxaa_hq"},
+-    {kPsxSettingsPackage, nullptr, "video.dithering", "on", "fine"},
++    {kPsxSettingsPackage, nullptr, "video.dithering", "on", "off"},
+     {kPsxSettingsPackage, nullptr, "video.texture_lod", "off", "mipmap"},
+     {kPsxSettingsPackage, nullptr, "video.anisotropic_filtering", "1", "16"},
+     {kPsxSettingsPackage, nullptr, "video.fmv_chroma_smoothing", "false", "true"},
+@@ -178,7 +179,8 @@ static void draw_psx_presets(LauncherModel* m) {
+ static const char* psx_option_group(const char* id) {
+     if (!strncmp(id,"audio.",6)) return "Audio";
+     if (!strncmp(id,"controller.",11)) return "Input";
+-    if (!strcmp(id,"video.geometry_correction") || !strcmp(id,"video.perspective_texturing")) return "Picture";
++    if (!strcmp(id,"video.geometry_correction") || !strcmp(id,"video.perspective_texturing") ||
++        !strcmp(id,"video.wobble_fix")) return "Picture";
+     if (!strncmp(id,"video.pgxp_",11)) return "Display";
+     if (!strcmp(id,"video.fast_boot") || !strcmp(id,"video.bios_hle") ||
+         !strncmp(id,"runtime.",8) || !strncmp(id,"memcard.",8) || !strcmp(id,"video.low_latency_input")) return "System";
 diff --git a/src/common/launcher_atomic_file.h b/src/common/launcher_atomic_file.h
 new file mode 100644
 index 0000000..0678ad3
@@ -363,97 +480,89 @@ index 0000000..0678ad3
 +
 +#endif /* LAUNCHER_ATOMIC_FILE_H */
 diff --git a/src/common/launcher_binds.c b/src/common/launcher_binds.c
-index 20b9be4..2fe5861 100644
+index 7bd700e..aea97a3 100644
 --- a/src/common/launcher_binds.c
 +++ b/src/common/launcher_binds.c
-@@ -212,7 +212,9 @@ static const char* kHotkeyDef[] = {
+@@ -254,8 +254,10 @@ static const char* kHotkeyDef[] = {
       * (psxrecomp host_keymap reads these from [KeyMap]). */
-     "", "", "Keypad +", "Keypad -", "F", "R",
+     "", "", "Keypad +", "Keypad -", "F", RECOMP_UI_DEFAULT_RENDERER_KEY,
      "", "", "",
--    "F8", "F7", "Ctrl+L"
-+    /* Rewind F2, SaveStateMenu F1: the PSX runtime's defaults (host_keymap.c), which TPR's fork moved off F7/F8
-+     * (the game's own debug keys). Shown when config.ini has no line for them. */
-+    "F2", "F1", "Ctrl+L"
+-    RECOMP_UI_DEFAULT_REWIND_KEY, RECOMP_STATE_BROWSER_DEFAULT_KEY, "Ctrl+L", "F9", "F5",
+-    "Shift+F5", "PrintScreen"
++    /* Rewind F2, SaveStateMenu F1, TurboToggle F3: the PSX runtime's defaults (host_keymap.c), which TPR's fork
++     * moved off F7 to F9 (the game's own debug keys). Shown when config.ini has no line for them. */
++    "F2", "F1", "Ctrl+L", "F3", "Shift+F1",
++    "Ctrl+F1", "PrintScreen"
  };
  /* Sized by their initializers, so a hotkey added to LngHotkey without a key
   * and a default here fails the build instead of reading a NULL. */
+@@ -476,7 +478,7 @@ static void reload_hotkey_display(LauncherModel* m) {
+     for (int h = 0; h < LNG_HK_COUNT; ++h)
+         copy_str(m->hotkeys[h], sizeof(m->hotkeys[h]), kHotkeyDef[h]);
+     static const char* const psx_keys[] = {"Rewind", "SaveStateMenu", "Turbo", "TurboToggle"};
+-    static const SDL_Scancode psx_defaults[] = {SDL_SCANCODE_F8, SDL_SCANCODE_F7, SDL_SCANCODE_TAB, SDL_SCANCODE_F9};
++    static const SDL_Scancode psx_defaults[] = {SDL_SCANCODE_F2, SDL_SCANCODE_F1, SDL_SCANCODE_TAB, SDL_SCANCODE_F3};   /* as in kHotkeyDef and the game's host_keymap.c */
+     if (is_psx_profile(m))
+         for (int i = 0; i < 4 && i < m->assist_binding_count; ++i) {
+             m->s.assist_key_bind[i] = psx_defaults[i];
 diff --git a/src/common/launcher_debug.c b/src/common/launcher_debug.c
-index f56e631..ed55a03 100644
+index a5cf64a..6b16367 100644
 --- a/src/common/launcher_debug.c
 +++ b/src/common/launcher_debug.c
-@@ -126,7 +126,7 @@ static void synth_click(LauncherPlatform* p, float x, float y) {
-     SDL_PushEvent(&e);
- }
- 
--static void synth_key(SDL_Keycode key) {
-+static void synth_key(LauncherPlatform* p, SDL_Keycode key) {
-     SDL_Scancode sc = SDL_GetScancodeFromKey(key
- #if defined(LNG_SDL3)
-         , NULL
-@@ -135,6 +135,8 @@ static void synth_key(SDL_Keycode key) {
-     SDL_Event e;
+@@ -164,6 +164,8 @@ static void synth_key(LauncherPlatform* p, SDL_Keycode key) {
      SDL_zero(e);
+     e.key.windowID = SDL_GetWindowID(p->window);
      e.type = SDL_EVENT_KEY_DOWN;
 +    // ImGui's SDL backend drops a key event that doesn't name its window.
 +    e.key.windowID = SDL_GetWindowID(p->window);
  #if defined(LNG_SDL3)
-     e.key.key = key;
-     e.key.scancode = sc;
-@@ -176,6 +178,7 @@ void launcher_debug_step(LauncherPlatform* p, LauncherModel* m) {
-         if      (strcmp(v, "dashboard")  == 0) launcher_model_set_view(m, LNG_VIEW_DASHBOARD);
-         else if (strcmp(v, "settings")   == 0) launcher_model_set_view(m, LNG_VIEW_SETTINGS);
+     /* ImGui's SDL3 backend drops key events for no known window. */
+     e.key.windowID = p && p->window ? SDL_GetWindowID(p->window) : 0;
+@@ -276,6 +278,7 @@ static bool launcher_debug_step_impl(LauncherPlatform* p, LauncherModel* m) {
+         else if (strcmp(v, "custom_content") == 0)
+             launcher_model_set_view(m, LNG_VIEW_CUSTOM_CONTENT);
          else if (strcmp(v, "controller") == 0) launcher_model_set_view(m, LNG_VIEW_CONTROLLER);
 +        else if (strcmp(v, "mods")       == 0) launcher_model_set_view(m, LNG_VIEW_MODS);
          else if (strcmp(v, "assist_tools") == 0) launcher_model_set_view(m, LNG_VIEW_ASSIST_TOOLS);
          else if (strcmp(v, "credits") == 0) launcher_model_set_view(m, LNG_VIEW_CREDITS);
-         /* The LAN-vs-online fork. Reachable only by clicking NETPLAY on the
-@@ -210,10 +213,10 @@ void launcher_debug_step(LauncherPlatform* p, LauncherModel* m) {
-         float x = 0, y = 0;
-         if (sscanf(c + 6, "%f,%f", &x, &y) == 2) synth_click(p, x, y);
-     } else if (strncmp(c, "key:", 4) == 0) {
--        if (strcmp(c + 4, "escape") == 0) synth_key(SDLK_ESCAPE);
-+        if (strcmp(c + 4, "escape") == 0) synth_key(p, SDLK_ESCAPE);
-         else {
-             SDL_Keycode k = SDL_GetKeyFromName(c + 4);
--            if (k != SDLK_UNKNOWN) synth_key(k);
-+            if (k != SDLK_UNKNOWN) synth_key(p, k);
-             else fprintf(stderr, "[dbg] unknown key: %s\n", c + 4);
-         }
-     } else if (strncmp(c, "text:", 5) == 0) {
+         else if (strcmp(v, "mods") == 0) launcher_model_set_view(m, LNG_VIEW_MODS);
 diff --git a/src/common/launcher_debug.h b/src/common/launcher_debug.h
-index 27ee737..236b570 100644
+index faa17a2..d880ab7 100644
 --- a/src/common/launcher_debug.h
 +++ b/src/common/launcher_debug.h
-@@ -7,12 +7,12 @@
+@@ -7,7 +7,7 @@
  // Driven by the LNG_SCRIPT env var: a ';'-separated command list, executed one
  // command per frame.
  //
 -//   view:dashboard|settings|controller|assist_tools|credits
 +//   view:dashboard|settings|controller|mods|assist_tools|credits
  //                                          switch view (no clicking required)
- //   player:0|1                           which player the controller view edits
+ //   mod-select:N                          select a provider feature by index
+ //   mod-option:ID:VALUE                    set the selected feature's option
+@@ -41,7 +41,7 @@
+ //   dlc:PATH                             import a prefilled optional DLC pack
  //   size:WxH                             resize the window (tests live reflow)
- //   click:X,Y                            synthetic click at logical coords
+ //   click:X,Y[,BUTTON]                   synthetic SDL click (default left)
 -//   key:escape                           synthetic key press
 +//   key:escape|Up|Return|Space|...       synthetic key press (SDL key names)
- //   wait:N                               idle N frames (let layout settle)
- //   shot:PATH                            write a PNG of the current frame
- //   quit                                 exit the launcher
+ //   capassist:ACTION,PAD                 capture named host shortcut (PAD=0/1)
+ //   padbutton:BUTTON                     synthetic gamepad button press
+ //   padaxis:AXIS,VALUE                   synthetic gamepad axis event
 diff --git a/src/common/launcher_files.c b/src/common/launcher_files.c
-index 0272a7e..ae06bb8 100644
+index ca32074..9602da9 100644
 --- a/src/common/launcher_files.c
 +++ b/src/common/launcher_files.c
-@@ -73,6 +73,9 @@ static int launcher_reject_if_pattern_mismatch(const char* title,
+@@ -203,6 +203,9 @@ static int launcher_reject_if_pattern_mismatch(const char* title,
      return 1;
  }
  
 +static void (*s_wait_hook)(void) = NULL;
 +void launcher_files_set_wait_hook(void (*hook)(void)) { s_wait_hook = hook; }
 +
- #if defined(__linux__)
+ #if defined(__linux__) && !defined(__ANDROID__)
  #include <ctype.h>
  #include <errno.h>
-@@ -263,7 +266,10 @@ static void linux_drain_pipes(int out_fd, int err_fd,
+@@ -393,7 +396,10 @@ static void linux_drain_pipes(int out_fd, int err_fd,
  
      int open_fds = 2;
      while (open_fds > 0) {
@@ -465,7 +574,7 @@ index 0272a7e..ae06bb8 100644
          if (pr < 0) {
              if (errno == EINTR) continue;
              break;
-@@ -432,6 +438,22 @@ static void linux_append_patterns(char* dst, size_t dst_cap,
+@@ -562,6 +568,22 @@ static void linux_append_patterns(char* dst, size_t dst_cap,
                                 used ? " " : "", patterns[i]);
          if (n < 0 || (size_t)n >= dst_cap - used) break;
          used += (size_t)n;
@@ -489,7 +598,7 @@ index 0272a7e..ae06bb8 100644
      if (!dst[0]) snprintf(dst, dst_cap, "*");
  }
 diff --git a/src/common/launcher_files.h b/src/common/launcher_files.h
-index 6c1d8d7..a136033 100644
+index 296304f..30737ca 100644
 --- a/src/common/launcher_files.h
 +++ b/src/common/launcher_files.h
 @@ -56,6 +56,12 @@ extern "C" {
@@ -504,7 +613,7 @@ index 6c1d8d7..a136033 100644
 +
  // Whether a blocking native picker is available. This is always true on
  // Windows/macOS. On Linux it reports zenity/kdialog availability so a GUI
- // backend can use its own in-app browser when neither is installed.
+ // backend can use its own in-app browser when neither is installed. Android
 diff --git a/src/common/launcher_ini.inc b/src/common/launcher_ini.inc
 index 7d2ff69..8da27c1 100644
 --- a/src/common/launcher_ini.inc
@@ -535,18 +644,141 @@ index 7d2ff69..8da27c1 100644
      free(lines); free(text);
  }
 diff --git a/src/common/launcher_model.c b/src/common/launcher_model.c
-index 22062f0..c60997c 100644
+index 16c88d0..e0faa9e 100644
 --- a/src/common/launcher_model.c
 +++ b/src/common/launcher_model.c
-@@ -4,6 +4,7 @@
+@@ -20,6 +20,7 @@
  // into any game or either prototype backend.
  
  #include "launcher_model.h"
 +#include "launcher_atomic_file.h"
  #include "launcher_system.h"
+ #include "launcher_input.h"
  
- #include "crc32.h"
-@@ -2211,10 +2212,13 @@ static void lm_write_sidecar_in_dir(const char* dir, const char* name,
+@@ -661,7 +662,7 @@ void launcher_model_init(LauncherModel* m,
+         m->persist_setup_discs_cb = game->persist_setup_discs;  // NULL on older hosts
+         m->persist_setup_ctx    = game->persist_setup_ctx;
+         /* Wizard + Generate & rebuild are a single opt-in. Without the flag,
+-         * ignore prepare/rebuild even if a host filled them — keeps
++         * ignore prepare/rebuild/toolchain even if a host filled them — keeps
+          * unadvertised platforms from surfacing in-development UI. */
+         m->setup_wizard_supported = game->setup_wizard_supported != 0;
+         m->prepare_on_select = game->prepare_on_select &&
+@@ -690,6 +691,11 @@ void launcher_model_init(LauncherModel* m,
+             m->relaunch_after_rebuild = game->relaunch_after_rebuild != 0;
+             m->prepare_required_before_continue =
+                 game->prepare_required_before_continue != 0;
++            m->setup_needs_toolchain = game->setup_needs_toolchain != 0;
++            m->toolchain_is_ready_cb = game->toolchain_is_ready;
++            m->ensure_toolchain_with_progress_cb =
++                game->ensure_toolchain_with_progress;
++            m->toolchain_update_available_cb = game->toolchain_update_available;
+         } else {
+             m->prepare_disc_cb = NULL;
+             m->prepare_with_progress_cb = NULL;
+@@ -711,6 +717,10 @@ void launcher_model_init(LauncherModel* m,
+             m->rebuild_after_prepare = false;
+             m->relaunch_after_rebuild = false;
+             m->prepare_required_before_continue = false;
++            m->setup_needs_toolchain = false;
++            m->toolchain_is_ready_cb = NULL;
++            m->ensure_toolchain_with_progress_cb = NULL;
++            m->toolchain_update_available_cb = NULL;
+         }
+         if (m->prepare_on_select) {
+             m->prepare_disc_label = game->prepare_disc_label;
+@@ -1231,6 +1241,20 @@ void launcher_model_init(LauncherModel* m,
+     m->cfg_player = 0;
+     m->setup_wizard_open = false;
+     m->setup_page = 1;
++    m->setup_tc_auto = true;
++    /* TPR local: Windows and Linux have the portable cmake/clang download; on
++     * macOS the build tools are the system's own. */
++#if defined(__APPLE__)
++    m->setup_tc_native = true;
++#else
++    m->setup_tc_native = false;
++#endif
++    m->setup_tc_ready = false;
++    m->setup_tc_update_available = false;
++    m->setup_tc_update_skipped = false;
++    m->setup_tc_local_ver[0] = '\0';
++    m->setup_tc_remote_ver[0] = '\0';
++    m->setup_tc_zip[0] = '\0';
+     m->setup_bios_needs_regen = false;
+     m->bundled_bios_offered = true;
+     m->bios_confirm_open = false;
+@@ -1247,6 +1271,12 @@ void launcher_model_init(LauncherModel* m,
+     m->setup_error[0] = '\0';
+     m->setup_prepare_satisfied = false;
+     m->relaunch_exe[0] = '\0';
++    if (!game || !game->setup_needs_toolchain) {
++        m->setup_needs_toolchain = false;
++        m->toolchain_is_ready_cb = NULL;
++        m->ensure_toolchain_with_progress_cb = NULL;
++        m->toolchain_update_available_cb = NULL;
++    }
+     launcher_model_refresh_bios_status(m);
+ 
+     /* Soft-return from a match: land on Netplay.
+@@ -1314,6 +1344,56 @@ void launcher_model_init(LauncherModel* m,
+             m->setup_wizard_open = true;
+     }
+ 
++    /* Probe toolchain readiness even when the wizard is closed — BIOS switch
++     * Generate & rebuild needs setup_tc_ready, and codegen hosts always set
++     * setup_needs_toolchain. When a usable pack exists, also compare against
++     * GitHub /releases/latest so page 0 can prompt for an update. */
++    if (m->setup_needs_toolchain) {
++        m->setup_tc_ready =
++            (m->toolchain_is_ready_cb && m->toolchain_is_ready_cb()) ? true
++                                                                    : false;
++        m->setup_tc_update_available = false;
++        m->setup_tc_local_ver[0] = '\0';
++        m->setup_tc_remote_ver[0] = '\0';
++        /* Host may have just deleted a broken latest/ — surface that on page 0. */
++        if (!m->setup_tc_ready && game && game->toolchain_repair_note) {
++            const char* note = game->toolchain_repair_note();
++            if (note && note[0])
++                safe_copy(m->setup_status, sizeof(m->setup_status), note);
++        }
++        if (m->setup_tc_ready && m->toolchain_update_available_cb) {
++            char local_ver[64] = {0};
++            char remote_ver[64] = {0};
++            if (m->toolchain_update_available_cb(local_ver, sizeof(local_ver),
++                                                remote_ver, sizeof(remote_ver))) {
++                m->setup_tc_update_available = true;
++                safe_copy(m->setup_tc_local_ver, sizeof(m->setup_tc_local_ver),
++                          local_ver);
++                safe_copy(m->setup_tc_remote_ver, sizeof(m->setup_tc_remote_ver),
++                          remote_ver);
++            } else {
++                if (local_ver[0])
++                    safe_copy(m->setup_tc_local_ver,
++                              sizeof(m->setup_tc_local_ver), local_ver);
++                if (remote_ver[0])
++                    safe_copy(m->setup_tc_remote_ver,
++                              sizeof(m->setup_tc_remote_ver), remote_ver);
++            }
++        }
++        if (m->setup_wizard_open) {
++            const bool needs_tools =
++                m->prepare_required_before_continue &&
++                (!m->setup_tc_ready ||
++                 (m->setup_tc_update_available && !m->setup_tc_update_skipped));
++            m->setup_page = needs_tools ? 0 : 1;
++        } else {
++            m->setup_page = 1;
++        }
++    } else {
++        m->setup_page = 1;
++        m->setup_tc_ready = true;
++    }
++
+     // Placeholder display until launcher_binds_load() fills real values from
+     // keybinds.ini / config.ini [KeyMap]. Walk the ACTIVE profile's button
+     // count (SNES 12, PSX 16, ...) so every rebind slot the page will render
+@@ -3836,17 +3916,16 @@ static void lm_write_sidecar_in_dir(const char* dir, const char* name,
          remove(path);
          return;
      }
@@ -555,31 +787,267 @@ index 22062f0..c60997c 100644
 +     * ask for its disc or BIOS again. */
 +    char tmp[LAUNCHER_ATOMIC_TMP_MAX];
 +    FILE* f = launcher_atomic_open(path, "w", tmp, sizeof tmp);
-     if (!f) return;
-     fprintf(f, "%s\n", value);
--    fclose(f);
+     if (!f) {
+         fprintf(stderr,"[launcher] Could not save %s: %s\n",path,strerror(errno));
+         return;
+     }
+-    int failed = fprintf(f, "%s\n", value) < 0;
+-    int write_error = failed ? errno : 0;
+-    if (fclose(f) != 0) { failed = 1; write_error = errno; }
+-    if (failed)
+-        fprintf(stderr,"[launcher] Could not finish saving %s: %s\n",path,
+-            write_error ? strerror(write_error) : "write failed");
++    fprintf(f, "%s\n", value);
 +    (void)launcher_atomic_commit(f, tmp, path);
  }
  
  /* Dashboard-only cartridge hosts do not run finish_setup(), the wizard's
-diff --git a/src/common/launcher_platform_sdl3.c b/src/common/launcher_platform_sdl3.c
-index 8000942..1a18058 100644
---- a/src/common/launcher_platform_sdl3.c
-+++ b/src/common/launcher_platform_sdl3.c
-@@ -176,8 +176,10 @@ bool launcher_platform_open(LauncherPlatform* p, const char* title,
-     // backbuffer on fractional-scale displays (esp. Wayland) instead of a
-     // logical-size buffer the compositor blurs up. RESIZABLE lets us exercise
-     // the live-resize requirement.
--    const SDL_WindowFlags flags =
-+    SDL_WindowFlags flags =
-         SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY;
-+    /* Automated launcher checks must not steal the user's desktop/focus. */
-+    if (getenv("LNG_SCRIPT") && getenv("LNG_TEST_HIDDEN")) flags |= SDL_WINDOW_HIDDEN;
+@@ -4098,7 +4177,7 @@ static void lm_restore_setup_wizard_after_bios(LauncherModel* m, int page) {
  
-     int win_w = logical_w;
-     int win_h = logical_h;
+ /* Apply pending/current BIOS and start Generate & rebuild without the full
+  * first-run wizard (progress modal only). Falls back to the wizard when the
+- * disc is missing. */
++ * disc or toolchain is missing. */
+ static void lm_bios_kick_generate(LauncherModel* m) {
+     if (!m) return;
+     if (m->setup_preparing) return; /* ignore double-clicks / overlapping jobs */
+@@ -4117,6 +4196,21 @@ static void lm_bios_kick_generate(LauncherModel* m) {
+         launcher_model_begin_bios_prepare(m);
+         return;
+     }
++    /* Re-probe: setup_tc_ready may still be false if the wizard never opened. */
++    if (m->setup_needs_toolchain) {
++        if (m->toolchain_is_ready_cb && m->toolchain_is_ready_cb())
++            m->setup_tc_ready = true;
++        if (!m->setup_tc_ready) {
++            /* Missing build tools is a prerequisite, not a failed switch: when
++             * we can send the player to wizard page 0 to install them, keep
++             * their BIOS pick staged so Generate resumes with it. Only drop it
++             * when there is no wizard to come back to. */
++            lm_restore_setup_wizard_after_bios(m, 0);
++            if (!m->setup_wizard_open)
++                lm_bios_revert_uncommitted(m);
++            return;
++        }
++    }
+     if (m->rom_present && m->rom_full[0] &&
+         (m->prepare_with_progress_cb || m->prepare_disc_cb)) {
+         /* Stage disc + BIOS sidecars so the host CLI gets --disc/--bios.
+@@ -4492,10 +4586,11 @@ void launcher_model_finish_setup(LauncherModel* m) {
+     m->setup_error[0] = '\0';
+ }
+ 
+-/* ---- prepare / rebuild background job (one at a time) ---- */
++/* ---- prepare / rebuild / toolchain background job (one at a time) ---- */
+ enum {
+     PREP_JOB_PREPARE = 0,
+     PREP_JOB_REBUILD = 1,
++    PREP_JOB_TOOLCHAIN = 2,
+     PREP_JOB_PGO = 3,
+     PREP_JOB_FMV_TIMING = 4,
+     PREP_JOB_BIOS = 5,
+@@ -4510,12 +4605,14 @@ typedef struct {
+     char out_path[1024];
+     char err[LNG_SETUP_ERROR_CAP];   /* as much as the wizard can show (setup_error) */
+     char progress_msg[256];
++    char zip_path[512];
+     char mod_package[RECOMP_LAUNCHER_MOD_ID_MAX];
+     char mod_feature[RECOMP_LAUNCHER_MOD_ID_MAX];
+     char mod_resource[RECOMP_LAUNCHER_MOD_ID_MAX];
+     char mod_source[RECOMP_LAUNCHER_MOD_PATH_MAX];
+     float progress_pct; /* <0 indeterminate; else 0..1 */
+     int  kind;          /* PREP_JOB_* */
++    int  download;      /* toolchain: non-zero => allow network fetch */
+     int  result;        /* 0 fail, 1 ok */
+     int  selection;     /* original-media pick: publish only on success */
+     int  cancel_requested; /* protected by g_prep_lock */
+@@ -4639,6 +4736,20 @@ static void* prep_thread_main(void* arg) {
+         j->result = mods->feature_resource_import(
+             mods->ctx, j->mod_package, j->mod_feature, j->mod_resource,
+             j->mod_source, j->source, prep_progress_cb, j, j->err, sizeof(j->err));
++    } else if (j->kind == PREP_JOB_TOOLCHAIN) {
++        if (j->m && j->m->ensure_toolchain_with_progress_cb) {
++            j->result = j->m->ensure_toolchain_with_progress_cb(
++                            j->download,
++                            j->zip_path[0] ? j->zip_path : NULL,
++                            j->err, sizeof(j->err),
++                            prep_progress_cb, j)
++                            ? 1
++                            : 0;
++            if (j->result)
++                safe_copy(j->out_path, sizeof(j->out_path), "ok");
++        } else {
++            safe_copy(j->err, sizeof(j->err), "No toolchain ensure callback.");
++        }
+     } else if (j->kind == PREP_JOB_REBUILD) {
+         if (j->m && j->m->rebuild_with_progress_cb) {
+             j->result = j->m->rebuild_with_progress_cb(
+@@ -4855,6 +4966,86 @@ void launcher_model_fmv_timing_confirm_accept(LauncherModel* m) {
+     launcher_model_begin_fmv_timing_locked(m);
+ }
+ 
++bool launcher_model_can_advance_toolchain(const LauncherModel* m) {
++    if (!m || !m->setup_needs_toolchain) return true;
++    if (m->setup_preparing) return false;
++    const int want_update =
++        m->setup_tc_update_available && !m->setup_tc_update_skipped;
++    if (m->setup_tc_ready && !want_update) return true;
++    if (m->setup_tc_auto) return true;
++    return m->setup_tc_zip[0] != '\0';
++}
++
++void launcher_model_skip_toolchain_update(LauncherModel* m) {
++    if (!m || !m->setup_needs_toolchain) return;
++    if (!m->setup_tc_ready || !m->setup_tc_update_available) return;
++    m->setup_tc_update_skipped = true;
++    m->setup_page = 1;
++    m->setup_error[0] = '\0';
++    safe_copy(m->setup_status, sizeof(m->setup_status),
++              "Keeping current toolchain — continue with BIOS and disc.");
++}
++
++void launcher_model_start_ensure_toolchain(LauncherModel* m) {
++    if (!m || m->setup_preparing) return;
++    if (!m->setup_needs_toolchain) {
++        m->setup_tc_ready = true;
++        m->setup_page = 1;
++        return;
++    }
++    const int want_update =
++        m->setup_tc_update_available && !m->setup_tc_update_skipped;
++    if ((m->setup_tc_ready ||
++         (m->toolchain_is_ready_cb && m->toolchain_is_ready_cb())) &&
++        !want_update) {
++        m->setup_tc_ready = true;
++        m->setup_page = 1;
++        m->setup_error[0] = '\0';
++        safe_copy(m->setup_status, sizeof(m->setup_status),
++                  m->setup_tc_native ? "Using existing build tools."
++                                     : "Using existing portable toolchain.");
++        return;
++    }
++    if (!m->ensure_toolchain_with_progress_cb) {
++        safe_copy(m->setup_error, sizeof(m->setup_error),
++                  "Toolchain install is not available in this build.");
++        return;
++    }
++    if (!launcher_model_can_advance_toolchain(m)) {
++        safe_copy(m->setup_error, sizeof(m->setup_error),
++                  "Select a cmake-clang-v1 toolchain zip, or enable automatic download.");
++        return;
++    }
++    memset(&g_prep_job, 0, sizeof(g_prep_job));
++    g_prep_job.m = m;
++    g_prep_job.kind = PREP_JOB_TOOLCHAIN;
++    g_prep_job.progress_pct = -1.0f;
++    /* download: 0 = zip only, 1 = fetch if missing, 2 = force latest update */
++    if (m->setup_tc_native)
++        g_prep_job.download = 0;   /* native tools are checked, never fetched */
++    else if (m->setup_tc_auto)
++        g_prep_job.download = want_update ? 2 : 1;
++    else
++        g_prep_job.download = 0;
++    if (!m->setup_tc_auto && m->setup_tc_zip[0])
++        safe_copy(g_prep_job.zip_path, sizeof(g_prep_job.zip_path), m->setup_tc_zip);
++    m->setup_preparing = true;
++    m->setup_prepare_pulse = 0.0f;
++    m->setup_prepare_fraction = -1.0f;
++    m->setup_error[0] = '\0';
++    safe_copy(m->setup_progress_title, sizeof(m->setup_progress_title),
++              m->setup_tc_native ? "Checking build tools…"
++              : want_update ? "Updating build tools…" : "Installing build tools…");
++    safe_copy(m->setup_status, sizeof(m->setup_status),
++              m->setup_tc_native
++                  ? "Checking for CMake, Ninja, Python 3 and Clang or GCC…"
++              : m->setup_tc_auto
++                  ? (want_update ? "Downloading toolchain update…"
++                                 : "Downloading portable cmake/clang…")
++                  : "Installing toolchain from zip…");
++    prep_spawn_thread(m);
++}
++
+ void launcher_model_start_prepare_disc(LauncherModel* m, const char* source_path) {
+     if (!m || m->setup_preparing) return;
+     if (!m->prepare_with_progress_cb && !m->prepare_disc_cb &&
+@@ -5078,6 +5269,24 @@ void launcher_model_poll_prepare_disc(LauncherModel* m) {
+         return;
+     }
+ 
++    if (kind == PREP_JOB_TOOLCHAIN) {
++        m->setup_progress_title[0] = '\0';
++        if (result) {
++            m->setup_tc_ready = true;
++            m->setup_tc_update_available = false;
++            m->setup_tc_update_skipped = false;
++            m->setup_page = 1;
++            m->setup_error[0] = '\0';
++            safe_copy(m->setup_status, sizeof(m->setup_status),
++                      "Build tools ready — continue with BIOS and disc.");
++        } else {
++            m->setup_status[0] = '\0';
++            safe_copy(m->setup_error, sizeof(m->setup_error),
++                      err[0] ? err : "Toolchain install failed.");
++        }
++        return;
++    }
++
+     if (kind == PREP_JOB_BIOS) {
+         m->setup_progress_title[0] = '\0';
+         if (result) {
+diff --git a/src/common/launcher_model.h b/src/common/launcher_model.h
+index 42aa26c..ce0e68c 100644
+--- a/src/common/launcher_model.h
++++ b/src/common/launcher_model.h
+@@ -424,6 +424,13 @@ typedef struct {
+     bool        rebuild_after_prepare;
+     bool        relaunch_after_rebuild;
+     bool        prepare_required_before_continue;
++    bool        setup_needs_toolchain;   // wizard page 0: required build tools
++    int (*toolchain_is_ready_cb)(void);
++    int (*ensure_toolchain_with_progress_cb)(
++        int download, const char* zip_path, char* err_msg, size_t err_cap,
++        RecompLauncherCPrepareProgressFn on_progress, void* progress_ctx);
++    int (*toolchain_update_available_cb)(char* local_ver, size_t local_cap,
++                                         char* remote_ver, size_t remote_cap);
+     bool        setup_prepare_satisfied; // prepare (+ rebuild if chained) succeeded
+     // The disc check answers "bad" for the selected file because setup
+     // refused it, not because of its header or serial. Set when a failed
+@@ -788,7 +795,15 @@ typedef struct {
+     bool      pgo_confirm_open;      // SYSTEM → VIDEO → Optimize FMV confirm
+     bool      fmv_timing_confirm_open; // SYSTEM → VIDEO → Apply FMV Timing confirm
+     bool      setup_wizard_open;     // first-run BIOS/ROM setup (blocking)
+-    int       setup_page;            // BIOS/ROM confirmation
++    int       setup_page;            // 0 = toolchain, 1 = BIOS/ROM/generate
++    bool      setup_tc_auto;         // Windows portable-tool download (default true)
++    bool      setup_tc_native;       // macOS: the player's own cmake/clang; never downloads
++    bool      setup_tc_ready;        // toolchain resolved / installed
++    bool      setup_tc_update_available; // remote latest newer than local
++    bool      setup_tc_update_skipped;   // user skipped update this session
++    char      setup_tc_local_ver[64];
++    char      setup_tc_remote_ver[64];
++    char      setup_tc_zip[512];     // offline cmake-clang-v1 zip when !auto
+     bool      setup_bios_ok;         // last bios_verify_cb result (or path-only ok)
+     bool      setup_bios_warn;
+     bool      setup_bios_needs_regen; // valid dump but not linked in this binary
+@@ -1883,7 +1898,15 @@ void launcher_model_pgo_confirm_cancel(LauncherModel* m);
+ void launcher_model_request_fmv_timing_optimize(LauncherModel* m);
+ void launcher_model_fmv_timing_confirm_accept(LauncherModel* m);
+ void launcher_model_fmv_timing_confirm_cancel(LauncherModel* m);
+-// Poll prepare/rebuild job; call once per frame while setup_preparing.
++// Kick ensure_toolchain_with_progress. Windows can download/use an offline pack;
++// Linux and macOS verify native tools. Success advances to BIOS/ROM/generate.
++void launcher_model_start_ensure_toolchain(LauncherModel* m);
++// True when the Windows toolchain page can run (auto download, offline zip, or
++// an installed pack). POSIX front ends can always ask the host to check tools.
++bool launcher_model_can_advance_toolchain(const LauncherModel* m);
++// Keep the current pack for this session and leave toolchain page 0.
++void launcher_model_skip_toolchain_update(LauncherModel* m);
++// Poll prepare/rebuild/toolchain job; call once per frame while setup_preparing.
+ // When a prepare fails, the disc check runs again for the selected file: a
+ // setup host answers "bad" for a file its own check refused, so the disc
+ // panel does not say "Disc verified" above setup's refusal.
 diff --git a/src/common/pad_binds.c b/src/common/pad_binds.c
-index 6c7cfc6..42cfc68 100644
+index 4079eaf..c387f3e 100644
 --- a/src/common/pad_binds.c
 +++ b/src/common/pad_binds.c
 @@ -8,6 +8,7 @@
@@ -590,19 +1058,7 @@ index 6c7cfc6..42cfc68 100644
  
  #include <ctype.h>
  #include <stdio.h>
-@@ -102,8 +103,10 @@ static PadGuidMap* alloc_map(PadStore* st, const char* guid) {
-         st->maps[i].deadzone_pct = st->spec->default_deadzone_pct;
-         copy_str(st->maps[i].guid, sizeof(st->maps[i].guid), guid);
-         seed_defaults_into(st->spec, st->maps[i].src);
-+        /* Where an outside launcher writes [mapping] too (spec->words), an empty button there is one the
-+         * player emptied: it stays empty for a controller new to the file. */
-         for (int b = 0; b < spec_count(st->spec); ++b)
--            if (st->global[b][0])
-+            if (st->spec->words || st->global[b][0])
-                 copy_str(st->maps[i].src[b], RUI_PAD_SRC_CAP, st->global[b]);
-         return &st->maps[i];
-     }
-@@ -116,6 +119,42 @@ static int clamp_dz(int pct) {
+@@ -147,6 +148,42 @@ static int clamp_dz(int pct) {
      return pct;
  }
  
@@ -645,7 +1101,7 @@ index 6c7cfc6..42cfc68 100644
  static void parse_mapping_line(const RuiPadSpec* spec,
                                 char dest[][RUI_PAD_SRC_CAP],
                                 const char* key, const char* val) {
-@@ -124,6 +163,13 @@ static void parse_mapping_line(const RuiPadSpec* spec,
+@@ -155,6 +192,13 @@ static void parse_mapping_line(const RuiPadSpec* spec,
      tolower_inplace(kbuf);
      int b = key_index(spec, kbuf);
      if (b < 0) return;
@@ -659,7 +1115,7 @@ index 6c7cfc6..42cfc68 100644
      char vbuf[RUI_PAD_SRC_CAP];
      copy_str(vbuf, sizeof(vbuf), val);
      char* comma = strchr(vbuf, ',');
-@@ -252,6 +298,7 @@ static int key_field_width(const RuiPadSpec* spec) {
+@@ -283,6 +327,7 @@ static int key_field_width(const RuiPadSpec* spec) {
  static void write_ini(PadStore* st, const char* path) {
      const RuiPadSpec* spec = st->spec;
      const int kw = key_field_width(spec);
@@ -667,7 +1123,7 @@ index 6c7cfc6..42cfc68 100644
      char* preserved = NULL;
      size_t preserved_len = 0;
      {
-@@ -284,6 +331,9 @@ static void write_ini(PadStore* st, const char* path) {
+@@ -315,6 +360,9 @@ static void write_ini(PadStore* st, const char* path) {
                              }
                              if (skip) continue;
                              size_t ln = strlen(line);
@@ -677,7 +1133,7 @@ index 6c7cfc6..42cfc68 100644
                              if (preserved_len + ln + 2 > cap) {
                                  cap = (preserved_len + ln + 2) * 2;
                                  char* nb = (char*)realloc(preserved, cap);
-@@ -303,7 +353,9 @@ static void write_ini(PadStore* st, const char* path) {
+@@ -334,7 +382,9 @@ static void write_ini(PadStore* st, const char* path) {
          }
      }
  
@@ -688,7 +1144,7 @@ index 6c7cfc6..42cfc68 100644
      if (!f) {
          free(preserved);
          return;
-@@ -330,7 +382,7 @@ static void write_ini(PadStore* st, const char* path) {
+@@ -361,7 +411,7 @@ static void write_ini(PadStore* st, const char* path) {
  
      fputs("[mapping]\n", f);
      for (int b = 0; b < spec_count(spec); ++b) {
@@ -697,7 +1153,7 @@ index 6c7cfc6..42cfc68 100644
          fprintf(f, "%-*s = %s\n", kw, spec->key_names[b], v);
      }
      fputc('\n', f);
-@@ -343,12 +395,12 @@ static void write_ini(PadStore* st, const char* path) {
+@@ -374,12 +424,12 @@ static void write_ini(PadStore* st, const char* path) {
          fprintf(f, "%-*s = %d\n", kw, "name_custom",
                  st->maps[i].name_custom ? 1 : 0);
          for (int b = 0; b < spec_count(spec); ++b) {
@@ -712,23 +1168,7 @@ index 6c7cfc6..42cfc68 100644
  }
  
  /* An existing file that predates one of the spec's key groups is rewritten so
-@@ -484,8 +536,13 @@ void rui_pad_binds_label(const RuiPadSpec* spec, const char* path,
-         PadGuidMap* m = find_map(st, guid);
-         if (m) src = m->src[b];
-     }
--    if (!src || !src[0]) src = st->global[b];
--    if (!src || !src[0]) src = spec->defaults[b];
-+    if (spec->words) {
-+        /* A controller's section is always whole (alloc_map), and an empty value means no button. */
-+        if (!src) src = st->global[b];
-+    } else {
-+        if (!src || !src[0]) src = st->global[b];
-+        if (!src || !src[0]) src = spec->defaults[b];
-+    }
-     if (!src || !src[0]) copy_str(out, (size_t)cap, "(unbound)");
-     else copy_str(out, (size_t)cap, src);
- }
-@@ -498,7 +555,10 @@ void rui_pad_binds_set(const RuiPadSpec* spec, const char* path,
+@@ -530,7 +580,10 @@ void rui_pad_binds_set(const RuiPadSpec* spec, const char* path,
      if (b < 0 || b >= spec_count(spec)) return;
      PadGuidMap* m = alloc_map(st, guid);
      if (!m) return;
@@ -740,16 +1180,16 @@ index 6c7cfc6..42cfc68 100644
      write_ini(st, st->path);
  }
  
-@@ -509,6 +569,7 @@ void rui_pad_binds_reset(const RuiPadSpec* spec, const char* path,
-     PadGuidMap* m = alloc_map(st, guid);
-     if (!m) return;
-     seed_defaults_into(spec, m->src);
+@@ -546,6 +599,7 @@ void rui_pad_binds_reset(const RuiPadSpec* spec, const char* path,
+     } else {
+         seed_defaults_into(spec, m->src);
+     }
 +    if (spec->shared_follows) seed_defaults_into(spec, st->global);
      write_ini(st, st->path);
  }
  
 diff --git a/src/common/pad_binds.h b/src/common/pad_binds.h
-index e125c3d..798b1b7 100644
+index 2fe05cb..71ddb06 100644
 --- a/src/common/pad_binds.h
 +++ b/src/common/pad_binds.h
 @@ -28,7 +28,7 @@ extern "C" {
@@ -761,10 +1201,10 @@ index e125c3d..798b1b7 100644
  #define RUI_PAD_GUID_CAP    40
  #define RUI_PAD_NAME_CAP    64
  
-@@ -62,6 +62,15 @@ typedef struct RuiPadSpec {
-     // order, where the d-pad starts at index 4 — an offset, not a reordering:
-     // that identity order is what n64_binds.c and the host both address by.
-     int cardinal_first;
+@@ -67,6 +67,15 @@ typedef struct RuiPadSpec {
+     // has no wheel layout and a wheel starts on the gamepad defaults.
+     const char* const* wheel_defaults;
+     int wheel_deadzone_pct;
 +    // SDL's names and this console's words for them, in pairs, NULL-terminated ("leftshoulder", "LB", ..., 0):
 +    // applied to what the file says and to a captured button. Giving it also keeps the file's values whole:
 +    // capitals, every source of a list ("A, DPadUp"), and an empty value for no button, as an outside launcher
@@ -776,33 +1216,39 @@ index e125c3d..798b1b7 100644
 +    int shared_follows;
  } RuiPadSpec;
  
- // Load `path` (or seed defaults). Forces a re-read even if already loaded.
+ #define RUI_PAD_BINDS_HAS_WHEEL 1
 diff --git a/src/consoles/psx/psx_binds.c b/src/consoles/psx/psx_binds.c
-index d5d3db3..b5b3e1e 100644
+index 4ca513d..1c16714 100644
 --- a/src/consoles/psx/psx_binds.c
 +++ b/src/consoles/psx/psx_binds.c
-@@ -9,6 +9,7 @@
- #include "psx_binds.h"
+@@ -10,6 +10,7 @@
  #include "psx_profile.h"          // LNG_PSX_PAD_BUTTON_COUNT (rebind-spec order)
  #include "launcher_sdlcompat.h"   // SDL header (2 or 3)
+ #include "launcher_ini.h"
 +#include "launcher_atomic_file.h"
  
  #include <ctype.h>
  #include <stdio.h>
-@@ -106,8 +107,10 @@ static const char* psx_kb_scancode_to_name(SDL_Scancode sc) {
-     return (n && n[0]) ? n : "None";
+@@ -137,6 +138,7 @@ static void psx_kb_write_player_keys(FILE* f, int p) {
+     }
  }
  
 +/* Whole or not at all (launcher_atomic_file.h): a crash mid-write used to leave an empty keybinds.ini. */
  static void psx_kb_write_ini(const char* path) {
+     if (s_host_players) {
+         /* Reuse the shared surgical writer instead of replacing the host's
+@@ -155,7 +157,8 @@ static void psx_kb_write_ini(const char* path) {
+         }
+         return;
+     }
 -    FILE* f = fopen(path, "w");
 +    char tmp[LAUNCHER_ATOMIC_TMP_MAX];
 +    FILE* f = launcher_atomic_open(path, "w", tmp, sizeof tmp);
      if (!f) return;
      fprintf(f,
          "# PSXRecomp Keyboard Keybinds (keyboard -> DualShock).\n"
-@@ -128,7 +131,7 @@ static void psx_kb_write_ini(const char* path) {
-         }
+@@ -168,7 +171,7 @@ static void psx_kb_write_ini(const char* path) {
+         psx_kb_write_player_keys(f, p);
          fprintf(f, "\n");
      }
 -    fclose(f);
@@ -810,7 +1256,7 @@ index d5d3db3..b5b3e1e 100644
  }
  
  // Key indices present ONLY in psx_keybinds.c's vocabulary (never in
-@@ -188,10 +191,12 @@ static int psx_kb_load_ini(const char* path) {
+@@ -240,10 +243,12 @@ static int psx_kb_parse_ini(const char* path, PsxKbMap binds, PsxKbMap binds_alt
          while (*val && isspace((unsigned char)*val)) ++val;
          size_t vl = strlen(val); while (vl > 0 && isspace((unsigned char)val[vl-1])) val[--vl] = '\0';
          for (char* c = key; *c; c++) *c = (char)tolower((unsigned char)*c);
@@ -825,8 +1271,23 @@ index d5d3db3..b5b3e1e 100644
              if (comma) {
                  *comma = '\0';
                  alt_val = comma + 1;
+diff --git a/src/consoles/psx/psx_menu_provider.cpp b/src/consoles/psx/psx_menu_provider.cpp
+index a8f9032..bd86587 100644
+--- a/src/consoles/psx/psx_menu_provider.cpp
++++ b/src/consoles/psx/psx_menu_provider.cpp
+@@ -88,8 +88,8 @@ const RecompRuntimeUiItem g_session_rows[] = {
+     {"graphics.internal_resolution", "Graphics", "Internal resolution",
+      "Render the 3D picture at a higher scale. Higher is sharper and uses more GPU.",
+      RECOMP_RUNTIME_UI_CHOICE, 0, 6, 1, kIresChoices, 7, nullptr},
+-    {"graphics.pgxp", "Graphics", "PGXP precision",
+-     "Steadier 3D: polygons stop wobbling and textures stop warping. Applies with a quick restart.",
++    {"graphics.pgxp", "Graphics", "Wobble fix",
++     "Keeps textures straight and edges steady; the PS1 bends and shakes them. Applies with a quick restart.",
+      RECOMP_RUNTIME_UI_BOOL, 0, 1, 1, nullptr, 0, nullptr},
+     {"graphics.antialiasing", "Graphics", "Antialiasing",
+      "Smooth jagged edges of the finished picture.",
 diff --git a/src/consoles/psx/psx_pad_binds.c b/src/consoles/psx/psx_pad_binds.c
-index afc6693..a45ba44 100644
+index afc6693..4401433 100644
 --- a/src/consoles/psx/psx_pad_binds.c
 +++ b/src/consoles/psx/psx_pad_binds.c
 @@ -22,14 +22,25 @@ static const char* const kPsxPadKeyName[LNG_PSX_PAD_BUTTON_COUNT] = {
@@ -858,18 +1319,17 @@ index afc6693..a45ba44 100644
  /* Files written before the analog stick keys existed carry neither prefix;
   * finding neither means the file predates them and is rewritten. */
  static const char* const kPsxLegacyProbe[] = { "ls_", "rs_", 0 };
-@@ -52,6 +63,9 @@ static const RuiPadSpec kPsxPadSpec = {
+@@ -52,6 +63,8 @@ static const RuiPadSpec kPsxPadSpec = {
      9,                                  /* the width shipped files already use */
      kPsxSeed,
      kPsxLegacyProbe,
-+    0,                                  /* the d-pad comes first */
-+    kPsxPadWords,
-+    1,                                  /* RecompLauncher's row shows [mapping] */
++    .words = kPsxPadWords,              /* by name: a field added in the middle must not take their place */
++    .shared_follows = 1,                /* RecompLauncher's row shows [mapping] */
  };
  
  void rui_psx_pad_binds_init(const char* path) {
 diff --git a/src/consoles/psx/psx_profile.h b/src/consoles/psx/psx_profile.h
-index 405d756..2529165 100644
+index a7eac95..fac8cd7 100644
 --- a/src/consoles/psx/psx_profile.h
 +++ b/src/consoles/psx/psx_profile.h
 @@ -70,9 +70,23 @@ static const char* const kPanelsSettingsPsx[]   =
@@ -895,16 +1355,128 @@ index 405d756..2529165 100644
 +    "*.m3u",
      "*.car",
      "*.sbi",
- };
-@@ -126,7 +140,7 @@ static const SystemProfile kSystemProfilePsx = {
+     "*.chd",
+@@ -165,7 +179,7 @@ static const SystemProfile kSystemProfilePsx = {
      /* screen_kind_names */ NULL,   /* legacy Raw/CRT/Composite/Trinitron set */
      /* screen_kind_count */ 0,
      /* rom_filter        */ { kPsxDiscPatterns, LNG_PSX_DISC_PATTERN_COUNT,
--                              "PlayStation disc / SBI (.cue/.bin/.car/.sbi)" },
+-                              "PlayStation disc / SBI (.cue/.bin/.car/.sbi/.chd)" },
 +                              "PlayStation disc (.cue/.chd/.pbp/.bin/.img/.ccd/.mds/.mdf/.iso/.m3u/.car/.sbi)" },
      /* renderer_labels   */ NULL,
-     /* hide_audio_freq   */ 0,
+     /* hide_audio_freq   */ 1,       // psxrecomp opens audio at its built-in rate; Volume only
      /* brand             */ "brand_psx.tga",
+diff --git a/src/recomp_launcher.h b/src/recomp_launcher.h
+index a7fde1b..5963756 100644
+--- a/src/recomp_launcher.h
++++ b/src/recomp_launcher.h
+@@ -2681,8 +2681,14 @@ typedef struct RecompLauncherCGameInfo {
+      * prompt instead of the full Generate & rebuild first-run page. */
+     int prepare_required_before_continue;
+ 
+-    /* Retired toolchain setup fields. Kept for source/ABI compatibility;
+-     * launchers ignore them and never install or probe player build tools. */
++    /* ---- portable toolchain step (appended; local codegen hosts) ----------
++     * When setup_needs_toolchain is 1, the first-run wizard shows a page to
++     * download cmake-clang-v1 or pick an offline zip before BIOS/ROM/generate.
++     * toolchain_is_ready: optional quick check (usable local cmake/clang).
++     * ensure_toolchain_with_progress: download==0 zip/cache only; 1 = download
++     * if missing; 2 = force GitHub /releases/latest (update). Empty zip_path
++     * with download==0 resolves cache only. See toolchain_update_available
++     * (appended below) for remote newer-than-local prompts. */
+     int setup_needs_toolchain;
+     int (*toolchain_is_ready)(void);
+     int (*ensure_toolchain_with_progress)(
+@@ -2708,13 +2714,16 @@ typedef struct RecompLauncherCGameInfo {
+      * Appended for ABI stability; zero-init keeps every existing host dark. */
+     int  setup_wizard_supported;
+ 
+-    /* Retired toolchain update callback; retained for source/ABI layout and
+-     * never called by the launcher. */
++    /* Optional: return 1 when the installed cmake-clang-v1 pack is older than
++     * GitHub /releases/latest (fills local/remote version strings). Wizard
++     * keeps page 0 open to prompt Update / Skip. NULL => no update checks.
++     * Appended for ABI stability. */
+     int (*toolchain_update_available)(char* local_ver, size_t local_cap,
+                                       char* remote_ver, size_t remote_cap);
+ 
+-    /* Retired toolchain repair callback; retained for source/ABI layout and
+-     * never called by the launcher. */
++    /* Optional: after toolchain_is_ready returns 0, a short note when the host
++     * removed a broken cache (failed clang/lld smoke test). NULL/empty => none.
++     * Appended for ABI stability. */
+     const char* (*toolchain_repair_note)(void);
+ 
+     /* Optional copy for a host-defined aspect cycle. When NULL, the row keeps
+diff --git a/tests/launcher_hotkey_store_test.c b/tests/launcher_hotkey_store_test.c
+index 9a01ec9..480603d 100644
+--- a/tests/launcher_hotkey_store_test.c
++++ b/tests/launcher_hotkey_store_test.c
+@@ -14,8 +14,8 @@ int main(int argc, char **argv) {
+     g_launcher_config_path = argv[1];
+     memset(&model, 0, sizeof model);
+     reload_hotkey_display(&model);
+-    assert(!strcmp(model.hotkeys[LNG_HK_QUICK_SAVE], "F5"));
+-    assert(!strcmp(model.hotkeys[LNG_HK_QUICK_LOAD], "Shift+F5"));
++    assert(!strcmp(model.hotkeys[LNG_HK_QUICK_SAVE], "Shift+F1"));
++    assert(!strcmp(model.hotkeys[LNG_HK_QUICK_LOAD], "Ctrl+F1"));
+     launcher_binds_set_hotkey(&model, LNG_HK_QUICK_SAVE, SDLK_F3, SDL_KMOD_CTRL);
+     launcher_binds_set_hotkey(&model, LNG_HK_QUICK_LOAD, SDLK_F4, 0);
+     memset(&model, 0, sizeof model);
+diff --git a/tests/launcher_setup_confirm_test.c b/tests/launcher_setup_confirm_test.c
+index 8abc9cd..fd54505 100644
+--- a/tests/launcher_setup_confirm_test.c
++++ b/tests/launcher_setup_confirm_test.c
+@@ -72,16 +72,13 @@ static LauncherModel* make_model(void) {
+ }
+ 
+ static int toolchain_ready;
+-static int toolchain_probe_calls;
+ 
+ static int fake_toolchain_ready(void) {
+-    ++toolchain_probe_calls;
+     return toolchain_ready;
+ }
+ 
+ static int fake_toolchain_outdated(char* local, size_t local_cap,
+                                   char* remote, size_t remote_cap) {
+-    ++toolchain_probe_calls;
+     snprintf(local, local_cap, "1");
+     snprintf(remote, remote_cap, "2");
+     return 1;
+@@ -100,27 +97,26 @@ static void test_built_launcher_skips_toolchain_page(void) {
+     game.toolchain_update_available = fake_toolchain_outdated;
+     remove("rom.cfg");
+ 
+-    toolchain_probe_calls = 0;
+     toolchain_ready = 1;
+     launcher_model_init(m, &settings, &game, NULL);
+-    expect(m->setup_wizard_open && m->setup_page == 1 && !toolchain_probe_calls,
++    expect(m->setup_wizard_open && m->setup_page == 1 && m->setup_tc_update_available,
+            "a completed build does not prompt for a toolchain update");
+ 
+     toolchain_ready = 0;
+     launcher_model_init(m, &settings, &game, NULL);
+-    expect(m->setup_wizard_open && m->setup_page == 1 && !toolchain_probe_calls,
++    expect(m->setup_wizard_open && m->setup_page == 1 && !m->setup_tc_ready,
+            "a completed build can confirm media without build tools installed");
+ 
+     game.prepare_required_before_continue = 1;
+     launcher_model_init(m, &settings, &game, NULL);
+-    expect(m->setup_wizard_open && m->setup_page == 1 && !toolchain_probe_calls,
+-           "legacy generation flags cannot restore the retired toolchain page");
++    expect(m->setup_wizard_open && m->setup_page == 0,
++           "a setup host still prompts when generation needs build tools");
+ 
+     toolchain_ready = 1;
+     game.toolchain_update_available = NULL;
+     launcher_model_init(m, &settings, &game, NULL);
+-    expect(m->setup_wizard_open && m->setup_page == 1 && !toolchain_probe_calls,
+-           "media confirmation does not probe legacy build tools");
++    expect(m->setup_wizard_open && m->setup_page == 1,
++           "a setup host with working build tools goes directly to media");
+     free(m);
+ }
+ 
 diff --git a/tests/psx_pad_binds_test.c b/tests/psx_pad_binds_test.c
 new file mode 100644
 index 0000000..fdb7066
@@ -1035,3 +1607,15 @@ index 0000000..fdb7066
 +    printf(s_fails ? "psx pad binds: %d FAILED\n" : "psx pad binds: OK\n", s_fails);
 +    return s_fails ? 1 : 0;
 +}
+diff --git a/tests/snes_home_files_draw_test.cpp b/tests/snes_home_files_draw_test.cpp
+index 7e05a56..108b474 100644
+--- a/tests/snes_home_files_draw_test.cpp
++++ b/tests/snes_home_files_draw_test.cpp
+@@ -47,6 +47,7 @@ bool launcher_pick_folder(const char*, char*, size_t) { return false; }
+ bool launcher_pick_file(const char*, const char* const*, int, const char*, char*, size_t) { return false; }
+ bool launcher_pick_save_file(const char*, const char* const*, int, const char*, char*, size_t) { return false; }
+ bool launcher_file_picker_selftest(void) { return true; }
++void launcher_files_set_wait_hook(void (*)(void)) {}
+ }
+ 
+ // ---- the host's side of the file ----

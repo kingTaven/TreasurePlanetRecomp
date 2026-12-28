@@ -1,5 +1,5 @@
 [game]
-name = "TreasurePlanet"
+name = "Treasure Planet"
 id = "SCUS-94647"
 players = 1
 exe = "disc/SCUS_946.47"
@@ -42,22 +42,41 @@ other_releases = [
 seeds = "seeds/ghidra_funcs.txt"
 out_dir = "generated"
 strict = true
-mod_function_entry_funcs = ["0x8001D048", "0x8003C600", "0x8003BB74", "0x8009D69C", "0x8009D6B4", "0x8006BD40", "0x8003C8BC", "0x8003C180"]   # the mod's entry hooks (TP_HOOK_* in src/mods/tp_game.h)
+mod_function_entry_funcs = ["0x8001D048", "0x8001BE50", "0x8001B6D0", "0x8003C600", "0x8003BB74", "0x8009D69C", "0x8009D6B4", "0x8006BD40", "0x8003C8BC", "0x8003C180", "0x8001AEC4", "0x80090DA4", "0x80091ECC", "0x800327B0", "0x800308B4"]   # the mod's entry hooks (TP_HOOK_* in src/mods/tp_game.h)
 
 [runtime]
 window_title = "TreasurePlanet Recompiled"
 memcard_dir = "saves"
 overlay_cache = true
+# frame_end (0x8001BCCC) waits for its second screen in a loop at 0x8001BDF0: `jal VSync(-1)`, `lw v1, target`, `slt`,
+# `bnez` back. VSync (0x80075A30) looks at the video chip's status and a timer on its way, but for -1 it gives back the
+# count of screens alone, and only the VBlank interrupt raises that; what it stores are its own saved registers. So the
+# framework may go straight to the next device event (psxrecomp/docs/config_schema.md, idle_skip_poll_sites).
+# PSX_IDLE_SKIP=0 runs every round.
+idle_skip = true
+idle_skip_poll_sites = ["0x8001BDF0"]
+
+# Steady Speed (a mod, off by default, src/mods/tp_pace.c): while it opens the gate, the game's code costs half its cycles;
+# screen, sound and disc keep theirs. Without the mod every instruction costs what it does on a PlayStation.
+[timing]
+guest_cycle_scale = 2
+guest_cycle_scale_gated = true
+guest_cycle_scale_batch = true
 
 [video]
-renderer = "software"
+renderer = "opengl"
 aspect_ratio = "16:9"
-# The software renderer draws on one CPU core and manages only 36-44 fps at 3x and 4x Internal
-# resolution, so it stops at 2x; OpenGL keeps 1x-4x.
+# Where OpenGL can't start, the picture is drawn on one CPU core, and that manages only 36-44 fps at 3x and 4x Internal
+# resolution: there it stops at 2x.
 software_max_supersampling = 2
-# "Perspective textures" never reaches a triangle in this game: the framework can't follow its vertex
-# packets back to their depth. So the launcher hides the box and ignores a saved tick.
-offer_perspective_textures = false
+# The PlayStation rounds every corner of a shape to whole pixels and stretches textures flat, so shapes shiver and
+# textures bend and swim. This draws the picture from the exact places instead; the game itself runs the same. It is
+# one switch in the settings ("Wobble fix"), and this is what it starts at.
+wobble_fix = true
+# The PlayStation puts a pattern of dots over shaded surfaces, to fake more colors than it has. At four times its
+# resolution they look like grain, and the game drew none before 0.3.0. "on" (the PlayStation's own) and "fine" are in
+# the settings ("Dithering"); the button "Faithful" switches them on.
+dithering = "off"
 
 [widescreen]
 hud_sprt_squash = true
@@ -74,6 +93,9 @@ vxrange_sites = ["0x80062CBC",   # world_polys_draw's far-vertex x test (see the
 # whatever this says; keys pressed on a controller's seat are the D-pad alone, as there (the aiming in the shooting
 # games starts slowly with the D-pad and at full speed with a stick at full tilt).
 default_mode = "analog"
+# A new install plays with the controller that is plugged in, without a visit to the launcher's Input box, and with the
+# keyboard (it plays in this seat too). settings.toml keeps what the player picks.
+p1_device = "auto"
 dpad_keys_move_stick = false
 multitap_analog = true
 # A push counts the same in every direction and is full from about four fifths on, as on the PlayStation's own pad.

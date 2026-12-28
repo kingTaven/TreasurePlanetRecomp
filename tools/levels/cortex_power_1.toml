@@ -1,0 +1,19 @@
+# Crash 1's level Cortex Power (S0000003) as a custom level of its own, whole and at full detail. Built by
+# tools/crash/make_crash.py from the player's own two discs, or with tp_customlevel.py and --nsf.
+id = "cortex-power-1"
+name = "Cortex Power 1"        # as the menus show it
+description = "Crash Bandicoot's level Cortex Power, whole, to run through as Jim or as Crash (F11). Start it from \"Warp to ...\" on the title screen, or with Level Select."
+file = "CORTEX1"
+donor = "LEVEL2"
+draw_distance = 32767
+needs = ["treasureplanet.debug/start-level"]   # "Warp to ..." on the title screen: without it nobody could get in
+
+[spawn]                       # the level runs from here toward +y, 31,600 units: most of a world's 32,767
+at = [3000, 1000, 1200]
+facing = [0, 1]
+
+[source]
+kind = "crash1"
+nsf = "S0000003.NSF"          # give the real place with --nsf
+scale = 0.28
+full = true

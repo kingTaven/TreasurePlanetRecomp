@@ -11,6 +11,7 @@
 #include "tp_hud.h"
 #include "tp_log.h"
 #include "tp_platform.h"
+#include "gpu_render.h"
 #include "host_osd.h"
 #include <stdio.h>
 
@@ -234,6 +235,26 @@ static void tp_options_sync(int loaded) {
     tp_opt_sync(&ws_opts[1], loaded);                             /* EXE data, signature-gated */
 }
 
+/* ------------------------------------------------------------- the level map --
+ * A picture of its own size in a frame, black beside it at 16:9. The counters beside a planet slide out past the frame
+ * while the globe turns, and on the PS1 the screen's edge hides that. So the strips beside the picture are kept black
+ * there, and what stands at the screen's edges stands where it does at 4:3.
+ * A level change sets the new number while the old scene still shows: the loading screen's first frame, or the game's
+ * tick running on (a save state was loaded), says the new one is up. */
+static int ws_map;
+static int tp_ws_on_map(void) {
+    static uint32_t slot = TP_SLOT_NONE, tick, loading;
+    static int changing;
+    const uint32_t now = tp_r32(TP_LEVEL_CUR), t = tp_r32(TP_GAME_TICK), l = tp_r32(TP_LOADSCREEN_FRAMES);
+    if (now != slot) { slot = now; tick = t; loading = l; changing = 1; }
+    if (changing && t == tick && l == loading) return ws_map;
+    changing = 0;
+    return slot == TP_SLOT_HUB;
+}
+void tp_widescreen_map_sides(void) {
+    if (ws_map && psx_mod_widescreen_x_margin() > 0) gr_wide_clear_margins(0, 0, 512, 0, 3);    /* both pictures, both sides */
+}
+
 /* -------------------------------------------------------------- every frame -- */
 void tp_widescreen_frame(void) {
     if (!psx_mod_game_started()) return;                     /* BIOS boot: RAM not ours yet */
@@ -249,6 +270,9 @@ void tp_widescreen_frame(void) {
     if (m < 0) m = 0;
     static int32_t last_m = -1;
     if (m != last_m) { tp_log_detail(TPL_WIDE, "margin %d", (int)m); last_m = m; }
+    ws_map = tp_ws_on_map();
+    tp_widescreen_map_sides();
+    if (ws_map) m = 0;
     tp_ws_debugtext(m);
     tp_ws_prompts(m);
     if (tp_r32(TP_LEVEL_CUR) == TP_SLOT_TITLE) tp_title_widescreen(m);

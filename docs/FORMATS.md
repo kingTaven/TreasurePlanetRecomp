@@ -8,16 +8,16 @@ Expansion memory.
 | Offset | Content |
 |---|---|
 | +0x00 | tag `0xFE070200` |
-| +0x04 | u16 texture entries, u16 colours (at most 128) |
+| +0x04 | u16 texture entries, u16 colors (at most 128) |
 | +0x08 | u8 first seam entry, u8 -, u8 parts, u8 seam entries used |
 | +0x10, +0x18 | u16,u16 bytes per frame (vertices x 4) |
 | +0x14 | -> texture entries, 12 bytes: `clut|v0u0`, `tpage|v1u1`, `pad|v2u2` |
-| +0x1C | -> colours, 4 bytes: GPU command byte, then B, G, R |
-| +0x20 | 48 pointers: 4 parts x 2 variants x 3 `[start, end)` triangle lists: 0 coloured (G3), 1 G3 + draw mode, 2 textured (GT3) |
+| +0x1C | -> colors, 4 bytes: GPU command byte, then B, G, R |
+| +0x20 | 48 pointers: 4 parts x 2 variants x 3 `[start, end)` triangle lists: 0 colored (G3), 1 G3 + draw mode, 2 textured (GT3) |
 
 Triangle, 8 bytes: word 0 bits 4-12 / 13-21 / 22-30 vertex indices, bit 31 cull back
-face, bits 0-1 depth bias; word 1 bits 0-6 / 7-13 / 14-20 colour indices, 21-31
-texture entry. A colour word **must** carry the GPU command byte (`0x30` for G3):
+face, bits 0-1 depth bias; word 1 bits 0-6 / 7-13 / 14-20 color indices, 21-31
+texture entry. A color word **must** carry the GPU command byte (`0x30` for G3):
 without it the triangles draw nothing.
 
 **Seam table**: 4-byte entries right after the last part's lists (the end pointer of
@@ -89,11 +89,16 @@ A set:
 | +2 | u16 anchors (model +0x08 low half) |
 | +4, +6 | u16 first vertex of Jim's block, its length |
 | +8 | u16 record count |
-| +10, +12 | u16 colours, triangles |
+| +10, +12 | u16 colors, triangles |
 | +16 | 16-character label |
 | +32 | u16 frame count per record (padded to 4 bytes) |
-| then | colours (u32, with the GPU command byte), triangles (8 bytes, vertex indices relative to Jim's block), frames (u32 per Jim vertex, every frame of every record in order) |
+| then | colors (u32, with the GPU command byte), triangles (8 bytes, vertex indices relative to Jim's block), frames (u32 per Jim vertex, every frame of every record in order) |
 
 A rider matches a set when vertex count, anchors, record count and every record's
 frame count are equal.
 
+## Level files
+
+How the game's level files are laid out is described at the top of the tools that read and write them, in `tools/levels`:
+`tp_lpf.py` (the files a level consists of), `tp_place.py` (its placement file), `tp_world.py` (its world), `tp_crashtex.py`
+(textures and palettes) and `tp_points.py` (named points). `tp_crashscene.py` describes the scenery file of Cortex Power 1.

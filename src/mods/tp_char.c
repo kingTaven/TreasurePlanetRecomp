@@ -28,7 +28,14 @@ static unsigned cr_nref = 0;
 const tp_char_state *tp_char(void) { return &cr; }
 int tp_char_owns(uint32_t addr) { return cr.base && addr >= cr.base && addr < cr.buf; }
 
-void tp_char_activate(void) { (void)tp_mem_reserve_all(); }
+void tp_char_activate(void) {
+    (void)tp_mem_reserve_all();
+    tp_mem_note(&cr, sizeof cr);
+    tp_mem_note(cr_jim_slots, sizeof cr_jim_slots);
+    tp_mem_note(&cr_jim_nv, sizeof cr_jim_nv); tp_mem_note(&cr_jim_radius, sizeof cr_jim_radius);
+    tp_mem_note(cr_ref, sizeof cr_ref); tp_mem_note(&cr_nref, sizeof cr_nref);
+    tp_spin_notes(); tp_att_notes(); tp_ride_notes();
+}
 
 /* ------------------------------------------------------------------- 1. the blob --
  * TPCR header: 12 u32 in the order below (docs/FORMATS.md). The relocation list holds
@@ -129,7 +136,7 @@ static int tp_char_swap_in(int force) {
     const unsigned nv = tp_r16(inst + TP_INST_NV);
     if (!tp_char_load(nv)) return 0;
     if (cr.src_nv != nv && !force) {
-        tp_note(3000, "Crash: no crash_tp_%u.bin for this Jim (%u vertices) - run build_crash.ps1", nv, nv);
+        tp_note(3000, "Crash: his files are missing (crash_tp_%u.bin). Run Add-Crash-Bandicoot in the game's folder", nv);
         tp_log(TPL_CHAR, "F11 refused: player model %08X has %u vertices (loaded blob is for %u)", tp_r32(inst + TP_INST_MODEL), nv, cr.src_nv);
         return 0;
     }
@@ -204,7 +211,7 @@ static int tp_char_swap_in(int force) {
                 if (st >= cr.base && st + 4u * n <= cr.buf) tp_copy_words(st, jt, 4u * n);
             }
         } else tp_log(TPL_CHAR, "seam table NOT copied (Jim %08X, Crash %08X)", jt, ct);
-    } else tp_log(TPL_CHAR, "old blob without seam-table room - rebuild it with build_crash.ps1");
+    } else tp_log(TPL_CHAR, "old blob without seam-table room - make it again with tools/crash/make_crash.py");
 
     /* His vertex buffer. Every other reference to Jim's buffer (and to its 8-byte header,
      * which instance +0x18 points at) must see his too: a second draw pass (glide) and
@@ -295,7 +302,7 @@ static void tp_char_toggle(int force) {
     else (void)tp_char_swap_in(force);
 }
 
-void tp_char_frame(void) {
+static void tp_char_run(void) {
     static tp_edge f11, f7;
     static int reload_pending = 0;
     tp_char_watch();
@@ -315,4 +322,23 @@ void tp_char_frame(void) {
         return;
     }
     if (tp_key_pressed(TP_KEY_F11, &f11)) tp_char_toggle(tp_shift_held());
+}
+
+void tp_char_frame(void) { tp_char_run(); tp_mem_notes_keep(); }
+
+/* Notes out of a damaged file must not lead anywhere outside our tables. */
+static int tp_char_sane(void) {
+    return cr.nslots <= TP_CR_MAX_SLOTS && cr_nref <= TP_CR_MAX_REFS && cr.nvbuf <= 0xFFFFu && cr.nv <= cr.nvbuf
+        && tp_spin_sane() && tp_att_sane() && tp_ride_sane();
+}
+
+/* Before the notes (0.2.0 and older) F11 went by what was loaded and swapped in before the state came: Jim's own data over the
+ * wrong Jim, or a Crash whose memory the state had emptied. */
+void tp_char_state_loaded(void) {
+    if (!tp_mem_notes_load() || !tp_char_sane()) {               /* made before our first frame: nothing of his is in it */
+        tp_char_unload();
+        cr_nref = 0;
+        tp_spin_none(); tp_att_begin(); tp_ride_none();
+    }
+    tp_log(TPL_CHAR, "save state loaded: %s", cr.on ? "Crash is in" : tp_ride_on() ? "Crash is riding" : "Jim");
 }

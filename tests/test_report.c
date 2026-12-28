@@ -56,10 +56,10 @@ static void wipe(void) {
     tp_list_dir(RT, "", rm_each, (void *)RT);
 }
 
-typedef struct { char names[8][64]; int n; } zips;
+typedef struct { char names[24][64]; int n; } zips;
 static void zip_seen(const char *name, void *ctx) {
     zips *z = (zips *)ctx;
-    if (z->n < 8) snprintf(z->names[z->n++], 64, "%s", name);
+    if (z->n < 24) snprintf(z->names[z->n++], 64, "%s", name);
 }
 static int count_zips(zips *z) {
     z->n = 0;
@@ -406,8 +406,69 @@ void test_report(void) {
     put("psx_freeze_heartbeat.json", "{\n  \"frame_count\":200,\n  \"automatic_freeze_dumps\":1,\n  \"fatal\":null\n}\n");
     tp_report_exit();
     CHECK(fake_report_asks(NULL) == asks + 2 && count_zips(&zl) == 4, "a window close after a freeze dump: nothing");
+    /* the file's last wedge_kind is how the run stood, a dump alone may be a stall that passed (2026-12-27) */
+    static const struct { int kind; const char *dump; int asked; const char *what; } seen[] = {
+        { 0, "hard_freeze", 0, "it stood still and went on again (a slow start): nothing" },
+        { 1, "hard_freeze", 1, "it stands still when the signal comes: asked" },
+        { 5, "spin_freeze", 1, "stuck in a loop while screens go by: asked" },
+        { 3, "slow_frames", 0, "only very slow: nothing" },
+        { 0, "requested",   0, "a dump somebody asked for: nothing" },
+    };
+    const char *dump_name = "psx_freeze_dump_psx-runtime_1_0.json";
+    int zips = 4, asked_n = asks + 2;
+    char text[200];
+    for (size_t i = 0; i < sizeof seen / sizeof seen[0]; ++i) {
+        tp_report_reset();
+        fake_report_wanted(1);
+        tp_report_start();
+        fake_report_wanted(0);
+        for (int k = 0; k < 200; ++k) tp_report_frame();
+        put("psx_last_run_report.json", by_term);
+        snprintf(text, sizeof text, "{\n  \"wedge_kind\":%d,\n  \"automatic_freeze_dumps\":1,\n  \"fatal\":null\n}\n", seen[i].kind);
+        put("psx_freeze_heartbeat.json", text);
+        snprintf(text, sizeof text, "{\n  \"wedge_kind_name\": \"%s\"\n}\n", seen[i].dump);
+        put(dump_name, text);
+        tp_report_exit();
+        zips += seen[i].asked;
+        asked_n += seen[i].asked;
+        CHECK(fake_report_asks(&asked) == asked_n && count_zips(&zl) == zips && (!seen[i].asked || strstr(asked, "froze")), "%s", seen[i].what);
+    }
     remove(RT "psx_last_run_report.json");
-    remove(RT "psx_freeze_heartbeat.json");
+    /* ended from outside (Task Manager), so the next start says how it stood */
+    static const struct { int kind; const char *dump, *says, *what; } next[] = {
+        { 0, "hard_freeze", NULL, "a stall that passed, then ended from outside: nothing" },
+        { 1, "hard_freeze", "it froze", "frozen, then ended: said" },
+        { 3, "slow_frames", "ran very slowly", "very slow, then ended: said, not called frozen" },
+        { -1, "hard_freeze", "it froze", "the dump alone (ended while the other file was written): said" },
+        { -1, "slow_frames", "ran very slowly", "the same, very slow" },
+        { -1, "requested", NULL, "the same, asked for: nothing" },
+    };
+    for (size_t i = 0; i < sizeof next / sizeof next[0]; ++i) {
+        char tag[64];
+        tp_report_reset();
+        snprintf(tag, sizeof tag, "pid 999\nstart %lld\n", (long long)time(NULL) - 100);
+        put("logs/session.txt", tag);
+        remove(RT "psx_freeze_heartbeat.json");
+        if (next[i].kind >= 0) {
+            snprintf(text, sizeof text, "{\n  \"wedge_kind\":%d,\n  \"automatic_freeze_dumps\":1,\n  \"fatal\":null\n}\n", next[i].kind);
+            put("psx_freeze_heartbeat.json", text);
+        }
+        snprintf(text, sizeof text, "{\n  \"wedge_kind_name\": \"%s\"\n}\n", next[i].dump);
+        put(dump_name, text);
+        fake_report_wanted(1);
+        tp_report_start();
+        fake_report_wanted(0);
+        zips += next[i].says != NULL;
+        asked_n += next[i].says != NULL;
+        CHECK(fake_report_asks(&asked) == asked_n && count_zips(&zl) == zips && (!next[i].says || strstr(asked, next[i].says)), "%s", next[i].what);
+        remove(RT "psx_freeze_heartbeat.json");
+        tp_report_exit();
+    }
+    {
+        char gone[80];
+        snprintf(gone, sizeof gone, RT "%s", dump_name);
+        remove(gone);
+    }
 
     tt_section("crash reports: TP_TEST_CRASH crashes on purpose 10 seconds in, only when asked");
     tp_report_reset();

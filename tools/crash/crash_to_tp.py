@@ -19,6 +19,7 @@
 # the rig (next to the given jim.json, or TPCR_REF_JIM).
 # The numbered sections below follow the order the file is written in.
 import json, math, os, struct, sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # not there by itself in the setup's Python
 import crash_bones
 from crash_mesh import decimate
 from crash_space import CrashSpace, game_xyz, lit, png_rgba

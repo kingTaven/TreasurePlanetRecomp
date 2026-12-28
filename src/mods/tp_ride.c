@@ -15,33 +15,35 @@
 #define TP_RD_FILE   "crash_ride.bin"
 #define TP_RD_MAXREC 64u
 
+static struct { uint8_t *blob; long size; } rf;     /* the file, on the host */
 static struct {
-    uint8_t *blob;                  /* the file, on the host */
-    long size;
     int on;
     uint32_t inst, orig_model, model, table, nrec;
     uint32_t orig_rec[TP_RD_MAXREC], new_rec[TP_RD_MAXREC];
 } rd;
 
+void tp_ride_notes(void) { tp_mem_note(&rd, sizeof rd); }
+int tp_ride_sane(void) { return rd.nrec <= TP_RD_MAXREC; }
+void tp_ride_none(void) { memset(&rd, 0, sizeof rd); tp_mem_reset(&tp_mem_ride); }
 int tp_ride_on(void) { return rd.on; }
 
-static uint32_t rd16(long o) { return (o >= 0 && o + 2 <= rd.size) ? (uint32_t)(rd.blob[o] | (rd.blob[o + 1] << 8)) : 0u; }
+static uint32_t rd16(long o) { return (o >= 0 && o + 2 <= rf.size) ? (uint32_t)(rf.blob[o] | (rf.blob[o + 1] << 8)) : 0u; }
 static uint32_t rd32(long o) { return rd16(o) | (rd16(o + 2) << 16); }
 
 static int tp_ride_load(int quiet) {
-    if (rd.blob) return 1;
+    if (rf.blob) return 1;
     char path[1024];
-    rd.blob = tp_read_exe_file(TP_RD_FILE, &rd.size, path, sizeof path);
-    if (!rd.blob) {
-        if (!quiet) tp_note(3000, "Crash: no %s next to the game - run build_crash.ps1", TP_RD_FILE);
+    rf.blob = tp_read_exe_file(TP_RD_FILE, &rf.size, path, sizeof path);
+    if (!rf.blob) {
+        if (!quiet) tp_note(3000, "Crash: his file %s is missing. Run Add-Crash-Bandicoot in the game's folder", TP_RD_FILE);
         return 0;
     }
-    if (rd.size < 16 || memcmp(rd.blob, "TPRD", 4) != 0 || rd32(4) != 1u) {
-        free(rd.blob); rd.blob = NULL; rd.size = 0;
+    if (rf.size < 16 || memcmp(rf.blob, "TPRD", 4) != 0 || rd32(4) != 1u) {
+        free(rf.blob); rf.blob = NULL; rf.size = 0;
         if (!quiet) tp_note(3000, "Crash: %s is not a version 1 riding file", TP_RD_FILE);
         return 0;
     }
-    tp_log(TPL_RIDE, "loaded %s (%ld bytes, %u riding sets)", path, rd.size, rd32(8));
+    tp_log(TPL_RIDE, "loaded %s (%ld bytes, %u riding sets)", path, rf.size, rd32(8));
     return 1;
 }
 
@@ -158,7 +160,7 @@ static int tp_ride_build(uint32_t p, long so, uint32_t nrec) {
     }
     rd.inst = p; rd.orig_model = m; rd.model = M; rd.table = t; rd.nrec = nrec;
     char lbl[17];
-    memcpy(lbl, rd.blob + so + 16, 16); lbl[16] = 0;
+    memcpy(lbl, rf.blob + so + 16, 16); lbl[16] = 0;
     tp_log(TPL_RIDE, "built rider copy for set %s: model %08X (%u+%u colours, %u+%u+%u triangles), %u records, %u frames, %u bytes",
            lbl, M, npg, npc, k0, ntri, k2, nrec, fi, need);
     return 1;
@@ -253,7 +255,7 @@ void tp_ride_frame(void) {
 
 void tp_ride_forget(void) {
     if (rd.on) { tp_ride_restore(); rd.on = 0; }
-    free(rd.blob);
-    rd.blob = NULL; rd.size = 0; rd.inst = 0; rd.model = 0;
+    free(rf.blob);
+    rf.blob = NULL; rf.size = 0; rd.inst = 0; rd.model = 0;
     tp_mem_reset(&tp_mem_ride);
 }

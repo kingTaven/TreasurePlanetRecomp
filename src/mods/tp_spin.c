@@ -9,7 +9,9 @@
 #include "tp_game.h"
 #include "tp_guest.h"
 #include "tp_log.h"
+#include "tp_mem.h"
 #include <math.h>
+#include <string.h>
 
 const tp_action tp_spin_action = {
     "spin",
@@ -39,6 +41,13 @@ static struct {
     int upload_req, vram_ok;
 } sp;
 
+void tp_spin_notes(void) { tp_mem_note(&sp, sizeof sp); }
+void tp_spin_none(void) { memset(&sp, 0, sizeof sp); }
+int tp_spin_sane(void) {
+    int ok = sp.nslots <= TP_SPIN_SLOTS && sp.nimg <= TP_SPIN_IMAGES && sp.nhit <= TP_SPIN_MAX_HITS && sp.nv <= 0xFFFFu && (sp.nframes || !sp.model);
+    for (uint32_t i = 0; ok && i < sp.nimg; ++i) ok = (sp.img_wh[i] & 0xFFFFu) <= 1024u && (sp.img_wh[i] >> 16) <= 512u;     /* no more than VRAM */
+    return ok;
+}
 uint32_t tp_spin_model(void) { return sp.model; }
 int tp_spin_active(void) { return sp.on; }
 

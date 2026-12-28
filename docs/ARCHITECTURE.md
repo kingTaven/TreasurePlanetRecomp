@@ -27,6 +27,7 @@ enters one chosen function.
 | `tp_sixty.c` | 60 FPS (Smooth Motion): a picture in between every two of the game's, from the framework's record of what the game's 3D chip projected (`psx_motion.h`). |
 | `tp_pace.c` | The game's own pace: its wait for the next screen costs nothing (always on); Steady Speed. |
 | `tp_customlevels.c` | Custom levels from packages, played in a spare level slot. |
+| `tp_scene.c`, `tp_order.c` | Scenery too large for the game (Cortex Power 1): drawn and made solid from a file of its own; which polygon is drawn before which. |
 | `tp_render.c` | The larger render space (always on). |
 | `tp_report.c`, `tp_crash.c` | Crash reports a player can send; why and where the game stopped itself. |
 | `tp_log`, `tp_guest`, `tp_mem`, `tp_platform`, `tp_files` | Small foundations, see below. |
@@ -36,11 +37,13 @@ file is the module's interface: what other modules may call.
 
 ## Features: standard and Mods page
 
-**Standard** behaviour has no Mods-page entry: the widescreen setting (off until
+**Standard** behavior has no Mods-page entry: the widescreen setting (off until
 switched on in the game's own Options menus or with F12), Quit to Desktop, the
 version tag on loading screens, custom levels (nothing happens without a level
-package), the larger render space and the crash reports. These use the framework's game hooks
-`psx_game_register_activation/vblank` (a local framework patch).
+package), the larger render space, the wobble fix, the game's own messages in the run log and
+the crash reports. These use the framework's game hooks
+`psx_game_register_activation/vblank/function_entry` (a local framework patch). A Mods-page
+feature's hooks run only while the feature is on: what has to work in every game goes here.
 
 **Mods-page features** come from the package
 `mods/preloaded/packages/treasureplanet.debug/1.0.0/manifest.toml`. Each
@@ -96,6 +99,7 @@ reuses them:
 | level | 64 KB | copies of Jim's attachments | every swap-in |
 | ride | 192 KB | the rider copy in a race | every rider build |
 | menu | 8 KB | Level Select's pause-menu pages | never (built once) |
+| notes | 4 KB | what the Crash feature remembers about the above, so a save state carries it | written after each frame |
 
 The Debug Info overlay shows how full each one is. A request that does not fit is
 refused and logged; nothing overflows. The test suite checks the real blobs and all

@@ -6,7 +6,7 @@
 struct CPUState;
 
 void tp_sixty_activate(void);
-void tp_sixty_projected(struct CPUState *cpu, uint32_t address);     /* function entry TP_HOOK_FRAME: draw_step is through */
+void tp_sixty_projected(struct CPUState *cpu, uint32_t address);     /* TP_HOOK_LOGIC: everything is drawn, the logic begins */
 void tp_sixty_ramlog(void);             /* research, always registered: nothing without TP_RAMLOG */
 
 #endif

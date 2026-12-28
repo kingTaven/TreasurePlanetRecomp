@@ -100,6 +100,8 @@ void test_title(void) {
           "main menu 0..4, item 4 is Quit with its text in our memory");
     text_at(TP_FE_QUIT_LABEL, s, sizeof s);
     CHECK(strcmp(s, "Quit to Desktop") == 0, "Quit text: \"%s\"", s);
+    const uint32_t line2 = tp_r32(TP_FE_ITEM(4) + 0x10u);
+    CHECK(line2 == TP_FE_EMPTY_LABEL && tp_r8(line2) == 0u, "its second line is an empty text (%08X), so it stands in the middle", line2);
     for (int i = 0; i < 7; ++i)
         CHECK(tp_r32(anim_words[i][0]) == anim_words[i][2], "anim code at %08X: %08X", anim_words[i][0], tp_r32(anim_words[i][0]));
     const unsigned nd = tt_ram_diff(before, diffs, 4096u);

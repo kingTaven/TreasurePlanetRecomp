@@ -1,0 +1,443 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index c3589e1..e45d2d0 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -78,7 +78,8 @@ add_library(recomp_image_core STATIC src/image_reader.cpp src/cue_sheet.cpp src/
+ add_library(recomp-image-core::core ALIAS recomp_image_core)
+ target_include_directories(recomp_image_core PUBLIC include PRIVATE src)
+ target_compile_features(recomp_image_core PUBLIC cxx_std_17)
+-target_link_libraries(recomp_image_core PRIVATE chdr-static PUBLIC recomp_image_compressed recomp_image_nintendo)
++target_link_libraries(recomp_image_core PRIVATE chdr-static miniz PUBLIC recomp_image_compressed recomp_image_nintendo)
++target_include_directories(recomp_image_core PRIVATE "${recomp_image_miniz_dir}")  # .pbp blocks are raw deflate
+ 
+ # Rich native profiles share ownership without reducing their view contracts.
+ add_library(recomp_image_chd STATIC src/chd_cd.cpp)
+diff --git a/include/recomp_image/image_reader.hpp b/include/recomp_image/image_reader.hpp
+index fa01f67..b70991e 100644
+--- a/include/recomp_image/image_reader.hpp
++++ b/include/recomp_image/image_reader.hpp
+@@ -29,6 +29,7 @@ class CompressedIso;
+ class NintendoDisc;
+ class WiiUDisc;
+ struct NintendoKeys;
++struct PBPState;
+ 
+ /**
+  * Information about a file entry in the ISO filesystem
+@@ -78,7 +79,8 @@ struct BinSegment {
+     std::ifstream file;          // opened for the reader's lifetime
+     uint32_t      start_lba;     // disc sector of this file's first stored sector
+     uint32_t      sector_count;  // sectors stored in this file
+-    bool          raw;           // 2352-byte raw sectors (BIN) vs 2048 (ISO)
++    bool          raw;           // full raw sectors (BIN) vs 2048 (ISO)
++    uint32_t      stride = 0;    // bytes a sector in the file: 2352, 2448 (with subchannel) or 2048
+ };
+ 
+ /**
+@@ -324,6 +326,7 @@ private:
+     std::unique_ptr<WiiUDisc> wiiu_;         // present only for a Wii U disc
+     std::string open_error_;
+     std::string verification_cache_;
++    std::unique_ptr<PBPState> pbp_; // present only for a directly mounted PSP-style .pbp
+     std::unordered_map<uint32_t, std::array<uint8_t, 12>> subq_replacements_;
+ };
+ 
+diff --git a/src/cue_sheet.cpp b/src/cue_sheet.cpp
+index 2f3c49f..10dbfa2 100644
+--- a/src/cue_sheet.cpp
++++ b/src/cue_sheet.cpp
+@@ -98,6 +98,8 @@ fs::path resolve_cue_relative_file(const fs::path& dir, const std::string& name)
+         named = fs::path(slashed);
+     }
+ 
++    // A file on another machine is looked for beside the cue instead.
++    if (host_path_is_network(named)) named = named.filename();
+     const fs::path literal = host_path_is_absolute(named) ? named : (dir / named);
+     std::error_code ec;
+     if (fs::exists(literal, ec)) return literal;
+@@ -146,6 +148,7 @@ CueSheet parse_cue_sheet(const fs::path& cue_path) {
+         std::string command; command_stream >> command;
+         const size_t file_pos = upper.find("FILE");
+         if (command == "FILE") {
++            if (sheet.files.size() >= 99) break;   // a CD holds at most 99 tracks
+             std::string name, type;
+             if (parse_file_line(line, file_pos, name, type)) {
+                 CueFileRef ref;
+@@ -217,6 +220,7 @@ CueSheet parse_cue_sheet(const fs::path& cue_path) {
+                 continue;
+             }
+             if (idx != 1) continue;
++            if (sheet.tracks.size() >= 99) break;
+             CueTrackRef t;
+             t.number      = cur_track_num;
+             t.is_audio    = cur_track_audio;
+diff --git a/src/host_path.hpp b/src/host_path.hpp
+index 86d81b0..0e90146 100644
+--- a/src/host_path.hpp
++++ b/src/host_path.hpp
+@@ -37,6 +37,15 @@ inline bool host_path_is_absolute(const std::filesystem::path& path) {
+     return path.is_absolute();
+ }
+ 
++// Another machine's folder (\\server\share, //server/share) or a Windows device path (\\?\, \\.\).
++// Opening one makes Windows connect to that machine and offer it the user's login, so a
++// path read from a downloaded file (a .cue, an .m3u) must never be opened as written.
++inline bool host_path_is_network(const std::filesystem::path& path) {
++    const auto& s = path.native();
++    const auto separator = [](auto c) { return c == '\\' || c == '/'; };
++    return s.size() >= 2 && separator(s[0]) && separator(s[1]);
++}
++
+ inline std::filesystem::path host_absolute(const std::filesystem::path& path,
+                                           std::error_code& ec) {
+     if (host_path_is_absolute(path)) {
+diff --git a/src/image_reader.cpp b/src/image_reader.cpp
+index 82aa68c..3327572 100644
+--- a/src/image_reader.cpp
++++ b/src/image_reader.cpp
+@@ -7,7 +7,11 @@
+ #include "recomp_image/wiiu_disc.hpp"
+ #include <libchdr/cdrom.h>
+ #include <libchdr/chd.h>
++#include <miniz.h>
+ #include <filesystem>
++#include <fstream>
++#include <memory>
++#include <vector>
+ #include <algorithm>
+ #include <cstring>
+ #include <cstdio>
+@@ -21,6 +25,9 @@ constexpr size_t SECTOR_SIZE = 2048;
+ // Full sector size including headers/subchannel (2352 bytes for raw BIN files)
+ constexpr size_t RAW_SECTOR_SIZE = 2352;
+ 
++// A raw sector with its 96 bytes of subchannel after it (some .img/.mdf)
++constexpr size_t RAW_SUB_SECTOR_SIZE = 2448;
++
+ // Offset to user data in raw sector (Mode 2, Form 1)
+ constexpr size_t RAW_DATA_OFFSET = 24;
+ 
+@@ -190,6 +197,171 @@ static bool read_chd_raw(CHDState& chd, uint32_t lba, uint8_t* buffer,
+     return true;
+ }
+ 
++// --- PSP-style EBOOT (.pbp), the "POPS" container -------------------------
++// The layout as DuckStation's cd_image_pbp.cpp reads it (all little-endian):
++//   0x00     "\0PBP", u32 version, u32 offsets[8]; offsets[7] is DATA.PSAR
++//   PSAR     "PSISOIMG0000" for one disc, or "PSTITLEIMG000000" with u32[5]
++//            at +0x200: PSISOIMG offsets from the PSAR (0 ends the list).
++//            Disc 1, the one a game boots from, is mounted.
++//   PSISOIMG +0x400  "\0PGD" here: encrypted (a PSN download), refused
++//            +0x800  TOC, 10-byte entries: type, -, point, pregap m:s:f, 0,
++//                    start m:s:f (BCD); A0 first track, A1 last, A2 lead-out,
++//                    then one per track (type 0x01 = audio)
++//            +0xBFC  u32: where the blocks start, from the PSISOIMG
++//            +0x4000 block table: u32 offset (from the blocks' start),
++//                    u16 size, u16 marker, 16 bytes checksum, 8 padding
++// A block is 16 raw sectors (37,632 bytes): stored as is when its size is
++// that, otherwise raw deflate. The blocks hold the disc from track 1's first
++// sector on, as a Redump .bin does.
++constexpr uint32_t PBP_BLOCK_SECTORS = 16;
++constexpr size_t PBP_BLOCK_BYTES = PBP_BLOCK_SECTORS * RAW_SECTOR_SIZE;
++constexpr uint32_t PBP_TABLE_ENTRIES = 32256;
++constexpr size_t PBP_TOC_ENTRIES = 102;
++
++struct PBPBlock {
++    uint64_t offset = 0;
++    uint32_t size = 0;
++};
++
++struct PBPState {
++    std::ifstream file;
++    std::vector<PBPBlock> blocks;
++    uint32_t first_lba = 0;          // disc LBA of the first stored sector
++    uint32_t sectors = 0;            // stored sectors, track 1 to the lead-out
++    uint32_t current = std::numeric_limits<uint32_t>::max();
++    std::vector<uint8_t> block = std::vector<uint8_t>(PBP_BLOCK_BYTES);
++    std::vector<uint8_t> packed;
++};
++
++static uint32_t le32(const uint8_t* p) {
++    return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 |
++           (uint32_t)p[3] << 24;
++}
++
++static bool read_exact(std::ifstream& f, uint64_t at, void* out, size_t n) {
++    f.clear();
++    f.seekg(static_cast<std::streamoff>(at), std::ios::beg);
++    if (!f.good()) {
++        f.clear();
++        return false;
++    }
++    f.read(reinterpret_cast<char*>(out), static_cast<std::streamsize>(n));
++    const bool ok = static_cast<size_t>(f.gcount()) == n;
++    f.clear();
++    return ok;
++}
++
++static bool valid_msf(const uint8_t* msf) {
++    return valid_bcd(msf[0]) && valid_bcd(msf[1]) && valid_bcd(msf[2]);
++}
++
++// BCD m:s:f -> absolute frames (LBA + 150).
++static uint32_t msf_frames(const uint8_t* msf) {
++    return bcd_to_binary(msf[0]) * CD_FRAMES_PER_MINUTE +
++           bcd_to_binary(msf[1]) * CD_FRAMES_PER_SECOND + bcd_to_binary(msf[2]);
++}
++
++// `path` as a .pbp, with its tracks in disc LBAs; null when it is not one this
++// reader can mount (not a PlayStation .pbp, encrypted, or damaged).
++static std::unique_ptr<PBPState> open_pbp(const std::string& path,
++                                          std::vector<CDTrack>& tracks) {
++    auto st = std::make_unique<PBPState>();
++    st->file.open(path, std::ios::binary);
++    if (!st->file.is_open()) return nullptr;
++    uint8_t head[0x28];
++    if (!read_exact(st->file, 0, head, sizeof(head)) ||
++        std::memcmp(head, "\0PBP", 4) != 0)
++        return nullptr;
++    const uint64_t psar = le32(head + 8 + 7 * 4);
++    uint8_t magic[16];
++    if (!read_exact(st->file, psar, magic, sizeof(magic))) return nullptr;
++    uint64_t base = psar;
++    if (std::memcmp(magic, "PSTITLEIMG000000", 16) == 0) {
++        uint8_t first[4];
++        if (!read_exact(st->file, psar + 0x200, first, sizeof(first)) ||
++            std::memcmp(first, "\0PGD", 4) == 0 || le32(first) == 0)
++            return nullptr;
++        base = psar + le32(first);
++    }
++    uint8_t id[12], pgd[4];
++    if (!read_exact(st->file, base, id, sizeof(id)) ||
++        std::memcmp(id, "PSISOIMG0000", 12) != 0)
++        return nullptr;
++    if (!read_exact(st->file, base + 0x400, pgd, sizeof(pgd)) ||
++        std::memcmp(pgd, "\0PGD", 4) == 0)
++        return nullptr;
++
++    uint8_t toc[PBP_TOC_ENTRIES * 10];
++    if (!read_exact(st->file, base + 0x800, toc, sizeof(toc))) return nullptr;
++    if (toc[2] != 0xA0 || toc[12] != 0xA1 || toc[22] != 0xA2) return nullptr;
++    if (!valid_bcd(toc[7]) || !valid_bcd(toc[17]) || !valid_msf(toc + 27)) return nullptr;
++    const uint32_t first_track = bcd_to_binary(toc[7]);
++    const uint32_t last_track = bcd_to_binary(toc[17]);
++    if (first_track != 1 || last_track < first_track ||
++        last_track > PBP_TOC_ENTRIES - 3)
++        return nullptr;
++    const uint32_t leadout = msf_frames(toc + 27);
++    std::vector<CDTrack> found;
++    for (uint32_t i = 0; i < last_track; ++i) {
++        const uint8_t* e = toc + 30 + i * 10;
++        if (!valid_bcd(e[2]) || !valid_msf(e + 3) || !valid_msf(e + 7)) return nullptr;
++        const uint32_t start = msf_frames(e + 7);
++        const uint32_t pregap = msf_frames(e + 3);
++        if (start < CD_LEAD_IN_FRAMES || start >= leadout) return nullptr;
++        if (!found.empty() && start < (uint32_t)found.back().start_lba + CD_LEAD_IN_FRAMES)
++            return nullptr;
++        CDTrack t;
++        t.number = (int)bcd_to_binary(e[2]);
++        t.is_audio = e[0] == 0x01;
++        t.start_lba = start - CD_LEAD_IN_FRAMES;
++        t.pregap_lba = (i == 0 || pregap < CD_LEAD_IN_FRAMES || pregap > start)
++                           ? t.start_lba : pregap - CD_LEAD_IN_FRAMES;
++        found.push_back(t);
++    }
++    st->first_lba = found.front().start_lba;
++    st->sectors = leadout - CD_LEAD_IN_FRAMES - st->first_lba;
++    const uint32_t count = (st->sectors + PBP_BLOCK_SECTORS - 1) / PBP_BLOCK_SECTORS;
++    if (count == 0 || count > PBP_TABLE_ENTRIES) return nullptr;
++
++    uint8_t at[4];
++    if (!read_exact(st->file, base + 0xBFC, at, sizeof(at))) return nullptr;
++    const uint64_t data = base + le32(at);
++    std::vector<uint8_t> table((size_t)count * 32);
++    if (!read_exact(st->file, base + 0x4000, table.data(), table.size())) return nullptr;
++    st->blocks.resize(count);
++    for (uint32_t i = 0; i < count; ++i) {
++        const uint8_t* e = table.data() + (size_t)i * 32;
++        st->blocks[i].offset = data + le32(e);
++        st->blocks[i].size = (uint32_t)e[4] | (uint32_t)e[5] << 8;
++        if (st->blocks[i].size == 0 || st->blocks[i].size > PBP_BLOCK_BYTES) return nullptr;
++    }
++    tracks = std::move(found);
++    return st;
++}
++
++static bool read_pbp_raw(PBPState& st, uint32_t lba, uint8_t* buffer) {
++    if (lba < st.first_lba || lba - st.first_lba >= st.sectors) return false;
++    const uint32_t index = lba - st.first_lba;
++    const uint32_t b = index / PBP_BLOCK_SECTORS;
++    if (st.current != b) {
++        st.current = std::numeric_limits<uint32_t>::max();
++        const PBPBlock& blk = st.blocks[b];
++        if (blk.size == PBP_BLOCK_BYTES) {
++            if (!read_exact(st.file, blk.offset, st.block.data(), PBP_BLOCK_BYTES)) return false;
++        } else {
++            st.packed.resize(blk.size);
++            if (!read_exact(st.file, blk.offset, st.packed.data(), blk.size)) return false;
++            if (tinfl_decompress_mem_to_mem(st.block.data(), PBP_BLOCK_BYTES, st.packed.data(), blk.size,
++                                            TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF) != PBP_BLOCK_BYTES)
++                return false;
++        }
++        st.current = b;
++    }
++    std::memcpy(buffer, st.block.data() + (size_t)(index % PBP_BLOCK_SECTORS) * RAW_SECTOR_SIZE,
++                RAW_SECTOR_SIZE);
++    return true;
++}
++
+ ImageReader::ImageReader()
+     : is_open_(false) {
+     root_dir_.lba = 0;
+@@ -410,6 +582,26 @@ bool ImageReader::Open(const std::string& filename) {
+         return true;
+     }
+ 
++    if (path_has_extension_ci(std::filesystem::path(filename), ".pbp")) {
++        std::vector<CDTrack> tracks;
++        auto state = open_pbp(filename, tracks);
++        if (!state) return false;
++        tracks_ = std::move(tracks);
++        bin_path_ = filename;
++        pbp_ = std::move(state);
++        is_open_ = true;
++        if (!ParseVolumeDescriptor()) {
++            volume_id_.clear();
++            root_dir_.lba = 0;
++            root_dir_.size = 0;
++        }
++        if (!LoadSBICompanion(filename)) {
++            Close();
++            return false;
++        }
++        return true;
++    }
++
+     // Ordered list of BINARY files backing the disc. A bare .bin/.iso is a
+     // single-entry list; a .cue contributes one entry per FILE line (redump
+     // multi-track dumps ship one file per track).
+@@ -466,16 +658,31 @@ bool ImageReader::Open(const std::string& filename) {
+             return false;
+         }
+         const uint64_t size = static_cast<uint64_t>(file_size);
+-        if (!stored_file_is_raw(seg.file, size,
+-                                cue_declared_sector_size(pending_tracks, segments_.size()),
+-                                &seg.raw)) {
+-            Close();
+-            return false;
++        // 2448 bytes a sector (2352 + 96 of subchannel, e.g. an Alcohol .mdf):
++        // the second sector's sync sits at 2448, not 2352. Checked first, as
++        // 49 such sectors are also a whole number of 2352-byte ones.
++        static const uint8_t kSync[12] = {0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
++                                          0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x00};
++        auto sync_at = [&](uint64_t at) {
++            uint8_t b[12];
++            return read_exact(seg.file, at, b, sizeof(b)) && std::memcmp(b, kSync, 12) == 0;
++        };
++        if (size % RAW_SUB_SECTOR_SIZE == 0 && size >= 2 * RAW_SUB_SECTOR_SIZE &&
++            sync_at(0) && sync_at(RAW_SUB_SECTOR_SIZE) && !sync_at(RAW_SECTOR_SIZE)) {
++            seg.raw = true;
++            seg.stride = RAW_SUB_SECTOR_SIZE;
++        } else {
++            if (!stored_file_is_raw(seg.file, size,
++                                    cue_declared_sector_size(pending_tracks, segments_.size()),
++                                    &seg.raw)) {
++                Close();
++                return false;
++            }
++            seg.stride = seg.raw ? RAW_SECTOR_SIZE : SECTOR_SIZE;
+         }
+         // Whole sectors only; a partial trailing sector is not addressable.
+-        if (size / (seg.raw ? RAW_SECTOR_SIZE : SECTOR_SIZE) > UINT32_MAX) { Close(); return false; }
+-        seg.sector_count = static_cast<uint32_t>(size / (seg.raw ? RAW_SECTOR_SIZE
+-                                                                 : SECTOR_SIZE));
++        if (size / seg.stride > UINT32_MAX) { Close(); return false; }
++        seg.sector_count = static_cast<uint32_t>(size / seg.stride);
+         if (seg.sector_count == 0) { Close(); return false; }
+         seg.start_lba    = 0;  // assigned by the layout pass below
+         segments_.push_back(std::move(seg));
+@@ -610,6 +817,7 @@ void ImageReader::Close() {
+     cso_.reset();
+     nintendo_.reset();
+     wiiu_.reset();
++    pbp_.reset();
+     for (BinSegment& seg : segments_) {
+         if (seg.file.is_open()) {
+             seg.file.close();
+@@ -721,6 +929,13 @@ bool ImageReader::ReadSector(uint32_t lba, uint8_t* buffer) {
+         return false;
+     }
+ 
++    if (pbp_) {
++        uint8_t raw[RAW_SECTOR_SIZE];
++        if (!read_pbp_raw(*pbp_, lba, raw)) return false;
++        std::memcpy(buffer, raw + RAW_DATA_OFFSET, SECTOR_SIZE);
++        return true;
++    }
++
+     if (chd_) {
+         uint8_t raw[RAW_SECTOR_SIZE];
+         CHDTrackMode mode;
+@@ -779,7 +994,7 @@ bool ImageReader::ReadSector(uint32_t lba, uint8_t* buffer) {
+ 
+     if (seg->raw) {
+         // Raw BIN format - read full sector, extract user data
+-        const auto base = static_cast<std::streamoff>(local_lba) * RAW_SECTOR_SIZE;
++        const auto base = static_cast<std::streamoff>(local_lba) * seg->stride;
+         seg->file.seekg(base + 15, std::ios::beg);
+         char mode = 0;
+         seg->file.read(&mode, 1);
+@@ -822,6 +1037,7 @@ bool ImageReader::ReadRawSector(uint32_t lba, uint8_t* buffer) {
+ 
+     if (chd_) return read_chd_raw(*chd_, lba, buffer, nullptr);
+     if (cso_ || nintendo_ || wiiu_) return false;  // Cooked-only containers.
++    if (pbp_) return read_pbp_raw(*pbp_, lba, buffer);
+ 
+     const BinSpan* span = SpanForLBA(lba);
+     if (!span) {
+@@ -840,7 +1056,7 @@ bool ImageReader::ReadRawSector(uint32_t lba, uint8_t* buffer) {
+     const uint32_t local_lba = span->file_sector + (lba - span->disc_start);
+ 
+     seg->file.clear();
+-    std::streampos offset = static_cast<std::streampos>(local_lba) * RAW_SECTOR_SIZE;
++    std::streampos offset = static_cast<std::streampos>(local_lba) * seg->stride;
+     seg->file.seekg(offset, std::ios::beg);
+     if (!seg->file.good()) {
+         seg->file.clear();
+@@ -901,6 +1117,7 @@ const char* ImageReader::GetContainerName() const {
+     if (wiiu_) return wiiu_->container_name();
+     if (cso_) return cso_->format() == CompressedIso::Format::Ziso ? "ziso" : "ciso";
+     if (chd_) return "chd";
++    if (pbp_) return "pbp";
+     for (const BinSegment& seg : segments_)
+         if (seg.raw) return "bin";
+     return "iso";
+@@ -923,6 +1140,7 @@ uint32_t ImageReader::GetSectorCount() {
+         return 0;
+     }
+     if (chd_) return chd_->disc_sector_count;
++    if (pbp_) return pbp_->first_lba + pbp_->sectors;
+     return disc_sector_count_;
+ }
+ 
+@@ -1013,8 +1231,8 @@ bool ImageReader::ParseDirectoryRecord(const uint8_t* data, ISOFileEntry& entry)
+ 
+     // Extract filename length (offset 32)
+     uint8_t name_len = data[32];
+-    if (name_len == 0) {
+-        return false;  // Invalid record
++    if (name_len == 0 || 33u + name_len > record_len) {
++        return false;  // Invalid record (the name must fit inside it)
+     }
+ 
+     // Extract filename (offset 33)
+@@ -1046,7 +1264,8 @@ bool ImageReader::ParseDirectoryRecord(const uint8_t* data, ISOFileEntry& entry)
+ std::vector<ISOFileEntry> ImageReader::ListFilesByLBA(uint32_t lba, uint32_t dir_size) {
+     std::vector<ISOFileEntry> results;
+ 
+-    if (!is_open_ || lba == 0 || dir_size == 0) {
++    // A directory bigger than 4 MiB is a damaged record (and a size near 4 GiB wrapped below).
++    if (!is_open_ || lba == 0 || dir_size == 0 || dir_size > (4u << 20)) {
+         return results;
+     }
+ 

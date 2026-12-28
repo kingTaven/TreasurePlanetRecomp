@@ -150,6 +150,119 @@ static void tp_update_check(void) {
 #endif
 
 #if defined(TP_SETUP_HOST)
+/* The setup keeps a whole copy of the disc in disc/ (prepare_disc.py). It is used when no disc is known, or
+ * only one that isn't there any more (moved, deleted, its drive not plugged in, the game folder renamed): the
+ * player's own image can go once the game is set up. A disc that is still there is left alone. */
+#define TP_KEPT_DISC "Disney's Treasure Planet (USA)"
+static int tp_kept_cue(const char* root, char* cue, size_t cap) {
+    char bin[1400];
+    snprintf(bin, sizeof bin, "%s/disc/" TP_KEPT_DISC ".bin", root);
+    snprintf(cue, cap, "%s/disc/" TP_KEPT_DISC ".cue", root);
+#if defined(_WIN32)
+    for (char* c = cue; *c; ++c) if (*c == '/') *c = '\\';                  /* the window shows the path */
+#endif
+    return tp_is_file(bin) && tp_is_file(cue);
+}
+
+/* The file is there, and for a .cue the image it names too: the big .bin is the one people delete. */
+static int tp_disc_is_there(const char* path) {
+    const size_t n = strlen(path);
+    if (!tp_is_file(path)) return 0;
+    if (n < 4 || (strcmp(path + n - 4, ".cue") != 0 && strcmp(path + n - 4, ".CUE") != 0)) return 1;
+    char line[1100], name[2600];
+    FILE* f = fopen(path, "r");
+    char *from = NULL, *to = NULL;
+    while (f && !to && fgets(line, sizeof line, f))
+        if (strstr(line, "FILE") && (from = strchr(line, '"')) != NULL) to = strchr(from + 1, '"');
+    if (f) fclose(f);
+    if (!to) return 1;                                                      /* not our business: the game looks at it */
+    *to = '\0';
+    const char* cut = strrchr(path, '/');
+    const char* back = strrchr(path, '\\');
+    if (!cut || (back && back > cut)) cut = back;
+    snprintf(name, sizeof name, "%.*s%s", cut ? (int)(cut + 1 - path) : 0, path, from + 1);
+    return tp_is_file(name) || tp_is_file(from + 1);
+}
+
+/* The disc the built game starts with: its settings' [disc] path, else the disc.cfg beside it, else the setup's. */
+static int tp_noted_disc(const char* root, char* out, size_t cap) {
+    char path[1400], line[2200], text[2200];
+    text[0] = '\0';
+    snprintf(path, sizeof path, "%s/%s/settings.toml", root, kCodegenConfig.build_dir_name);
+    FILE* f = fopen(path, "r");
+    int in_disc = 0;
+    while (f && !text[0] && fgets(line, sizeof line, f)) {
+        const char* s = line + strspn(line, " \t");
+        if (*s == '[') in_disc = strncmp(s, "[disc]", 6) == 0;
+        if (!in_disc || strncmp(s, "path", 4) != 0) continue;
+        s += 4 + strspn(s + 4, " \t=");
+        const char quote = *s;
+        size_t n = 0;
+        if (quote != '"' && quote != '\'') continue;
+        for (++s; *s && *s != quote && n + 1 < sizeof text; ++s) {
+            if (quote == '"' && *s == '\\' && s[1]) ++s;
+            text[n++] = *s;
+        }
+        text[n] = '\0';
+    }
+    if (f) fclose(f);
+    if (!text[0]) {
+        snprintf(path, sizeof path, "%s/%s/disc.cfg", root, kCodegenConfig.build_dir_name);
+        if (!tp_first_line(path, text, sizeof text)) {
+            snprintf(path, sizeof path, "%s/disc.cfg", root);
+            if (!tp_first_line(path, text, sizeof text)) return 0;
+        }
+    }
+    const int whole = text[0] == '/' || text[0] == '\\' || (text[0] && text[1] == ':');
+    snprintf(out, cap, "%s%s%s%s%s", whole ? "" : root, whole ? "" : "/", whole ? "" : kCodegenConfig.build_dir_name,
+             whole ? "" : "/", text);
+    return 1;
+}
+
+/* Not set up yet, the setup window is about to open: the copy goes into disc.cfg, the note the window's own
+ * disc picker writes. An update then needs one press of Generate & rebuild. */
+static void tp_kept_disc(void) {
+    const char* root_env = getenv(kCodegenConfig.project_root_env);
+    if (root_env && root_env[0]) return;
+    char root[1024], note[1400], cue[1400], path[1400], known[1400];
+    if (!tp_exe_dir(root, sizeof root)) return;
+    snprintf(path, sizeof path, "%s/%s", root, kCodegenConfig.gen_marker_relpath);
+    if (tp_is_file(path)) return;
+    snprintf(note, sizeof note, "%s/disc.cfg", root);
+    if (tp_first_line(note, known, sizeof known) && tp_disc_is_there(known)) return;
+    if (!tp_kept_cue(root, cue, sizeof cue)) return;
+    FILE* f = fopen(note, "w");
+    if (!f) return;
+    fprintf(f, "%s\n", cue);
+    fclose(f);
+    fprintf(stderr, "TreasurePlanet: the copy of the disc kept in disc/ is used\n");
+}
+
+/* Set up, the game is about to start: the copy goes on the command line (--disc), as RecompLauncher's start
+ * does it, and the launcher notes it for the next time. */
+static void tp_start_with_kept_disc(int* argc, char*** argv) {
+    static char cue[1400], option[] = "--disc";
+    const char* root_env = getenv(kCodegenConfig.project_root_env);
+    const char* build_env = getenv(kCodegenConfig.build_dir_env);
+    if ((root_env && root_env[0]) || (build_env && build_env[0])) return;   /* folders set by hand: theirs */
+    for (int i = 1; i < *argc; ++i) if (strcmp((*argv)[i], option) == 0) return;
+    char root[1024], path[1400], known[2700];
+    if (!tp_exe_dir(root, sizeof root)) return;
+    snprintf(path, sizeof path, "%s/%s", root, kCodegenConfig.gen_marker_relpath);
+    if (!tp_is_file(path)) return;
+    if (tp_noted_disc(root, known, sizeof known) && tp_disc_is_there(known)) return;
+    if (!tp_kept_cue(root, cue, sizeof cue)) return;
+    char** more = (char**)malloc(((size_t)*argc + 3) * sizeof *more);
+    if (!more) return;
+    memcpy(more, *argv, (size_t)*argc * sizeof *more);
+    more[*argc] = option;
+    more[*argc + 1] = cue;
+    more[*argc + 2] = NULL;
+    *argc += 2;
+    *argv = more;                                                           /* kept until the hand-over */
+    fprintf(stderr, "TreasurePlanet: the copy of the disc kept in disc/ is used\n");
+}
+
 /* What the setup's generate and build steps print also goes to logs/setup.log in the game folder, beside
  * the game's own logs (psxrecomp/tools/sdk_progress.py, user and PC names taken out): a failed setup leaves
  * something a player can send. Its helpers are child processes: they inherit the variable. */
@@ -173,6 +286,8 @@ void psx_game_codegen_forward_if_built(int argc, char** argv) {
 #if defined(TP_SETUP_HOST)
     tp_setup_log();
     tp_update_check();
+    tp_kept_disc();
+    tp_start_with_kept_disc(&argc, &argv);
 #endif
     psxrecomp_codegen_host_forward_if_built(&kCodegenConfig, argc, argv);
 }
