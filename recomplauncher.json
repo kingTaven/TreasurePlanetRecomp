@@ -117,7 +117,7 @@
     {
       "id": "vsync",
       "label": "V-Sync",
-      "help": "On stops tearing. Off has the least input lag. The game runs at the PlayStation's speed either way.",
+      "help": "On stops tearing. Off has the least input lag. The game's speed is the same either way.",
       "group": "Picture",
       "choices": [
         { "label": "On", "set": { "video/vsync": "\"on\"" } },

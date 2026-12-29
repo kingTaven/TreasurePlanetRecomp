@@ -11,7 +11,7 @@ box art, the US cover): you need your own copy.
 Always on:
 
 - Quit to Desktop on the title screen.
-- "TPR" and the version (for example "TPR 0.1.4") in the bottom right corner of every
+- "TPR" and the version (for example "TPR 0.3.0") in the bottom right corner of every
   loading screen, in the game's own gold font, so a recording shows which version it was.
   It shows only on loading screens, never while you play.
 - A larger render space, so busy scenes no longer stop the game with its render-overflow
@@ -44,6 +44,10 @@ On the Mods page, each one off until you tick it. At the top, under 60 FPS:
   second Legacy level and the races. It gives the emulated processor more time, which changes the
   game's timing a little.
 
+Under Quality of Life:
+
+- **Fast Loading** and **CD Speed**: shorter loading screens.
+
 Under Debug & Practice:
 
 - **Level Select** in the pause menu: every level, boss, race and attract demo, grouped by
@@ -71,7 +75,7 @@ Under Visual:
 - **HD Texture Packs**: shows the pictures of a texture pack in place of the game's own, or
   collects the game's own so you can make one. PNG and JPEG.
 - **FPS Counter**: the frame rate and the game's speed over the picture; F hides and shows it.
-- **Bezel**: a picture of your own beside a 4:3 game.
+- **Bezel Artwork**: a picture of your own beside a 4:3 game.
 
 And under Diagnostics, **Playable Replays**: saves what you play as a replay file in `saves\replays`
 when you quit. To watch one, drag the file onto `TreasurePlanet_Recompiled.exe` (on Linux, start
@@ -102,10 +106,11 @@ The launcher's Settings page lists most of them under Hotkeys, where you can cha
 
 Get `treasureplanet-<version>-windows-x64.zip` from
 [Releases](https://github.com/kingTaven/TreasurePlanetRecomp/releases), unzip it into a
-folder of its own and run `TreasurePlanet_Recompiled.exe` there. On first launch it asks for
-your disc: an image of the US release (SCUS-94647), the .cue with its .bin. It generates the
-game's code from it and builds the game on your PC. That takes a few minutes, and the first
-time it downloads a free compiler pack, which brings its own Python: nothing else to install.
+folder of its own and run `TreasurePlanet_Recompiled.exe` there. The first page, "Build tools",
+downloads a free compiler pack, which brings its own Python: press Next, there's nothing else to
+install. Then pick your disc, an image of the US release (SCUS-94647): the .cue with its .bin, or
+a .chd, .pbp, .iso or .m3u. Last, press "Generate & rebuild": it makes the game's code from your
+disc and builds the game on your PC, which takes a few minutes.
 It also keeps a copy of the disc in the game folder (`disc`, about 560 MB), so your own file
 can be moved or deleted afterwards.
 The download holds none of the game's code, sound or pictures, only the launcher's box art.
@@ -152,8 +157,9 @@ SteamOS 3 in desktop mode and Bazzite, on Wayland or X11. Nothing to install: it
 Or the `.tar.xz`: unpack it into a folder in your home and run `./AppRun` inside
 `TreasurePlanetRecompiled`. Everything then stays in that folder.
 
-To update, double-click the new AppImage (or unpack the new `.tar.xz` over the old folder): it
-updates the files and builds the game again. Your saves and settings stay.
+To update, double-click the new AppImage (or unpack the new `.tar.xz` over the old folder and run
+`./AppRun`): it updates the files, and "Generate & rebuild" builds the game again. Your saves and
+settings stay.
 
 ## With RecompLauncher (Windows and Linux)
 
@@ -162,7 +168,8 @@ updates it and starts it for you. It asks for your disc once and builds the game
 downloads above do. The game's settings there have:
 
 - **Picture** and **Sound**.
-- **Mods** and **Debug & Practice**: a switch for each mod, all off until you turn them on.
+- **Mods** and **Debug & Practice**: a switch for most mods, all off at first. Bezel Artwork and
+  Cortex Power 1 are only on the game's own Mods page.
 - **Controls**: "Keyboard keys" and "Controller buttons". Click a button of the PlayStation
   controller there, then press the key or button you want for it. "Controller sticks" turns the
   sticks and the vibration off, as on the first PlayStation controller.
@@ -206,14 +213,18 @@ toolchains it supports; this project is developed on Windows.
 ```
 git clone --recurse-submodules <this repository>
 cd TreasurePlanetRecomp
+git -C psxrecomp apply --whitespace=nowarn ../patches/psxrecomp-local.patch
+git -C psxrecomp/external/shared-cores/recomp-image-core apply --whitespace=nowarn ../../../../patches/recomp-image-core-local.patch
+git -C recomp-ui apply --whitespace=nowarn ../patches/recomp-ui-local.patch
 bash psxrecomp/tools/ci/build_emitters.sh
 python psxrecomp/psxrecomp_cli.py generate --config game.toml --project-root . --disc "path/to/Disney's Treasure Planet (USA).cue"
 cmake -S . -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build-release --target psx-runtime
 ```
 
-The first configure applies the three patches in `patches/` (our changes to the framework, its
-disc reader and the launcher) to the checkouts. Run `build-release/TreasurePlanet_Recompiled.exe`.
+The three patches are our changes to the framework, its disc reader and the launcher. They go in
+before the first build, because the recompiler has some of them too. Run
+`build-release/TreasurePlanet_Recompiled.exe`.
 The launcher's box art is `launcher_assets/img/boxart.tga` (the USA cover, from
 [libretro-thumbnails](https://github.com/libretro-thumbnails/libretro-thumbnails)); put your own there to change it.
 The program icon is the game's memory-card skull, copied off your disc when the game is built
