@@ -31,6 +31,16 @@ void func_8005955C(CPUState *cpu);   /* set the game state (a0 state, a1 callbac
 #define LS_MAX_ENTRIES  40u
 #define LS_BORROWED     (LS_MAX_ITEMS * TP_PM_ITEM_SIZE)    /* bytes of items 9..19 */
 
+/* A demo begins by laying a save of its own over the player's record (demo_start 0x800EAA80). That is meant for the title's
+ * recordings, where no game is running; picked here in the middle of one it would take the player's medals, tokens and lives
+ * along, onto the memory card too with the next save. So the record is kept, goes back in as soon as the demo has put in its
+ * own, and once more when the demo is left: what is picked up in a demo does not count. */
+#define LS_RECORD       0x800C4970u   /* save_record: what goes onto the memory card */
+#define LS_RECORD_SIZE  164u
+#define LS_REPLAY_FILE  0x800B60D4u   /* replay_file: the recording in use, the demo's own save 4 bytes into it */
+#define LS_KEPT         0x54504431u   /* kept, on the way to the demo */
+#define LS_IN_DEMO      0x54504432u   /* in it: the player's goes back in each time the demo's own save is there (a new try too) */
+
 typedef struct { const char *label; uint32_t slot; } tp_ls_level;
 typedef struct { const char *title; const tp_ls_level *levels; unsigned n; } tp_ls_group;
 
@@ -74,11 +84,12 @@ static struct {
     uint32_t shown;                           /* a word: our page whose items are in 9..19, or 0 */
     uint32_t saved;                           /* a word: 1 while `stock` holds the game's items 9..19 */
     uint32_t stock;                           /* LS_BORROWED bytes */
+    uint32_t record;                          /* a word (LS_KEPT ... or 0), then the player's record while a demo is on */
 } G;
 
 static struct {
     uint32_t demo_slot;                       /* a picked attract demo, kept playable */
-    int demo_reached;
+    int demo_reached, record_said;
     unsigned warps;
 } S;
 
@@ -128,6 +139,7 @@ void tp_levelsel_activate(void) {
     }
     G.shown = tp_mem_alloc(&tp_mem_menu, 8u + LS_BORROWED);      /* last: the rest stays where older states have it */
     G.saved = G.shown + 4u;
+    G.record = tp_mem_alloc(&tp_mem_menu, 4u + LS_RECORD_SIZE);  /* newer than the others, so behind them; 0: no room */
     G.stock = G.shown + 8u;
     int ok = G.label_entry && G.label_back && G.root && G.shown;
     for (unsigned w = 0; w < G.nwarp; ++w) ok = ok && G.warp_page[w] && G.warp_label[w];
@@ -239,6 +251,37 @@ static void ls_install_entry(void) {
     tp_log(TPL_LEVELSEL, "entry added to the pause menu");
 }
 
+static void ls_record_copy(uint32_t to, uint32_t from) {
+    for (uint32_t i = 0; i < LS_RECORD_SIZE; i += 4u) tp_w32(to + i, tp_r32(from + i));
+}
+static void ls_record_keep(void) {                              /* a demo picked inside a demo: the player's stays */
+    if (!G.record || tp_r32(G.record)) return;
+    ls_record_copy(G.record + 4u, LS_RECORD);
+    tp_w32(G.record, LS_KEPT);
+    S.record_said = 0;
+}
+static void ls_record_frame(void) {
+    const uint32_t state = G.record ? tp_r32(G.record) : 0u, cur = tp_r32(TP_LEVEL_CUR);
+    if (state != LS_KEPT && state != LS_IN_DEMO) return;
+    const int demo = cur >= TP_SLOT_DEMO1 && cur < TP_SLOT_LEVEL1;
+    if (state == LS_KEPT) {
+        if (demo) tp_w32(G.record, LS_IN_DEMO);
+    } else if (!demo) {
+        ls_record_copy(LS_RECORD, G.record + 4u);
+        tp_w32(G.record, 0u);
+        tp_log(TPL_LEVELSEL, "demo left: the player's record is back");
+    } else {
+        const uint32_t file = tp_r32(LS_REPLAY_FILE);
+        if (file < 0x80010000u || file >= 0x80800000u - 256u) return;
+        unsigned other = 0;                                     /* the level may have marked itself as visited already */
+        for (uint32_t i = 0; i < LS_RECORD_SIZE; ++i) other += tp_r8(LS_RECORD + i) != tp_r8(file + 4u + i);
+        if (other > 8u) return;
+        ls_record_copy(LS_RECORD, G.record + 4u);
+        if (!S.record_said) tp_log(TPL_LEVELSEL, "the demo's own save (%u bytes other) made way for the player's", other);
+        S.record_said = 1;
+    }
+}
+
 /* Leave the level for `w`, the way the pause menu's own exit item does. */
 static void ls_warp(CPUState *cpu, unsigned w) {
     uint32_t slot = G.warp_slot[w] == LS_RESTART ? tp_r32(TP_LEVEL_CUR) : G.warp_slot[w];
@@ -264,6 +307,7 @@ static void ls_warp(CPUState *cpu, unsigned w) {
     cpu->pc = pc; cpu->hi = hi; cpu->lo = lo;
     S.demo_slot = (slot >= TP_SLOT_DEMO1 && slot < TP_SLOT_LEVEL1) ? slot : 0u;
     S.demo_reached = 0;
+    if (S.demo_slot && (G.warp_slot[w] & 0xFFFF0000u) != LS_CUSTOM && G.warp_slot[w] != LS_RESTART) ls_record_keep();
     ++S.warps;
     char name[48];
     tp_guest_string(G.warp_label[w], name, sizeof name);
@@ -298,4 +342,5 @@ void tp_levelsel_frame(void) {
         if (cur == S.demo_slot) { S.demo_reached = 1; if (tp_r32(TP_DEMO_ACTIVE)) tp_w32(TP_DEMO_ACTIVE, 0u); }
         else if (S.demo_reached) S.demo_slot = 0;
     }
+    if (G.ready) ls_record_frame();
 }

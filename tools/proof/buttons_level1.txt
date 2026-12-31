@@ -1,0 +1,23 @@
+# A short walk in Level 1 for proof_bizhawk.py and proof_recomp.py (--mode level --buttons this file).
+# slot  step_from  step_to  button word (a bit is 0 while held)  [A or B: taps]
+# The title (slot 0): tap Cross through its menus until a new game starts.
+0   100  100000  BFFF  B
+# Level 1 (slot 5): tap Down and Cross through the opening talk (by game step, so both close it in the same step), then stand still.
+5     0     400  FFBF  A
+5     0     400  BFFF  B
+# From step 450 on, the same button in the same game step on both:
+5   450     520  FFEF     # Up
+5   520     524  BFEF     # Up + Cross (jump)
+5   524     560  FFEF     # Up
+5   560     564  7FFF     # Square (slash)
+5   564     620  FFDF     # Right
+5   620     624  BFDF     # Right + Cross
+5   624     680  FFDF     # Right
+5   680     684  7FFF     # Square
+5   684     760  FF7F     # Left
+5   760     764  BF7F     # Left + Cross
+5   764     830  FFEF     # Up
+5   830     834  7FFF     # Square
+5   834     900  FFBF     # Down
+5   900     904  BFFF     # Cross
+5   904    1000  FFEF     # Up

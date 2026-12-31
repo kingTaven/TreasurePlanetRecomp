@@ -26,6 +26,7 @@
 #define CL_OWN        (CL_INF + CL_PATH_MAX)       /* the host slot's own record, while the level is in it */
 #define CL_REACHED    (CL_OWN + TP_LR_SIZE)        /* 1 once the level has been reached */
 #define CL_BLOCK      (CL_REACHED + 4u)
+#define CL_RECORD     (0x800C4970u + 0x14u)        /* save_record's levels, eight bytes each; a level's number there is its slot - 1 */
 
 typedef struct {
     char name[CL_NAME_MAX + 1u];
@@ -33,6 +34,7 @@ typedef struct {
     char wad[CL_PATH_MAX], inf[CL_PATH_MAX];
     char scenery[CL_PATH_MAX];     /* "": the scenery is in the WAD, as in the game's own levels */
     uint32_t donor, host;
+    int own_music;                 /* the scenery file has songs of its own: the donor's track stays off */
     uint32_t guest;                /* its block */
 } cl_level;
 
@@ -59,7 +61,9 @@ static int cl_path_ok(const char *p) {
  *   donor = 6                         the level slot whose code runs it (5-18, Level 1-14)
  *   host  = 4                         optional: the spare slot it loads through (2-4, an
  *                                     attract demo's; default 4, the Montressor 2 demo)
- *   scenery = "\\D1\\MYLEVEL.GEO;1"   optional: its scenery in a file of its own (tp_scene.c) */
+ *   scenery = "\\D1\\MYLEVEL.GEO;1"   optional: its scenery in a file of its own (tp_scene.c)
+ *   music = "own"                     optional: the scenery file has its music too (tp_tunes.c); without this
+ *                                     the donor's plays */
 static void cl_load(void) {
     const int count = psx_mod_record_count("level");
     if (count == C.seen) return;                       /* records are fixed once the game runs */
@@ -87,6 +91,8 @@ static void cl_load(void) {
             tp_log(TPL_LEVELSEL, "custom level %s (%s): scenery must be \\DIR\\NAME.EXT;1; left out", L.name, pkg);
             continue;
         }
+        char music[8];
+        L.own_music = L.scenery[0] && cl_field(i, "music", music, sizeof music) && !strcmp(music, "own");
         const char *base = strrchr(L.wad, '\\') + 1;
         size_t k = 0;
         while (base[k] && base[k] != '.' && k < 8u) { L.id[k] = base[k]; ++k; }
@@ -164,6 +170,7 @@ uint32_t tp_custom_prepare(int i) {
     tp_w32(rec + TP_LR_WAD, L->guest + CL_WAD);
     tp_w32(rec + TP_LR_INF, L->guest + CL_INF);
     tp_w32(rec + TP_LR_MOVIE, 0u);                      /* no intro movie (above) */
+    if (L->own_music) tp_w32(rec + TP_LR_TRACK, 0u);    /* its scenery file has songs of its own (tp_tunes.c) */
     static const uint32_t files[3] = { TP_LR_WAD, TP_LR_INF, TP_LR_BIN };
     for (unsigned f = 0; f < 3u; ++f) {                 /* positions found again on loading */
         tp_w32(rec + files[f] + 4u, 0u);
@@ -194,8 +201,24 @@ const char *tp_custom_active(uint32_t slot) {
     return i >= 0 ? C.lv[i].name : NULL;
 }
 
+/* What is found in a custom level isn't the game's own. The save record has eight bytes a level (what is found there,
+ * medals), and the game's percentage and its count of tokens, which opens the hub's doors, add up all 18 entries, the
+ * spare slots' too. So those are emptied once the level is left. A card saved in such a level by an older version is
+ * put right the same way: it loads into the hub. Not while a demo runs: it plays with a save of its own. */
+static void cl_record_frame(uint32_t cur) {
+    if (cur != TP_SLOT_HUB && (cur < TP_SLOT_LEVEL1 || cur > TP_SLOT_LEVEL14)) return;
+    for (uint32_t slot = TP_SLOT_DEMO1; slot < TP_SLOT_LEVEL1; ++slot) {
+        const uint32_t entry = CL_RECORD + 8u * (slot - 1u);
+        if (!tp_r32(entry) && !tp_r32(entry + 4u)) continue;
+        tp_w32(entry, 0u);
+        tp_w32(entry + 4u, 0u);
+        tp_log(TPL_LEVELSEL, "slot %u's entry in the save record emptied: a custom level's finds don't count", slot);
+    }
+}
+
 void tp_custom_frame(void) {
     const uint32_t cur = tp_r32(TP_LEVEL_CUR);
+    if (C.n) cl_record_frame(cur);
     for (uint32_t slot = TP_SLOT_DEMO1; C.n && slot < TP_SLOT_LEVEL1; ++slot) {
         if (cl_in(slot) < 0) continue;
         const uint32_t reached = cl_block(slot) + CL_REACHED;

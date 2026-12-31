@@ -208,3 +208,21 @@ def back(rec):
 def two_sided(tx):
     """does Crash draw this triangle from both sides (colinfo's no-cull bit)"""
     return bool(tx) and bool(tx[1]['no_cull'])
+
+
+PICTURE, SIGN = 0xF5F8, (432, 144)                                    # a level's loading picture, at the end of its .NSD: 248 bytes, 256 colors, a byte a dot
+SCREEN = 512, 240                                                     # one of Treasure Planet's (.R16): 16 bits a dot, no header
+BAR = 67, 189, 447, 209                                               # where the game draws the bar that grows (0x8005BBA8)
+
+
+def loading_picture(nsd):
+    """a Crash 1 level's loading picture as Treasure Planet has them: Crash's sign, and under it a wooden frame for the bar"""
+    with open(nsd, 'rb') as f: d = f.read()[-PICTURE:]
+    if len(d) != PICTURE: raise ValueError(f'{nsd}: no loading picture')
+    colors, (w, h), (sw, sh) = struct.unpack_from('<256H', d, 248), SIGN, SCREEN
+    out = [[0] * sw for _ in range(sh)]
+    for y in range(h): out[y + 24][(sw - w) // 2:(sw + w) // 2] = [colors[c] & 0x7FFF for c in d[760 + y * w:760 + (y + 1) * w]]
+    dark, wood, light = (r | g << 5 | b << 10 for r, g, b in ((6, 2, 1), (15, 5, 2), (22, 10, 4)))
+    for edge, color in ((7, dark), (6, light), (5, wood), (3, dark), (2, 0)):
+        for y in range(BAR[1] - edge, BAR[3] + edge): out[y][BAR[0] - edge:BAR[2] + edge] = [color] * (BAR[2] - BAR[0] + 2 * edge)
+    return b''.join(struct.pack(f'<{sw}H', *row) for row in out)

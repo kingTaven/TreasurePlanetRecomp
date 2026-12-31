@@ -54,3 +54,4 @@ int tp_ask_report(const char *text, const char *url, const char *file) {
     return 0;
 }
 /* The files themselves (tp_fopen, tp_list_dir, tp_make_dir ...) are the real ones: tp_files.c. */
+int tp_in_background(int (*work)(void *), const char *name) { (void)work; (void)name; return 0; }   /* no threads here: the work is done at once */

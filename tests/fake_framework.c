@@ -121,10 +121,15 @@ unsigned fake_black_sides(void) { return black_sides; }
 void gr_wide_clear_margins(int base_x, int y, int h, uint16_t color, int sides) { if (base_x == 0 && y == 0 && h == 512 && color == 0 && sides == 3) ++black_sides; }
 int psx_mod_option_value(const char *p, const char *f, const char *o, char *out, uint32_t n) { (void)p; (void)f; (void)o; if (n) out[0] = 0; return 0; }
 int psx_mod_set_fixed_display_aspect(uint32_t a, uint32_t b) { (void)a; (void)b; return 1; }
+int fake_ws_same_place;
+void ws_same_place_copies(int on) { fake_ws_same_place = on; }                  /* the last picture as a trail of quads, for the bands */
 void psx_mod_set_world_scene_predicate(PSXModWorldScenePredicate p) { (void)p; }
-int psx_debug_display_aspect(int num, int den, int adaptive) { (void)adaptive; margin = num * 3 > den * 4 ? 85 : 0; return 1; }   /* a 512-wide picture */
+int psx_debug_display_aspect(int num, int den, int adaptive) { (void)adaptive; margin = num * 3 <= den * 4 ? 0 : den == 10 ? 51 : num == 64 ? 199 : 85; return 1; }   /* a 512-wide picture */
 
-void host_osd_push(const char *msg, int ms) { (void)msg; (void)ms; }
+int fake_exact_speed;
+void psx_host_exact_speed(int on) { fake_exact_speed = on; }
+char fake_osd[160]; int fake_osd_count;                      /* the last message, and how many there were */
+void host_osd_push(const char *msg, int ms) { (void)ms; snprintf(fake_osd, sizeof fake_osd, "%s", msg); ++fake_osd_count; }
 
 /* the disc: its files as extracted next to the project (../../TPData/disc), skipped without them; and one a test makes */
 static const char *made_path;
@@ -180,6 +185,11 @@ static int ncalls = 0;
 static void rec(uint32_t fn, const CPUState *c) {
     if (ncalls < 16) { calls[ncalls].fn = fn; calls[ncalls].a0 = c->gpr[4]; calls[ncalls].a1 = c->gpr[5]; calls[ncalls].a2 = c->gpr[6]; ++ncalls; }
 }
+uint32_t psx_mod_call_guest(struct CPUState *c, uint32_t fn, uint32_t back, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3) {
+    (void)c; (void)back; (void)a3;
+    if (ncalls < 16) calls[ncalls++] = (fake_call){ fn, a0, a1, a2 };
+    return 0u;
+}
 int fake_calls(const fake_call **out) { *out = calls; return ncalls; }
 void fake_calls_reset(void) { ncalls = 0; }
 void func_8005955C(CPUState *c) { rec(0x8005955Cu, c); }
@@ -201,6 +211,12 @@ int fake_faster = -1;                                    /* the last word to the
 uint64_t g_idle_skip_cycles;
 uint64_t psx_get_cycle_count(void) { return 0; }
 void psx_mod_set_guest_cycle_scale_gate(int open) { fake_faster = open; }
+const char *fake_active = "";                            /* the one feature the session started with */
+int psx_mod_feature_active(const char *package_id, const char *feature_id) { (void)package_id; return !strcmp(fake_active, feature_id); }
+int fake_fps = -1, fake_fast = -1, fake_cd = -1;         /* the framework's own mods: the last word to each */
+void psx_mod_set_fps_counter(int on) { fake_fps = on; }
+void psx_builtin_fast_loading(int on) { fake_fast = on; }
+void psx_builtin_cd_speed(int on) { fake_cd = on; }
 int fake_wobble_rest = -1;                               /* the wobble fix: 1 at rest, 0 awake, -1 never told */
 void pgxp_rest(void) { fake_wobble_rest = 1; }
 void pgxp_wake(void) { fake_wobble_rest = 0; }

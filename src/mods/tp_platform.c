@@ -31,7 +31,7 @@ extern char **environ;
 #endif
 
 static const SDL_Scancode tp_scancodes[TP_KEY_COUNT] = {
-    SDL_SCANCODE_F5, SDL_SCANCODE_F7, SDL_SCANCODE_F8, SDL_SCANCODE_F11, SDL_SCANCODE_F12,
+    SDL_SCANCODE_F5, SDL_SCANCODE_F7, SDL_SCANCODE_F8, SDL_SCANCODE_F9, SDL_SCANCODE_F11, SDL_SCANCODE_F12,
     SDL_SCANCODE_GRAVE, SDL_SCANCODE_TAB, SDL_SCANCODE_PAGEUP, SDL_SCANCODE_PAGEDOWN, SDL_SCANCODE_END,
 };
 
@@ -478,3 +478,10 @@ int tp_ask_report(const char *text, const char *url, const char *file) {
     return yes;
 }
 #endif
+
+int tp_in_background(int (*work)(void *), const char *name) {
+    SDL_Thread *t = SDL_CreateThread(work, name, NULL);
+    if (!t) return 0;
+    SDL_DetachThread(t);
+    return 1;
+}

@@ -27,7 +27,11 @@
 #                              the same triangles are solid - tp_crashlevel.py, versions 2 and 3);
 #                              full = true: the whole level with nothing left out, in a scenery file
 #                              of its own, \D1\TESTROOM.GEO, that src/mods/tp_scene.c draws and makes
-#                              solid (tp_crashscene.py; only nsf and scale count then)
+#                              solid (tp_crashscene.py; only nsf and scale count then);
+#                              things = true: with Crash's crates, doors, robots, platforms, sounds and
+#                              music in that file too (tp_crashthings.py; src/mods/tp_things.c runs them);
+#                              loading = true: Crash's loading picture for this level, from the .NSD
+#                              beside the .NSF, in place of the donor's
 #   draw_distance = 12000      optional: how far the game draws scenery, in world units (the donor's
 #                              own by default: Level 1 32000, Level 2 24000) - shorter draws less
 #   [spawn]                    optional - Jim's start: at = [x, y, z] (point -1) and facing = [dx, dy]
@@ -54,12 +58,14 @@
 # The donor's own code still runs its scripted setup, creating its objects at the donor's named
 # points (the LEVEL entry's second record, tp_points.py) by id: in a custom level they floated where
 # the donor had them. So every named point moves out of sight (AWAY, at its own height) except the
-# start and the spot Jim faces; the donor's other entrances (negative ids in start/facing pairs,
-# like -535/-536) become the level's own start and facing. A zip line's two ends (ids 3000-3999: an
+# start and the spot Jim faces; a donor's other entrances (negative ids in start/facing pairs) become
+# the level's own start and facing. Ids 65000 to 65199, read as -536 to -337, are no entrances: LEVEL2's
+# code (800E7C08) makes a checkpoint pad of each even one, facing the odd one after it. Taken for an
+# entrance, one stood in front of the start of every custom level ("Checkpoint!", until 2026-12-28). A zip line's two ends (ids 3000-3999: an
 # even id and the next, paired by the level start, EXE 0x80048FB0) keep their distance apart: both
 # on AWAY made it "ZERO LENGTH ZIP LINE", a warning, and the game waits on its notice screen (a green
 # box) for Start - every custom level on donor LEVEL1 stopped there (2026-12-06).
-import math, os, struct, sys, tomllib
+import math, os, re, struct, sys, tomllib
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), 'crash'))
@@ -71,6 +77,7 @@ NAME_MAX = 24
 PAR_MASKS = (4, 4 + 2 * 100 * 32)          # LEVEL.PAR: the two sets of zone masks (bytes from, to)
 PAR_FAR = 0x1904 + 12                      # LEVEL.PAR: u32 the draw distance
 PAR_BACK = 0x1904 + 16                     # LEVEL.PAR: u8 r, g, b behind everything
+PADS = range(65000 - 65536, 65200 - 65536)  # the donor's checkpoint pads (even) and which way they face (odd): its own code makes a pad of each
 AWAY = (32000, 32000)                      # where the donor's other named points go (x, y)
 ZIP_IDS = range(3000, 4000)                # zip lines' ends (see the header)
 
@@ -102,7 +109,7 @@ def with_draw_distance(par, distance):
 def points_away(pak, at, face):
     """the PAK with every named point but the start and the spot faced moved out of sight (see the
     header): the start (-1) and facing (-2) to at and face, the other entrances (odd negative ids
-    their start, even their facing) too, everything else to AWAY at its own height; a zip line's end
+    their start, even their facing) too, but not the checkpoint pads (PADS), everything else to AWAY at its own height; a zip line's end
     as far from AWAY as from its start, so the line keeps its length"""
     p_at, r = tp_points.points_at(pak)
     ncam, count = struct.unpack_from('<2H', r, 4)
@@ -111,7 +118,8 @@ def points_away(pak, at, face):
     pts = [struct.unpack_from('<4h', out, o + 8 * k) for k in range(count)]
     zip_start = {pid: (x, y) for x, y, z, pid in pts if pid in ZIP_IDS and pid % 2 == 0}
     for k, (x, y, z, pid) in enumerate(pts):
-        if pid < 0: new = at if pid % 2 else face
+        if pid in PADS: new = (AWAY[0], AWAY[1] - 240 * (pid % 2), z)
+        elif pid < 0: new = at if pid % 2 else face
         elif pid in ZIP_IDS and pid - pid % 2 in zip_start:
             sx, sy = zip_start[pid - pid % 2]
             new = (AWAY[0] - abs(x - sx), AWAY[1] - abs(y - sy), z)
@@ -168,7 +176,7 @@ def build_crash1(d, m, lpf, at, budget, desc_dir, pages):
     if 'collision_detail' in src: print('collision_detail is no longer used: the drawn triangles are the solid ones')
     nsf = src['nsf'] if os.path.isabs(src['nsf']) else os.path.join(desc_dir, src['nsf'])
     scale = float(src.get('scale', T.SCALE))
-    if src.get('full'): return build_scenery(m, lpf, at, nsf, scale, pages)
+    if src.get('full'): return build_scenery(m, lpf, at, nsf, scale, pages, bool(src.get('things')))
     entries, tpages = CW.level_from_files(nsf)
     S = {n: s for n, s in CW.sections(entries).items() if not s['backdrop']}
     ents = [e for z in CZ.zones(entries).values() for e in z['entities']]
@@ -206,17 +214,22 @@ def build_crash1(d, m, lpf, at, budget, desc_dir, pages):
                      + T.density_text(dens))
 
 
-def build_scenery(m, lpf, at, nsf, scale, pages):
+def build_scenery(m, lpf, at, nsf, scale, pages, things=False):
     """a whole Crash 1 level at full detail: its scenery file (tp_crashscene.py) and a world record without
-    scenery, whose collision tables the plugin fills. pages: the donor's page files, (x, y, w, h) each"""
+    scenery, whose collision tables the plugin fills. pages: the donor's page files, (x, y, w, h) each; things: with
+    Crash's own crates, doors, robots and so on (tp_things.c) in place of Treasure Planet's crates and pickups"""
     import tp_crashlevel as T, tp_crashscene as K
     extra = K.spare_page(pages)
-    geo, edits, ents, place, box, what = K.build(nsf, at, scale, K.free_vram(m, extra))
+    free = K.free_vram(m, extra)
+    if things: free += [e for e in K.EMPTY if not any(e[0] < x + w and x < e[0] + e[2] and e[1] < y + h and y < e[1] + e[3] for x, y, w, h in pages)]
+    level = int(re.sub(r'\D', '', os.path.basename(nsf)) or '0', 16)
+    geo, edits, ents, place, box, what = K.build(nsf, at, scale, free, things, level)
     if min(box[:3]) < 0 or max(box[3:5]) > 32767 or box[5] > 16383:
         sys.exit('the level leaves the world\'s range here - give [spawn] at, or a smaller scale')
-    new_lpf, placed = T.placements(lpf, ents, place, (box[0], box[1], box[3], box[4]), K.CZ.CRATE_SIZE * scale)
+    new_lpf, placed = T.placements(lpf, [] if things else ents, place, (box[0], box[1], box[3], box[4]), K.CZ.CRATE_SIZE * scale)
     K.slots(m)
-    m['vram_edits'], m['scenery'], m['vram_page'] = edits, geo, extra
+    m['scenery'] = geo
+    if not things: m['vram_edits'], m['vram_page'] = edits, extra  # else the plugin loads them itself
     return new_lpf, (f'Crash 1 {os.path.basename(nsf)} at scale {scale:g}: {what}; {placed["crates"]} crates, {placed["pickups"]} pickups')
 
 
@@ -287,6 +300,9 @@ def main(argv):
         for name, x, y, w, h in rects:                                # the first number: how many there are
             rows = b''.join(bytes(vram[2 * ((y + r) * 1024 + x):2 * ((y + r) * 1024 + x + w)]) for r in range(h))
             new_inf, new_wad = tp_world.wad_with_file(new_inf, new_wad, name, struct.pack('<I4H', len(rects), x, y, w, h) + rows)
+    if d['source'].get('loading'):                                    # its own loading picture, in place of the donor's
+        name = next(n for n, o, s in files if n.upper().endswith('.R16'))
+        new_inf, new_wad = tp_world.wad_with_file(new_inf, new_wad, name, tp_crashtex.loading_picture(d['source']['nsf'][:-3] + 'NSD'))
     new_inf = renamed(new_inf, d['donor'].upper(), d['file'])        # the level's own names inside
     print(f'{d["name"]}: {what}; world {len(rec)} -> {len(new_rec)} bytes; Jim starts at {at} facing {face}; '
           f'code from {d["donor"].upper()} (slot {d["slot"]}); {npoints - 2} of the donor\'s points moved out of sight; '
@@ -295,6 +311,7 @@ def main(argv):
     files = [(f'D1/{f}.WAD', new_wad), (f'D1/{f}.INF', new_inf)]
     record = {'name': d['name'], 'wad': f'\\D1\\{f}.WAD;1', 'inf': f'\\D1\\{f}.INF;1', 'donor': d['slot']}
     if scenery: files.append((f'D1/{f}.GEO', scenery)); record['scenery'] = f'\\D1\\{f}.GEO;1'
+    if d['source'].get('things'): record['music'] = 'own'                            # with its things come its sounds and songs (tp_tunes.c)
     tp_package.write_level(opt.get('disc-image'), opt.get('like'), opt['package'], d['id'], d['name'],
                            d.get('description', f'{d["name"]}: a custom level (tools/levels/tp_customlevel.py, {os.path.basename(desc)})'),
                            files, record, d.get('needs', ()))

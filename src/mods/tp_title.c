@@ -5,6 +5,7 @@
  * also in place when a demo is cancelled in its fade (0x800E0CD8 rebuilds the Start items' fields
  * but not their +0x04 and +0x18). Warp: Left/Right picks a level; a picked demo is kept playable. */
 #include "tp_title.h"
+#include "tp_widescreen.h"
 #include "tp_customlevels.h"
 #include "tp_game.h"
 #include "tp_guest.h"
@@ -144,6 +145,7 @@ static void tt_menu(void) {
     tt.prev_btn = down;
     const uint32_t cm = tp_r32(TP_MENU_PAGE);
     const uint32_t sel = tp_is_ram(cm) ? tp_r8(cm + 0x0Eu) : 0xFFu;
+    if (cm == TP_FE_MENU_MAIN && tp_r32(TP_GAME_TICK) >= 15u) tp_menu_hint();   /* the game's clock starts behind the loading screen */
     if (tt.warp_on && cm == TP_FE_MENU_START && sel == TT_WARP_ITEM) {
         if (edge & TP_BTN_RIGHT) { tt.sel = (tt.sel + 1) % tt_count(); tt_write_label(); }
         if (edge & TP_BTN_LEFT)  { tt.sel = (tt.sel + tt_count() - 1) % tt_count(); tt_write_label(); }

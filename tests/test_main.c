@@ -55,8 +55,14 @@ int main(int argc, char **argv) {
     test_render();
     test_order();
     test_scene();                       /* after test_render: that one wants the start of the GPU DMA aperture, as in the game */
+    test_things();
     test_pace();
+    test_live();
+    test_autosave();
     test_sixty();
+    test_rate();
+    test_feats();
+    test_keep();
     test_cull();
     test_report();
     test_title();

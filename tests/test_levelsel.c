@@ -186,6 +186,10 @@ void test_levelsel(void) {
     open_page(r32(TP_PM_ITEM(TP_PM_FREE_ITEM) + TP_MI_PAGE));
     open_page(r32(TP_PM_ITEM(15) + TP_MI_PAGE));                 /* Hub and extras */
     CHECK(label_is(TP_PM_ITEM(12), "Demo: Montressor Race"), "extras page");
+    enum { REC = 0xC4970, OWN = 0x1A0000 };                      /* the player's record; the recording, with a save of its own */
+    uint8_t mine[164], *const rec = fake_ram() + REC;
+    for (int i = 0; i < 164; ++i) { mine[i] = rec[i] = (uint8_t)(i * 3 + 1); fake_ram()[OWN + 4 + i] = (uint8_t)(i * 7 + 5); }
+    w32(0x800B60D4u, 0x80000000u + OWN);
     open_page(r32(TP_PM_ITEM(12) + TP_MI_PAGE));                 /* Demo 2 */
     CHECK(r32(TP_LEVEL_NEXT) == 3u, "next level %u, want 3 (Demo 2)", r32(TP_LEVEL_NEXT));
     w32(TP_MENU_PAGE, 0u);
@@ -193,8 +197,19 @@ void test_levelsel(void) {
     CHECK(r32(TP_DEMO_ACTIVE) == 1u, "the demo flag was touched before the demo");
     w32(TP_LEVEL_CUR, 3u); tp_levelsel_frame();
     CHECK(r32(TP_DEMO_ACTIVE) == 0u, "the demo flag is still on in the picked demo");
+    for (int tries = 0; tries < 2; ++tries) {                    /* the demo lays its own save over the player's, at a new try again */
+        CHECK(memcmp(rec, mine, 164) == 0, "the player's record was touched before the demo's save came");
+        memcpy(rec, fake_ram() + OWN + 4, 164); rec[40] ^= 1;
+        tp_levelsel_frame();
+        CHECK(memcmp(rec, mine, 164) == 0, "the demo's own save stays in the player's record");
+    }
+    rec[7] = 99; tp_levelsel_frame();
+    CHECK(rec[7] == 99, "a record that isn't the demo's save is put back all the time");
     w32(TP_LEVEL_CUR, 5u); tp_levelsel_frame(); w32(TP_DEMO_ACTIVE, 1u); tp_levelsel_frame();
     CHECK(r32(TP_DEMO_ACTIVE) == 1u, "the demo flag is still held off after leaving the demo");
+    CHECK(memcmp(rec, mine, 164) == 0, "the demo left: the player's record isn't back");
+    rec[9] = 77; tp_levelsel_frame();
+    CHECK(rec[9] == 77, "the kept record goes in again and again after the demo");
 
     /* Restart this level: the level we are in */
     w32(TP_LEVEL_CUR, 9u);                                       /* The Legacy 1 */

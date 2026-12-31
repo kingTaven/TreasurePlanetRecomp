@@ -31,6 +31,8 @@
 /* The game's heap: permanent allocations grow up, temporary ones down; the gap between
  * them is what is free (allocator checks 0x80072420; "HEAP OVERFLOW" when they cross).
  * Level 1 runs with under 4 KB free. */
+#define TP_HEAP_MARKS        0x800B6214u   /* the allocator's own numbers, up to the next: free bytes, both ends, */
+#define TP_HEAP_MARKS_END    0x800B6244u   /*   where the ends were before, and the limits */
 #define TP_HEAP_PERM_END     0x800B6230u   /* u32 end of permanent allocations (gp+0x2258) */
 #define TP_HEAP_TEMP_START   0x800B6234u   /* u32 start of temporary allocations (gp+0x225C) */
 #define TP_DRUBLOONS         0x800C4980u   /* u16 the player's drubloons */
@@ -60,6 +62,7 @@
 #define TP_LR_MOVIE          0x34u         /* the intro movie's record, 0 = none: the level start
                                             * plays it (0x8001B3B4; docs/RESEARCH.md, intro movies) */
 #define TP_LR_LPF            0x38u         /* char* the placement file inside the WAD */
+#define TP_LR_TRACK          0x3Cu         /* the music: its track on the disc, 0 = none (0x8002CFE4 plays it) */
 #define TP_LR_LOADING        0x44u         /* char* the loading screen */
 
 /* ---------------------------------------------------------------- controller --
@@ -128,6 +131,7 @@
 #define TP_JIM_IN_AIR        0x61u
 #define TP_JIM_SLIDING       0x62u         /*   on a place too steep to stand on */
 #define TP_JIM_AIR_SLASH     0x6Eu
+#define TP_JIM_GROUND_SLASH  0x6Fu
 #define TP_JIM_GLIDING       0x70u
 #define TP_MOVE_FLAGS        0x800B5820u   /* u32 of the move that is being worked out; 0x20000: Jim's */
 #define TP_MOVE_JIM          0x20000u
@@ -239,6 +243,10 @@
 #define TP_PROMPT_MARGIN_A   0x800B4FBCu   /* s16 option-page prompt margins (stock 25, 45) */
 #define TP_PROMPT_MARGIN_B   0x800B4FC0u
 #define TP_INGAME_CLIP       0x800B61D4u   /* s16 x, y, w, h: in-game text clip */
+#define TP_MUSIC_VOLUME      0x800B5A98u   /* s32 0 to 127, from the option (0 to 16) by a table */
+#define TP_SFX_VOLUME_NOW    0x800B5AF0u   /* s32 0 to 255, likewise */
+#define TP_SOUND_STEREO      0x800B5AF4u   /* u8 1 stereo, 0 mono */
+#define TP_STREAM_LAYER      0x800C1B44u   /* u32 the track the disc's music goes on with after a menu or speech, 0 = none (0x8002A354) */
 #define TP_CAMERA_POS        0x800A97B4u   /* s16 x, y, z; 4.12 direction vectors follow */
 
 /* The loading screen. 0x8005BE9C shows the level's picture (TP_LR_LOADING, when its byte at

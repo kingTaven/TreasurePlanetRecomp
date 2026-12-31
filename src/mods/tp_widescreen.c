@@ -11,6 +11,7 @@
 #include "tp_hud.h"
 #include "tp_log.h"
 #include "tp_platform.h"
+#include "ws_feedback_rect.h"
 #include "gpu_render.h"
 #include "host_osd.h"
 #include <stdio.h>
@@ -23,7 +24,16 @@ static int tp_world_scene(void) { return psx_mod_game_started(); }
 /* -------------------------------------------------------------------- setting -- */
 #define TP_SETTINGS_FILE "tp_settings.ini"
 static int ws_on = 0;            /* the setting */
+enum { SHAPE_4_3, SHAPE_16_9, SHAPE_16_10, SHAPE_21_9, SHAPES };
+/* 16:10: Steam Deck, many laptops. 21:9 is 64:27, the shape such a screen of 2560 x 1080 has */
+static const struct { int wide, high; const char *name; } shapes[SHAPES] = {{4, 3, "4:3"}, {16, 9, "16:9"}, {16, 10, "16:10"}, {64, 27, "21:9"}};
+static int ws_shape = SHAPE_16_9; /* its shape when it is on */
+static int shape(int on) { return on ? ws_shape : SHAPE_4_3; }
 static int ws_applied = -1;      /* what the display is set to; -1 = not yet */
+#define MENU_HINTS 3
+static int autosave = 1;         /* the start of every level is kept by itself (tp_autosave.c) */
+static int exact_speed = 0;      /* the PlayStation's own speed on a 60 Hz screen too */
+static int menu_hints = 0;       /* how often the title told about the settings menu */
 
 static void tp_settings_path(char *out, size_t n) { snprintf(out, n, "%s%s", tp_exe_dir(), TP_SETTINGS_FILE); }
 
@@ -33,8 +43,12 @@ static void tp_settings_load(void) {
     FILE *f = tp_fopen(path, "r");
     if (!f) return;                                   /* no file yet: defaults */
     while (fgets(line, sizeof line, f)) {
-        int v;
+        int v, high;
         if (sscanf(line, " widescreen = %d", &v) == 1) ws_on = v ? 1 : 0;
+        if (sscanf(line, " widescreen_shape = %d:%d", &v, &high) == 2) ws_shape = v == 21 ? SHAPE_21_9 : high == 10 ? SHAPE_16_10 : SHAPE_16_9;
+        if (sscanf(line, " exact_speed = %d", &v) == 1) exact_speed = v ? 1 : 0;
+        if (sscanf(line, " autosave = %d", &v) == 1) autosave = v ? 1 : 0;
+        if (sscanf(line, " menu_hints = %d", &v) == 1) menu_hints = v;
     }
     fclose(f);
 }
@@ -48,6 +62,10 @@ static int tp_settings_save(void) {
     if (!f) { tp_log(TPL_WIDE, "could not write %s", tmp); return 0; }
     fprintf(f, "# Treasure Planet Recompiled settings (written by the game)\n");
     fprintf(f, "widescreen = %d\n", ws_on);
+    fprintf(f, "widescreen_shape = %s\n", shapes[ws_shape].name);
+    fprintf(f, "exact_speed = %d\n", exact_speed);
+    fprintf(f, "autosave = %d\n", autosave);
+    fprintf(f, "menu_hints = %d\n", menu_hints);
     int ok = !ferror(f) && fflush(f) == 0;
     ok = fclose(f) == 0 && ok;
     ok = ok && tp_replace_file(tmp, path);
@@ -59,34 +77,86 @@ static int tp_settings_save(void) {
 }
 
 static void tp_ws_apply(int on) {
-    if (!psx_debug_display_aspect(on ? 16 : 4, on ? 9 : 3, 0)) { tp_log(TPL_WIDE, "aspect switch rejected"); return; }
+    if (!psx_debug_display_aspect(shapes[shape(on)].wide, shapes[shape(on)].high, 0)) { tp_log(TPL_WIDE, "aspect switch rejected"); return; }
     ws_applied = on;
-    tp_log(TPL_WIDE, "display %s", on ? "16:9" : "4:3");
+    tp_log(TPL_WIDE, "display %s", shapes[shape(on)].name);
 }
 
 int tp_widescreen_get(void) { return ws_on; }
-void tp_widescreen_set(int on) {
+int tp_widescreen_put(int on) {                       /* without a message, for the settings menu; 0: it could not be saved */
     on = on ? 1 : 0;
-    if (on == ws_on) return;
+    if (on == ws_on) return 1;
     ws_on = on;
     const int saved = tp_settings_save();
     if (ws_applied >= 0) tp_ws_apply(on);             /* before game start the boot check applies it */
-    if (saved) host_osd_push(on ? "Widescreen: On" : "Widescreen: Off", 1500);
+    return saved;
+}
+int tp_wide_shape_get(void) { return shape(ws_on); }
+int tp_wide_shape_put(int to) {
+    if (to == shape(ws_on)) return 1;
+    if (to > SHAPE_4_3 && to < SHAPES) ws_shape = to; /* off keeps the shape for the next time */
+    ws_on = to ? 1 : 0;
+    if (ws_applied >= 0) tp_ws_apply(ws_on);
+    return tp_settings_save();
+}
+void tp_widescreen_set(int on) {
+    on = on ? 1 : 0;
+    if (on == ws_on) return;
+    if (tp_widescreen_put(on)) host_osd_push(on ? "Widescreen: On" : "Widescreen: Off", 1500);
     else host_osd_push(on ? "Widescreen: On (could not be saved)" : "Widescreen: Off (could not be saved)", 3000);
+}
+
+/* On a 60 Hz screen the game keeps step with the screen, 0.3% faster than a PlayStation; with this on it runs at 59.82 there too. */
+void psx_host_exact_speed(int on);                    /* framework (main.cpp) */
+int tp_exact_speed_get(void) { return exact_speed; }
+int tp_exact_speed_put(int on) {                      /* 0: it could not be saved */
+    on = on ? 1 : 0;
+    if (on == exact_speed) return 1;
+    exact_speed = on;
+    psx_host_exact_speed(on);
+    return tp_settings_save();
+}
+
+int tp_autosave_get(void) { return autosave; }
+int tp_autosave_put(int on) {                         /* 0: it could not be saved */
+    if ((on != 0) == autosave) return 1;
+    autosave = on != 0;
+    return tp_settings_save();
+}
+
+/* The title menu tells about the settings menu on the first three starts, and not again once that menu was opened. */
+void tp_menu_hint(void) {
+    static int told;
+    if (told || menu_hints >= MENU_HINTS) return;
+    told = 1;
+    ++menu_hints;
+    (void)tp_settings_save();
+    host_osd_push("F10, or Select + L3: Settings", 6000);
+}
+void tp_menu_hint_over(void) {
+    if (menu_hints >= MENU_HINTS) return;
+    menu_hints = MENU_HINTS;
+    (void)tp_settings_save();
 }
 
 void tp_widescreen_activate(void) {
     tp_settings_load();
-    (void)psx_mod_set_fixed_display_aspect(16u, 9u);  /* window shape only */
+    psx_host_exact_speed(exact_speed);
+    (void)psx_mod_set_fixed_display_aspect((unsigned)shapes[ws_shape].wide, (unsigned)shapes[ws_shape].high);    /* window shape only */
     psx_mod_set_world_scene_predicate(tp_world_scene);
+    ws_same_place_copies(1);       /* the teleporter's flight and Level 14's ending lay the last picture over the new one: the sides too */
     tp_log(TPL_WIDE, "setting widescreen = %d", ws_on);
 }
 
 /* ---------------------------------------------------------------- the values --
- * The margins there are: 0 at 4:3; at 16:9 (width + 3) / 6 for the PS1's picture widths: 43 at 256,
- * 53 at 320 (movies), 61 at 368, 85 at 512 (all play), 107 at 640. A value that fits none of them
- * belongs to the game and is left alone. */
-static int tp_ws_is_margin(int m) { return m == 0 || m == 43 || m == 53 || m == 61 || m == 85 || m == 107; }
+ * The margins there are: 0 at 4:3; at 16:9 a sixth of the PS1's picture width: 43 at 256, 53 at 320 (movies),
+ * 61 at 368, 85 at 512 (all play), 107 at 640; at 16:10 a tenth: 26, 32, 37, 51 and 64; at 21:9 seven eighteenths: 100,
+ * 124, 143, 199 and 249. A value that fits none of them belongs to the game and is left alone. */
+static int tp_ws_is_margin(int m) {
+    static const int16_t all[] = { 0, 43, 53, 61, 85, 107, 26, 32, 37, 51, 64, 100, 124, 143, 199, 249 };
+    for (unsigned k = 0; k < sizeof all / sizeof *all; ++k) if (all[k] == m) return 1;
+    return 0;
+}
 
 /* A value that is `stock` at 4:3 and goes with the left (dir -1) or the right (+1) edge. */
 static int16_t tp_ws_moved(int16_t v, int16_t stock, int dir, int32_t m) {
@@ -205,7 +275,7 @@ static void tp_opt_label(uint32_t p) {                     /* rewrite the label,
 }
 static void tp_opt_sync(tp_opt_t *o, int loaded) {
     const uint32_t w0 = tp_r32(o->item);
-    if ((w0 & 0xFFFFu) != o->index) return;                  /* not this record */
+    if ((w0 & 0xFFFFu) != o->index) { o->last = -1; return; }   /* not this record: what it last said is void */
     const uint32_t flags = w0 >> 16, hnd = tp_r32(o->item + 0x08u);
     if (hnd == o->handler && (flags & 0x8000u)) {            /* stock Screen Setup: install */
         tp_opt_label(tp_r32(o->item + 0x0Cu));
@@ -216,7 +286,7 @@ static void tp_opt_sync(tp_opt_t *o, int loaded) {
         tp_log(TPL_WIDE, "option installed at %08X (%s)", o->item, ws_on ? "On" : "Off");
         return;
     }
-    if ((flags & 0xFF0Fu) != 0x0008u || hnd != 0u) return;   /* not our toggle */
+    if ((flags & 0xFF0Fu) != 0x0008u || hnd != 0u) { o->last = -1; return; }   /* not our toggle */
     const uint32_t v14 = tp_r32(o->item + 0x14u);
     int on = ((v14 >> 8) & 0xFFu) ? 1 : 0;
     if (o->invert) on = !on;

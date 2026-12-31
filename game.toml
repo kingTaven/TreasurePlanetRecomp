@@ -86,7 +86,54 @@ auto_ui_squash  = true
 auto_screen_x = true
 vxrange_sites = ["0x80062CBC",   # world_polys_draw's far-vertex x test (see the margin sites below)
                  "0x80066968", "0x80066994", "0x800669C0",   # FUN_80066844's vertex x tests
-                 "0x80066DD4", "0x80066E00", "0x80066E2C"]   # FUN_80066CA4's vertex x tests
+                 "0x80066DD4", "0x80066E00", "0x80066E2C",   # FUN_80066CA4's vertex x tests
+                 "0x80078DCC",                               # pickup_dot_draw
+                 "0x80085870", "0x80085A74", "0x80087C14", "0x80087D94",   # the particles made of one tile or dot
+                 "0x800ED1D8",                               # LEVEL5 specks_draw
+                 "0x800EB268", "0x800EB2A4", "0x800EB2E0",   # LEVEL7 sneak_light_draw_triangle
+                 "0x800E820C", "0x800E8248", "0x800E86AC", "0x800E86F0"]   # LEVEL8 flint_spark_path_draw and its pieces
+# The routines written in C (shadows, sprites that face the camera, glows, water rings, rays) leave a picture out when all its
+# corners are left of 0 (bgez, bgez, ..., bltz) or right of 512 (slti 0x201): both edges move out with the margin (2026-12-29).
+# The levels' own code (from 0x800D8DA4 on) shares its addresses: at each one here only the level named has such an instruction.
+# LEVEL13's fourth corner (0x800E64A0) is left out for that reason: LEVEL14 has an slti there too.
+slti_sites = [
+    "0x800216C8", "0x800216DC", "0x800216F0", "0x80021704",                                     # shadow_quad_draw
+    "0x800219E8", "0x800219FC", "0x80021A10", "0x80021C44", "0x80021C58", "0x80021C6C", "0x80021E6C", "0x80021E80", "0x80021E94", "0x80022058", "0x8002206C", "0x80022080",  # ground_sprite_draw
+    "0x800781D8",                                                                               # pickup_glow_draw
+    "0x80085CF0", "0x80085D00", "0x80085D14",                                                   # particle_draw_ray
+    "0x80086048", "0x80086064", "0x80086078", "0x8008608C",                                     # particle_draw_water_ring
+    "0x800864BC", "0x800864D8", "0x800864EC", "0x80086500",                                     # particle_draw_water_wake
+    "0x80086860", "0x8008687C", "0x80086890", "0x800868A4",                                     # particle_draw_ring_growing
+    "0x80086D84", "0x80086D98",                                                                 # particle_draw_ray_ring
+    "0x80093EEC",                                                                               # sprite_draw
+    "0x8009424C",                                                                               # sprite_draw_fogged
+    "0x800E69A8", "0x800E6A10",  # sprite_draw_mirrored in LEVEL1 and in DEMO1
+    "0x800E6464", "0x800E6478", "0x800E648C",  # LEVEL13 glow_quad_draw
+]
+bgez_sites = [
+    "0x8002164C", "0x8002165C", "0x8002166C",                                                   # shadow_quad_draw
+    "0x800219B8", "0x800219C8", "0x80021C18", "0x80021C28", "0x80021E40", "0x80021E50", "0x8002202C", "0x8002203C",  # ground_sprite_draw
+    "0x80085CEC",                                                                               # particle_draw_ray
+    "0x80085FBC", "0x80085FE0",                                                                 # particle_draw_water_ring
+    "0x80086430", "0x80086454",                                                                 # particle_draw_water_wake
+    "0x800867D4", "0x800867F8",                                                                 # particle_draw_ring_growing
+    "0x80086D6C",                                                                               # particle_draw_ray_ring
+    "0x800E63E8", "0x800E63F8", "0x800E6408",  # LEVEL13 glow_quad_draw
+]
+bltz_sites = [
+    "0x8002167C",                                            # shadow_quad_draw
+    "0x800219D8", "0x80021C38", "0x80021E60", "0x8002204C",  # ground_sprite_draw
+    "0x800781D0",                                            # pickup_glow_draw
+    "0x80085CFC",                                            # particle_draw_ray
+    "0x80085FF0",                                            # particle_draw_water_ring
+    "0x80086464",                                            # particle_draw_water_wake
+    "0x80086808",                                            # particle_draw_ring_growing
+    "0x80086D7C",                                            # particle_draw_ray_ring
+    "0x80093EE4",                                            # sprite_draw
+    "0x80094244",                                            # sprite_draw_fogged
+    "0x800E69A0", "0x800E6A08",  # sprite_draw_mirrored in LEVEL1 and in DEMO1
+    "0x800E6418",  # LEVEL13 glow_quad_draw
+]
 
 [controller]
 # The game itself asks port 1 into analog mode when it starts (0x800DA0B0). A seat set to the keyboard is a plain pad
@@ -118,6 +165,25 @@ required_disc_fp = "db6d6e6eb9d6dcb8b107cf8a91edc15bf30003a7a8f3f77fb9e24756764a
 # right edge to 512 + m. At 4:3 the game's own culling runs unchanged, and the edges follow
 # the Widescreen option while the game runs. tests/test_cull.c runs every site's code from
 # the EXE at margins 0 and 85.
+
+# Water rings and wakes, the second corner: `sll v0,v0,16; bgez v0`, the sign of x << 16
+[[widescreen.cull.margin]]
+address  = "0x80085FCC"
+expected = "0x00021400"
+add      = 65536
+note     = "particle_draw_water_ring, sll v0,v0,16: left edge -m"
+
+[[widescreen.cull.margin]]
+address  = "0x80086440"
+expected = "0x00021400"
+add      = 65536
+note     = "particle_draw_water_wake, sll v0,v0,16: left edge -m"
+
+[[widescreen.cull.margin]]
+address  = "0x800867E4"
+expected = "0x00021400"
+add      = 65536
+note     = "particle_draw_ring_growing, sll v0,v0,16: left edge -m"
 
 # world_polys_draw, near-camera vertices (one per vertex)
 [[widescreen.cull.margin]]

@@ -5,5 +5,6 @@
 #define TP_CONSOLE_H
 void tp_console_activate(void);
 void tp_console_frame(void);
+void tp_console_off(void);
 int tp_console_open(void);
 #endif

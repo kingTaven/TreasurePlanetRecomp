@@ -184,4 +184,19 @@ class Alone(Case):
         self.assertEqual(said(), 'in')
 
 
+
+class Packed(Case):
+    def test_all_it_imports(self):
+        """what the tools in the player's download import is in it too: the packer has a list"""
+        text = open(os.path.join(M.ROOT, 'scripts', 'package_setup_release.sh'), encoding='utf-8').read()
+        packed = {d + '/' + n for d, names in re.findall(r'(crash|levels)/\{([\w,]+)\}\.py', text) for n in names.split(',')}
+        self.assertGreater(len(packed), 20)
+        ours = {f[:-3]: d + '/' + f[:-3] for d in ('crash', 'levels') for f in os.listdir(os.path.join(M.ROOT, 'tools', d)) if f.endswith('.py')}
+        for tool in sorted(packed):
+            for line in open(os.path.join(M.ROOT, 'tools', *tool.split('/')) + '.py', encoding='utf-8'):
+                m = re.match(r'from (\w+) import|import (.+)', line)
+                names = [m[1]] if m and m[1] else [n.split()[0] for n in m[2].split(',')] if m else []
+                for n in names: self.assertIn(ours.get(n, tool), packed, f'{tool} needs {n}')
+
+
 if __name__ == '__main__': unittest.main()

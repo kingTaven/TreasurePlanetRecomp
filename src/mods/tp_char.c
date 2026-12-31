@@ -10,6 +10,7 @@
 #include "tp_research.h"
 #include "tp_ride.h"
 #include "tp_spin.h"
+#include "tp_watch.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -24,6 +25,7 @@ static uint32_t cr_jim_slots[TP_CR_MAX_SLOTS];
 static uint16_t cr_jim_nv, cr_jim_radius;
 static struct { uint32_t addr, old_value, new_value; } cr_ref[TP_CR_MAX_REFS];
 static unsigned cr_nref = 0;
+static int cr_wish, cr_wish_force;                                     /* F11 was pressed, and he hasn't come or gone yet */
 
 const tp_char_state *tp_char(void) { return &cr; }
 int tp_char_owns(uint32_t addr) { return cr.base && addr >= cr.base && addr < cr.buf; }
@@ -215,13 +217,15 @@ static int tp_char_swap_in(int force) {
 
     /* His vertex buffer. Every other reference to Jim's buffer (and to its 8-byte header,
      * which instance +0x18 points at) must see his too: a second draw pass (glide) and
-     * respawn read it through their own pointers. Scan main RAM for both addresses. */
+     * respawn read it through their own pointers. Scan main RAM for both addresses. The
+     * allocator's own marks can stand at the same place: they are not pointers to him. */
     tp_w32(TP_ANIM_BUF, cr.buf);
     {
         const uint32_t old_buf = cr.jim_buf, old_hdr = cr.jim_buf - 8u;
         tp_copy_words(cr.buf - 8u, old_hdr, 8u);
         cr_nref = 0;
         for (uint32_t a = 0x80000000u; a < 0x80200000u && cr_nref < TP_CR_MAX_REFS; a += 4u) {
+            if (a >= TP_HEAP_MARKS && a < TP_HEAP_MARKS_END) continue;
             const uint32_t v = tp_r32(a);
             uint32_t nv2;
             if (v == old_buf) nv2 = cr.buf;
@@ -295,7 +299,28 @@ static void tp_char_watch(void) {
 /* ------------------------------------------------------------------------ 5. keys --
  * F11: in a race, the rider; otherwise swap Crash in or out (Shift: force the blob).
  * F7: put Jim back, forget the loaded files, and swap in again next frame with the files
- * read fresh from disk. */
+ * read fresh from disk. Both only while a level runs; F11 while one loads is remembered. */
+
+/* From the moment the level's slot or its data changes until the game's own steps count on, its memory is being laid out.
+ * A swap in between followed the allocator's marks, which stood where Jim's buffer was about to be, and the game stopped
+ * with "TRIED TO SET TOP OF HEAP OUT OF RANGE" (F11 in the black before a loading screen, 2026-12-30). */
+#define LV_STILL 8u                                                    /* VBlanks without a step: nothing in play is that slow */
+static int lv_wait = 2;                                                /* 0 the level runs, 1 it is being left, 2 another one comes */
+static unsigned lv_still;                                              /* VBlanks since the game's last step */
+static int tp_char_level_runs(void) {
+    static uint32_t tick_last, slot_last;
+    static unsigned loads;
+    const uint32_t tick = tp_r32(TP_GAME_TICK), slot = tp_r32(TP_LEVEL_CUR), ran = tick - tick_last;
+    tick_last = tick;
+    lv_still = ran ? 0u : lv_still + 1u;
+    if (slot != slot_last || tp_watch_loads() != loads) { slot_last = slot; loads = tp_watch_loads(); lv_wait = 2; }
+    else if (tp_r32(TP_EXIT_TYPE)) { if (!lv_wait) lv_wait = 1; }      /* also the same level once more: its number never changes */
+    else if (ran && ran < 64u) lv_wait = 0;
+    return !lv_wait && lv_still < LV_STILL;
+}
+/* While it fades out its steps go on, and he stays Crash to the end. The game clears the type when it lets go of the level. */
+static int tp_char_level_fades(void) { return lv_wait == 1 && tp_r32(TP_EXIT_TYPE) && lv_still < LV_STILL; }
+
 static void tp_char_toggle(int force) {
     if (!cr.on && tp_ride_available()) { tp_ride_toggle(); return; }
     if (cr.on) tp_char_restore();
@@ -305,23 +330,23 @@ static void tp_char_toggle(int force) {
 static void tp_char_run(void) {
     static tp_edge f11, f7;
     static int reload_pending = 0;
-    tp_char_watch();
-    tp_spin_frame();
-    tp_ride_frame();
-    if (reload_pending) {
+    const int runs = tp_char_level_runs();
+    if (runs || tp_char_level_fades()) { tp_char_watch(); tp_spin_frame(); tp_ride_frame(); }
+    if (reload_pending && runs) {
         reload_pending = 0;
         tp_log(TPL_CHAR, "F7 reload");
         tp_char_toggle(0);
         return;
     }
-    if (tp_key_pressed(TP_KEY_F7, &f7)) {
+    if (tp_key_pressed(TP_KEY_F7, &f7) && runs) {
         if (cr.on) tp_char_restore();
         tp_ride_forget();
         tp_char_unload();
         reload_pending = 1;
         return;
     }
-    if (tp_key_pressed(TP_KEY_F11, &f11)) tp_char_toggle(tp_shift_held());
+    if (tp_key_pressed(TP_KEY_F11, &f11)) { cr_wish = !cr_wish; cr_wish_force = tp_shift_held(); }
+    if (cr_wish && runs) { cr_wish = 0; tp_char_toggle(cr_wish_force); }
 }
 
 void tp_char_frame(void) { tp_char_run(); tp_mem_notes_keep(); }
@@ -335,6 +360,8 @@ static int tp_char_sane(void) {
 /* Before the notes (0.2.0 and older) F11 went by what was loaded and swapped in before the state came: Jim's own data over the
  * wrong Jim, or a Crash whose memory the state had emptied. */
 void tp_char_state_loaded(void) {
+    cr_wish = 0;                                                       /* pressed in another place */
+    lv_wait = 2;                                                       /* the state may be from the middle of a load */
     if (!tp_mem_notes_load() || !tp_char_sane()) {               /* made before our first frame: nothing of his is in it */
         tp_char_unload();
         cr_nref = 0;

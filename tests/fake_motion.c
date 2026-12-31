@@ -32,6 +32,10 @@ void psx_motion_set_callbacks(PsxMotionFlipFn flip, PsxMotionPresentFn present) 
 const PsxMotionPicture *psx_motion_shown(void) { return fm.p[0].serial ? &fm.p[0] : NULL; }
 const PsxMotionPicture *psx_motion_next(void) { return fm.p[1].serial ? &fm.p[1] : NULL; }
 uint32_t psx_motion_presents(void) { return fm.presents; }
+void  psx_motion_set_rate(int many) { fm.many = many; }
+float psx_motion_share(void) { return fm.share > 0.0f ? fm.share : 0.5f; }
+int   psx_motion_in_row(void) { return 0; }
+int   psx_motion_same_two(void) { return fm.same; }
 int  psx_motion_can_draw(void) { return 1; }
 void psx_motion_area(int x, int y, int w, int h) { (void)x; (void)y; (void)w; (void)h; }
 void psx_motion_draw(const uint32_t *words, int n, uint32_t addr) {

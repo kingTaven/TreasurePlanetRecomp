@@ -47,6 +47,22 @@ set(PSX_SETUP_WIZARD ON CACHE BOOL
 # This game is raced: its instructions cost what they do on a PlayStation. The framework's default, a rougher count for
 # games that need the speed, would change how long every busy picture takes.
 set(PSX_NATIVE_CPU_SPANS OFF CACHE BOOL "Approximate CPU timing: off, this game keeps the console's")
+# A player's copy is merged while it is linked: a tenth less work for the same game (measured 2026-12-30). Ours for testing isn't, it links in
+# seconds that way. A compiler that can't do it builds the copy as before. Decided once in every build folder, not only in a new one: a folder
+# that 0.3.0 made has the switch in it already, as "off", and an update there would never be merged. One given on the command line stays.
+if(PSX_PLAYER_REBUILD AND NOT TP_MERGE_DECIDED)
+    get_property(TP_MERGE_GIVEN CACHE PSX_RUNTIME_IPO PROPERTY TYPE)
+    if(NOT "${TP_MERGE_GIVEN}" STREQUAL "UNINITIALIZED")
+        include(CheckIPOSupported)
+        check_ipo_supported(RESULT TP_CAN_MERGE OUTPUT TP_MERGE_SAYS LANGUAGES C CXX)
+        if(TP_CAN_MERGE)
+            set(PSX_RUNTIME_IPO ON CACHE BOOL "Merge the program while it is linked" FORCE)
+        else()
+            message(STATUS "Treasure Planet: built without merging at link time")
+        endif()
+    endif()
+    set(TP_MERGE_DECIDED ON CACHE INTERNAL "Whether this folder's copy is merged at link time is decided")
+endif()
 # Texture packs read PNG and JPEG; WebP would be one more library to download and build at every setup. So would LZ4, which
 # only keeps preloaded packs smaller in memory. With both off a setup that has the compiler pack needs no internet.
 option(PSX_TEXTURE_WEBP "Read WebP pictures in texture packs (needs libwebp)" OFF)
@@ -122,6 +138,7 @@ psxrecomp_add_game_runtime(psx-runtime
     EXCLUDE_BUILTIN_MODS psx.enhancement.8mb-ram psx.integration.debug-server
     GEN_MARKER "generated/SCUS_946.47_dispatch.c"
     GEN_FULL_GLOB "generated/SCUS_946.47_full_*.c"
+    GAME_OVERLAY_STATIC_C "${CMAKE_CURRENT_SOURCE_DIR}/generated/overlays_static.c"      # the 28 level files, aot/overlays.json
     CODEGEN_SETUP_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/codegen_setup.c"
 )
 
@@ -157,6 +174,11 @@ target_sources(psx-runtime PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/src/mods/tp_debug.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/mods/tp_pace.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/mods/tp_flycam.c"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/mods/tp_live.c"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/mods/tp_autosave.c"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/mods/tp_feats.c"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/mods/tp_keep.c"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/mods/tp_menu.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/mods/tp_research.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/mods/tp_screen.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/mods/tp_console.c"
@@ -168,8 +190,15 @@ target_sources(psx-runtime PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/src/mods/tp_render.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/mods/tp_order.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/mods/tp_scene.c"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/mods/tp_pictures.c"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/mods/tp_things.c"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/mods/tp_gool.c"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/mods/tp_tunes.c"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/mods/tp_goolview.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/mods/tp_sixty.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/mods/tp_report.c")
+# The settings menu draws with the launcher's own Dear ImGui (recomp-ui).
+target_include_directories(psx-runtime PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/recomp-ui/src/third_party/imgui")
 # The setup host links empty stand-ins for the game functions the mods call directly.
 if(PSXRECOMP_FORCE_SETUP_HOST OR NOT TP_HAS_GAME_C)
     target_sources(psx-runtime PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/setup_host_stubs.c")

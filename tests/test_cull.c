@@ -21,26 +21,38 @@ static margin_site ms[64];
 static int nms;
 static word_patch wp[160];
 static int nwp;
-static uint32_t vx[16];
+static uint32_t vx[32];
 static int nvx;
 static uint8_t *exe;
 static size_t exe_len;
 
+static uint8_t *bin;              /* a level's own code, 0x800D8DA4 on, while its routines are run */
+static size_t bin_len;
+#define BIN_BASE 0x800D8DA4u
+
 static uint32_t disc_word(uint32_t a) {
+    if (bin && a >= BIN_BASE && a - BIN_BASE + 4u <= bin_len) { uint32_t w; memcpy(&w, bin + (a - BIN_BASE), 4); return w; }
     const size_t o = (size_t)(a - EXE_BASE) + EXE_OFF;
     if (a < EXE_BASE || o + 4u > exe_len) return 0xFFFFFFFFu;
     return (uint32_t)exe[o] | (uint32_t)exe[o + 1] << 8 | (uint32_t)exe[o + 2] << 16 | (uint32_t)exe[o + 3] << 24;
 }
 
 /* ------------------------------------------------------------------ game.toml -- */
+/* the drawing routines written in C: slti (right edge), bgez and bltz (left edge) sites */
+static uint32_t sl[48], bg[32], bl[32];
+static int nsl, nbg, nbl;
+static int in_list(const uint32_t *v, int n, uint32_t a) { for (int i = 0; i < n; ++i) if (v[i] == a) return 1; return 0; }
+
 static int load_toml(void) {
     char path[1024], line[512];
     snprintf(path, sizeof path, "%s/game.toml", tt_root);
     FILE *f = fopen(path, "r");
     if (!f) return 0;
     enum { NONE, MARGIN, PATCH, CULL } in = NONE;
-    int in_vx = 0;                          /* inside vxrange_sites = [ ... ], which may span lines */
-    nms = nwp = nvx = 0;
+    struct { const char *key; uint32_t *to; int *n, cap; } lists[4] = {
+        { "vxrange_sites", vx, &nvx, 32 }, { "slti_sites", sl, &nsl, 48 }, { "bgez_sites", bg, &nbg, 32 }, { "bltz_sites", bl, &nbl, 32 } };
+    int in_ls = 0;                          /* inside one of those lists (its number + 1), which may span lines */
+    nms = nwp = nvx = nsl = nbg = nbl = 0;
     while (fgets(line, sizeof line, f)) {
         char v[256];
         long long n;
@@ -63,12 +75,15 @@ static int load_toml(void) {
             if (sscanf(line, " address = \"%255[^\"]\"", v) == 1) p->addr = (uint32_t)strtoul(v, NULL, 16);
             else if (sscanf(line, " expected = \"%255[^\"]\"", v) == 1) p->expected = (uint32_t)strtoul(v, NULL, 16);
             else if (sscanf(line, " replacement = \"%255[^\"]\"", v) == 1) p->replacement = (uint32_t)strtoul(v, NULL, 16);
-        } else if (in == CULL && (in_vx || strstr(line, "vxrange_sites"))) {
+        } else if (in == CULL) {
             char *hash = strchr(line, '#');
             if (hash) *hash = 0;                /* the comment */
-            const char *q = in_vx ? line : strchr(line, '[');
-            in_vx = q && !strchr(q, ']');
-            while (q && (q = strstr(q, "\"0x")) != NULL && nvx < 16) { vx[nvx++] = (uint32_t)strtoul(q + 1, NULL, 16); q += 3; }
+            const char *q = in_ls ? line : NULL;
+            for (int k = 0; !in_ls && k < 4; ++k) if (!strncmp(line, lists[k].key, strlen(lists[k].key))) { in_ls = k + 1; q = strchr(line, '['); }
+            if (!in_ls) continue;
+            const int k = in_ls - 1;
+            if (!q || strchr(q, ']')) in_ls = 0;
+            while (q && (q = strstr(q, "\"0x")) != NULL && *lists[k].n < lists[k].cap) { lists[k].to[(*lists[k].n)++] = (uint32_t)strtoul(q + 1, NULL, 16); q += 3; }
         }
     }
     fclose(f);
@@ -76,6 +91,7 @@ static int load_toml(void) {
 }
 
 /* ---------------------------------------------------------- a tiny MIPS CPU -- */
+static int16_t stack[64];         /* the halfwords from sp on */
 typedef struct { uint32_t r[32]; } cpu_t;
 enum { STOCK = 0, SITES = 1 };    /* the disc's code, or with game.toml's patches and sites */
 
@@ -111,7 +127,10 @@ static int alu(cpu_t *c, uint32_t a, uint32_t w, int mode, int32_t m) {
         }
     } else switch (op) {
         case 0x08: case 0x09: d = rt; dv = R[rs] + simm; break;
-        case 0x0A: d = rt; dv = (int32_t)R[rs] < (int32_t)simm; break;
+        case 0x0A: d = rt; dv = (int32_t)R[rs] < (int32_t)simm + (mode == SITES && in_list(sl, nsl, a) ? m : 0); break;   /* slti_sites */
+        case 0x21: case 0x25:                                   /* a corner on the stack */
+            if (rs != 29u || (imm >> 1) >= 64u) return 0;
+            d = rt; dv = op == 0x21 ? (uint32_t)(int32_t)stack[imm >> 1] : (uint32_t)(uint16_t)stack[imm >> 1]; break;
         case 0x0B:
             d = rt;
             if (mode == SITES && is_vx(a))      /* framework psx_ws_cull_vxrange */
@@ -249,6 +268,79 @@ static void far_block(uint32_t a) {
     CHECK(wide == total, "%08X: at 16:9 the x test passes -85..596 and nothing else (%u of %u)", a, wide, total);
 }
 
+/* A drawing routine written in C: from its first x test to where it draws (keep) or leaves the picture out (gone).
+ * The corners' x lie on the stack (y two bytes on), or one x and a half width in a register, or one x alone (vxrange); n = 0:
+ * x is in that register. last: the last corner's right edge stays where it was (LEVEL13). file: a level's own code. */
+typedef struct { const char *name; uint32_t start, keep, gone; int n; uint8_t at[4]; int half; int32_t w; const char *file; int last; } chain;
+static int chain_run(const chain *c, const int32_t *x, int mode, int32_t m) {       /* 1 drawn, 0 left out, -1 lost */
+    cpu_t r; memset(&r, 0, sizeof r);
+    for (int i = 0; i < 64; ++i) stack[i] = 100;
+    for (int i = 0; i < c->n; ++i) stack[c->at[i] / 2] = (int16_t)x[i];
+    if (c->half) r.r[c->half] = c->n ? 20u : (uint32_t)x[0] & 0xFFFFu;
+    uint32_t pc = c->start;
+    for (int steps = 0; steps < 96; ++steps) {
+        if (pc == c->keep) return 1;
+        if (pc == c->gone) return 0;
+        const uint32_t w = code_word(pc, mode), op = w >> 26, rs = (w >> 21) & 31u;
+        int taken = 0;
+        if (!branch(&r, w, &taken)) { if (!alu(&r, pc, w, mode, m)) return -1; pc += 4u; continue; }
+        if (mode == SITES && op == 1u && in_list(bg, nbg, pc)) taken = (int32_t)r.r[rs] >= -m;      /* bgez_sites */
+        if (mode == SITES && op == 1u && in_list(bl, nbl, pc)) taken = (int32_t)r.r[rs] < -m;       /* bltz_sites */
+        if (!alu(&r, pc + 4u, code_word(pc + 4u, mode), mode, m)) return -1;
+        pc = taken ? pc + 4u + ((uint32_t)(int32_t)(int16_t)(w & 0xFFFFu) << 2) : pc + 8u;
+    }
+    return -1;
+}
+static void chain_block(const chain *c) {
+    unsigned same = 0, wide = 0, total = 0;
+    const int32_t h = c->half && c->n ? 20 : 0, others[3] = { 0, -900, 900 };
+    for (int32_t X = -1000; X <= 1000; ++X) for (int o = 0; o < (c->n > 1 ? 3 : 1); ++o) for (int i = 0; i < (o ? c->n : 1); ++i) {
+        int32_t x[4], lo = X, hi = X;                        /* all corners at X; or corner i there and the others far off to one side */
+        for (int k = 0; k < 4; ++k) x[k] = o && k != i ? others[o] : X;
+        if (o == 1) lo = -900 < X ? -900 : X, hi = X > -900 ? X : -900;
+        if (o == 2) hi = 900 > X ? 900 : X, lo = X < 900 ? X : 900;
+        const int stock = chain_run(c, x, STOCK, 0), at0 = chain_run(c, x, SITES, 0), at85 = chain_run(c, x, SITES, WIDE);
+        ++total;
+        same += stock >= 0 && at0 == stock && stock == (hi + h >= 0 && lo - h <= c->w);
+        int right = lo - h <= c->w + WIDE;
+        if (c->last) { right = x[c->n - 1] <= c->w; for (int k = 0; k < c->n - 1; ++k) right = right || x[k] <= c->w + WIDE; }
+        wide += at85 == (hi + h >= -WIDE && right);
+    }
+    CHECK(same == total, "%s at %08X: at 4:3 what the disc's code does (%u of %u)", c->name, c->start, same, total);
+    CHECK(wide == total, "%s at %08X: at 16:9 left out only with all of it beyond -85 or %d (%u of %u)", c->name, c->start, c->w + WIDE, wide, total);
+}
+static const chain chains[] = {
+    { "shadow_quad_draw", 0x80021644u, 0x8002175Cu, 0x80021828u, 4, { 0x08, 0x10, 0x20, 0x18 }, 0, 512 },
+    { "ground_sprite_draw, 1st piece", 0x800219B0u, 0x80021A88u, 0x80021A84u, 3, { 0x08, 0x10, 0x28 }, 0, 512 },
+    { "ground_sprite_draw, 2nd piece", 0x80021C10u, 0x80021CE8u, 0x80021CE0u, 3, { 0x10, 0x20, 0x28 }, 0, 512 },
+    { "ground_sprite_draw, 3rd piece", 0x80021E38u, 0x80021F10u, 0x80021F08u, 3, { 0x20, 0x18, 0x28 }, 0, 512 },
+    { "ground_sprite_draw, 4th piece", 0x80022024u, 0x800220FCu, 0x800220F4u, 3, { 0x18, 0x08, 0x28 }, 0, 512 },
+    { "pickup_glow_draw", 0x800781C4u, 0x800781E4u, 0x800783C0u, 1, { 0 }, 9, 512 },
+    { "pickup_dot_draw", 0x80078DC4u, 0x80078DD8u, 0x80078E9Cu, 1, { 0 }, 0, 512 },
+    { "particle_prim_tile_fogged", 0x80085868u, 0x8008587Cu, 0x800859E4u, 1, { 0 }, 0, 511 },
+    { "particle_prim_dot_fogged", 0x80085A6Cu, 0x80085A80u, 0x80085BE8u, 1, { 0 }, 0, 511 },
+    { "particle_prim_tile", 0x80087C0Cu, 0x80087C20u, 0x80087D2Cu, 1, { 0 }, 0, 511 },
+    { "particle_prim_dot", 0x80087D8Cu, 0x80087DA0u, 0x80087EACu, 1, { 0 }, 0, 511 },
+    { "particle_draw_ray", 0x80085CE4u, 0x80085D20u, 0x80085E90u, 2, { 0, 8 }, 0, 512 },
+    { "particle_draw_water_ring", 0x80085FB4u, 0x800860ECu, 0x800861E8u, 4, { 0, 4, 8, 12 }, 0, 512 },
+    { "particle_draw_water_wake", 0x80086428u, 0x80086560u, 0x800866ACu, 4, { 0, 4, 8, 12 }, 0, 512 },
+    { "particle_draw_ring_growing", 0x800867CCu, 0x80086908u, 0x80086A10u, 4, { 0, 4, 8, 12 }, 0, 512 },
+    { "particle_draw_ray_ring", 0x80086D64u, 0x80086DA4u, 0x80086E68u, 2, { 0x28, 0x30 }, 0, 512 },
+    { "sprite_draw", 0x80093ED8u, 0x80093EF8u, 0x80094034u, 1, { 0x20 }, 7, 512 },
+    { "sprite_draw_fogged", 0x80094238u, 0x80094258u, 0x80094394u, 1, { 0x20 }, 7, 512 },
+    { "sprite_draw_mirrored", 0x800E6994u, 0x800E69B4u, 0x800E6BB4u, 1, { 0x10 }, 10, 512, "D2/LEVEL1" },
+    { "sprite_draw_mirrored", 0x800E69FCu, 0x800E6A1Cu, 0x800E6C1Cu, 1, { 0x10 }, 10, 512, "D1/DEMO1" },
+    { "specks_draw", 0x800ED1D0u, 0x800ED1E4u, 0x800ED3ACu, 1, { 0x10 }, 0, 512, "D2/LEVEL5" },
+    { "sneak_light_draw_triangle, 1st corner", 0x800EB260u, 0x800EB274u, 0x800EB288u, 1, { 0x50 }, 0, 512, "D3/LEVEL7" },
+    { "sneak_light_draw_triangle, 2nd corner", 0x800EB29Cu, 0x800EB2B0u, 0x800EB2C4u, 1, { 0x58 }, 0, 512, "D3/LEVEL7" },
+    { "sneak_light_draw_triangle, 3rd corner", 0x800EB2D8u, 0x800EB2ECu, 0x800EB300u, 1, { 0x60 }, 0, 512, "D3/LEVEL7" },
+    { "flint_spark_path_draw, one end", 0x800E8204u, 0x800E8218u, 0x800E822Cu, 1, { 0x30 }, 0, 512, "D3/LEVEL8" },
+    { "flint_spark_path_draw, the other", 0x800E8240u, 0x800E8254u, 0x800E8268u, 1, { 0x38 }, 0, 512, "D3/LEVEL8" },
+    { "flint_spark_path_draw_piece, one end", 0x800E86ACu, 0x800E86B8u, 0x800E86CCu, 0, { 0 }, 2, 512, "D3/LEVEL8" },
+    { "flint_spark_path_draw_piece, the other", 0x800E86F0u, 0x800E86FCu, 0x800E8710u, 0, { 0 }, 2, 512, "D3/LEVEL8" },
+    { "glow_quad_draw", 0x800E63E0u, 0x800E64F8u, 0x800E65BCu, 4, { 0x08, 0x10, 0x20, 0x18 }, 0, 512, "D3/LEVEL13", 1 },
+};
+
 /* A view cone (the site: sra d,v,16 of |x| << 16; subu t,d,r; then addu z2,z,r or z2 made
  * earlier; slt cull,z2,t): the widest |x| it keeps at 16:9 is 341/256 of the widest at 4:3. */
 static void cone_block(margin_site *s) {
@@ -302,8 +394,8 @@ void test_cull(void) {
     int bad = 0, nops = 0;
     for (int i = 0; i < nms; ++i)
         if (disc_word(ms[i].addr) != ms[i].expected) { ++bad; fprintf(stderr, "    %08X: expected %08X, the EXE has %08X\n", ms[i].addr, ms[i].expected, disc_word(ms[i].addr)); }
-    CHECK(nms == 25 && bad == 0, "25 margin sites, each word as on the disc (%d sites, %d differ)", nms, bad);
-    CHECK(nvx == 7, "7 vxrange sites (%d)", nvx);
+    CHECK(nms == 28 && bad == 0, "28 margin sites, each word as on the disc (%d sites, %d differ)", nms, bad);
+    CHECK(nvx == 20 && nsl == 41 && nbg == 22 && nbl == 16, "20 vxrange sites, 41 slti, 22 bgez, 16 bltz (%d, %d, %d, %d)", nvx, nsl, nbg, nbl);
     for (int i = 0; i < nwp; ++i) {
         uint32_t reg;
         if (wp[i].replacement == 0 && (is_ori_on(wp[i].expected, 2u, &reg) || is_ori_on(wp[i].expected, 4u, &reg) ||
@@ -312,9 +404,28 @@ void test_cull(void) {
     }
     CHECK(nops == 0, "no patch turns side culling off (%d do)", nops);
 
-    for (int i = 0; i < nms; ++i) if (ms[i].add == 65536) outcode_block(&ms[i]);
+    int no_level = 0;
+    for (unsigned i = 0; i < sizeof chains / sizeof chains[0]; ++i) {
+        if (chains[i].file) {                                /* a level's code: disc/, the folder beside the project, or TP_DISC_FILES (the disc's files unpacked) */
+            const char *at[] = { "disc", "../../TPData/disc" }, *given = getenv("TP_DISC_FILES");
+            f = NULL;
+            if (given) { snprintf(path, sizeof path, "%s/%s.BIN", given, chains[i].file); f = fopen(path, "rb"); }
+            for (int k = 0; k < 2 && !f; ++k) { snprintf(path, sizeof path, "%s/%s/%s.BIN", tt_root, at[k], chains[i].file); f = fopen(path, "rb"); }
+            if (!f) { ++no_level; continue; }
+            fseek(f, 0, SEEK_END); bin_len = (size_t)ftell(f); fseek(f, 0, SEEK_SET);
+            bin = malloc(bin_len);
+            const size_t got = bin ? fread(bin, 1, bin_len, f) : 0u;
+            fclose(f);
+            REQUIRE(got == bin_len, "%s read", path);
+        }
+        chain_block(&chains[i]);
+        free(bin); bin = NULL;
+        for (int k = 0; k < nms; ++k) if (ms[k].expected == 0x00021400u && ms[k].addr >= chains[i].start && ms[k].addr < chains[i].gone) ms[k].ran = 1;
+    }
+    if (no_level) fprintf(stderr, "    %d routines of the levels' own code not run: no level files here (TP_DISC_FILES)\n", no_level);
+    for (int i = 0; i < nms; ++i) if (ms[i].add == 65536 && ms[i].expected != 0x00021400u) outcode_block(&ms[i]);
     for (int i = 0; i < nms; ++i) if (ms[i].half) cone_block(&ms[i]);
-    for (int i = 0; i < nvx; ++i) far_block(vx[i]);
+    for (int i = 0; i < nvx; ++i) if (vx[i] < 0x80067000u) far_block(vx[i]);        /* the others are in chains[] */
     int unrun = 0;
     for (int i = 0; i < nms; ++i) if (!ms[i].ran) { ++unrun; fprintf(stderr, "    %08X: no block ran it\n", ms[i].addr); }
     CHECK(unrun == 0, "every margin site is in a block that was run (%d not)", unrun);

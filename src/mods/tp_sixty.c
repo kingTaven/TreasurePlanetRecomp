@@ -58,6 +58,7 @@ static int sx_on, sx_quiet;
 static uint32_t sx_since_drawn = 1000u;                 /* presents since the last extra picture */
 static int sx_fine;                                    /* the wobble fix is on: corners at their exact places, not on whole pixels */
 static int sx_again;                                   /* TP_SIXTY_FINE: research, exact places for polygons that did not move too */
+static int sx_every;                                   /* a picture at every refresh of the screen (tp_sixty_every) */
 static float sx_at = 0.5f;                             /* how far from the older picture to the newer */
 static int sx_test = -1;                               /* TP_SIXTY_TEST: 0 or 1, compare with that picture */
 static const PsxMotionPicture *sx_p0, *sx_p1;          /* the older (on screen), the newer */
@@ -1506,17 +1507,17 @@ static int sx_notch(int right, int row) {
 
 /* Does the extra picture show, over much of the screen, something far nearer than both of the game's own, or far emptier, or the
  * sky where both have something solid? hole: how much of it shows nothing at all where both have something */
-static int sx_flashes(const sx_area *a, uint32_t *hole) {
+static int sx_flashes(const sx_area *a, uint32_t *hole, int kept) {
     uint32_t nearer = 0, emptier = 0, bare = 0;
     *hole = 0;
     const uint32_t cells = SX_ACROSS * SX_DOWN;
     const uint32_t at0 = sx_p0->serial & 1u, at1 = sx_p1->serial & 1u;
     static float older[SX_ACROSS * SX_DOWN], newer[SX_ACROSS * SX_DOWN];
     if (sx_deep_of[at0] != sx_p0->serial + 1u) sx_cover_own(1, sx_deep[at0], a);
-    sx_cover_own(0, sx_deep[at1], a);
+    if (!kept) sx_cover_own(0, sx_deep[at1], a);
     sx_deep_of[at0] = sx_p0->serial + 1u;
     sx_deep_of[at1] = sx_p1->serial + 1u;
-    for (uint32_t i = 0; i < cells; ++i) {              /* what is the sky, by the same rule for all three */
+    if (!kept) for (uint32_t i = 0; i < cells; ++i) {   /* what is the sky, by the same rule for all three */
         older[i] = sx_deep[at0][i] == SX_NONE || !sx_is_sky(1, sx_deep_run[at0][i]) ? sx_deep[at0][i] : SX_FAR;
         newer[i] = sx_deep[at1][i] == SX_NONE || !sx_is_sky(0, sx_deep_run[at1][i]) ? sx_deep[at1][i] : SX_FAR;
     }
@@ -1720,9 +1721,10 @@ static int sx_paint(const PsxMotionCommand *c, uint32_t *w, uint32_t bgr);
  * exactly in the middle of a large one's edge. On whole pixels it may lie beside that line, and a dark slit opens. The game
  * closes it with a sliver in the pictures that have one; the extra picture rounds its own way, so it has slits of its own ---- */
 #define SX_MARKS 16384u
-typedef struct { int32_t w[3]; uint32_t was, is, picture; int32_t at[2]; } sx_mark;     /* a corner of the scenery: in the world (1/256), its words in the newer and in the extra picture, there exactly */
+typedef struct { int32_t w[3]; uint32_t was, is, round; int32_t at[2]; } sx_mark;     /* a corner of the scenery: in the world (1/256), its words in the newer and in the extra picture, there exactly */
 static sx_mark sx_marks[SX_MARKS];                                          /* by their place in the world */
 static uint32_t sx_marked;
+static uint32_t sx_mark_round;                                              /* which extra picture the entries are of: there may be several between the same two */
 
 /* A corner's place in the world, whole numbers for the scenery and halves of halves where the game split it. 0: something else */
 static int sx_place(int older, uint32_t tag, int32_t *o, int depth) {
@@ -1749,7 +1751,7 @@ static uint32_t sx_mark_key(const int32_t *w) {
 static const int32_t sx_nowhere[2] = { PSX_MOTION_NOWHERE, PSX_MOTION_NOWHERE };
 static void sx_mark_corner(const int32_t *w, uint32_t was, uint32_t is, const int32_t *at) {
     uint32_t h = sx_mark_key(w);
-    for (; sx_marks[h].picture == sx_p1->serial; h = (h + 1u) & (SX_MARKS - 1u))
+    for (; sx_marks[h].round == sx_mark_round; h = (h + 1u) & (SX_MARKS - 1u))
         if (memcmp(sx_marks[h].w, w, sizeof sx_marks[h].w) == 0 && sx_marks[h].is == is && sx_marks[h].was == was) return;
     if (sx_marked >= SX_MARKS / 2u) return;
     ++sx_marked;
@@ -1757,36 +1759,66 @@ static void sx_mark_corner(const int32_t *w, uint32_t was, uint32_t is, const in
     sx_marks[h].was = was;
     sx_marks[h].is = is;
     sx_marks[h].at[0] = at[0]; sx_marks[h].at[1] = at[1];
-    sx_marks[h].picture = sx_p1->serial;
+    sx_marks[h].round = sx_mark_round;
 }
 
-/* All corners of the scenery the extra picture will use */
-static void sx_mark_corners(void) {
+static void sx_new_marks(void) {
+    sx_marked = 0;                                      /* empty again: half full at most, so every search in it ends */
+    if (!++sx_mark_round) { memset(sx_marks, 0, sizeof sx_marks); sx_mark_round = 1u; }
+}
+
+/* ---- between the same two pictures there may be several extra ones (a fast screen), and only the moment differs: which polygons the newer
+ * one lacks, and which of its corners lie where one of theirs does, is found for the first of them and kept for the others ---- */
+static struct { uint32_t command, mode, last; } sx_missing[SX_MAX_COMMAND];     /* of the older picture; the drawing mode before it; what it comes after */
+static uint32_t sx_missing_n;
+static uint32_t sx_wanted[SX_MAX_COMMAND * 4u], sx_wanted_n;                    /* the newer one's: command * 4 + corner */
+static uint32_t sx_kept_for;                                                    /* the newer picture's number + 1: all that is of these two; 0: nothing */
+
+static void sx_find_wanted(void) {
     int32_t w[3];
-    sx_marked = 0;
+    sx_wanted_n = 0;
+    if (sx_fine && !sx_missing_n) return;
+    sx_new_marks();
+    for (uint32_t m = 0; m < sx_missing_n; ++m) {       /* their places alone */
+        const PsxMotionCommand *c = &sx_p0->command[sx_missing[m].command];
+        for (uint32_t k = 0; k < c->corners; ++k) if (sx_place(1, c->tag[k], w, 0)) sx_mark_corner(w, 0u, 0u, sx_nowhere);
+    }
+    const int all = !sx_fine || sx_marked >= SX_MARKS / 2u;                     /* on whole pixels the seams ask for any of them */
     for (uint32_t i = 0; i < sx_p1->commands; ++i) {
         const PsxMotionCommand *c = &sx_p1->command[i];
         if ((c->w[0] >> 29) != 1u) continue;
         for (uint32_t k = 0; k < c->corners; ++k) {
-            const uint32_t tag = c->tag[k], v = tag - 1u, was = c->w[c->at[k]];
-            uint32_t is = was;
-            int32_t at[2] = { PSX_MOTION_NOWHERE, PSX_MOTION_NOWHERE };
-            if (!tag) continue;
-            if (!(tag & ~PSX_MOTION_NUMBER)) {                              /* most: a vertex as it is, once is enough */
-                if ((sx_mid[v].done & 2u) || !sx_place(0, tag, w, 0)) continue;
-                const sx_spot *s = sx_vertex(v);
-                is = sx_word(sx_clamp(s->x), sx_clamp(s->y));
-                at[0] = s->e[0]; at[1] = s->e[1];
-                sx_mid[v].done |= 2u;
-            } else {
-                sx_point o;
-                if (!sx_place(0, tag, w, 0)) continue;
-                sx_corner(0, tag, &o, 0);
-                sx_put(&is, &o);
-                if (o.fine) { at[0] = o.from[0] + o.by[0]; at[1] = o.from[1] + o.by[1]; }
-            }
-            sx_mark_corner(w, was, is, at);
+            if (!c->tag[k] || !sx_place(0, c->tag[k], w, 0)) continue;
+            uint32_t h = sx_mark_key(w);
+            while (!all && sx_marks[h].round == sx_mark_round && memcmp(sx_marks[h].w, w, sizeof w) != 0) h = (h + 1u) & (SX_MARKS - 1u);
+            if (all || sx_marks[h].round == sx_mark_round) sx_wanted[sx_wanted_n++] = i * 4u + k;
         }
+    }
+}
+
+/* The corners of the scenery that are asked for, where the extra picture has them */
+static void sx_mark_corners(void) {
+    int32_t w[3];
+    sx_new_marks();
+    for (uint32_t n = 0; n < sx_wanted_n; ++n) {
+        const PsxMotionCommand *c = &sx_p1->command[sx_wanted[n] >> 2];
+        const uint32_t k = sx_wanted[n] & 3u, tag = c->tag[k], v = tag - 1u, was = c->w[c->at[k]];
+        uint32_t is = was;
+        int32_t at[2] = { PSX_MOTION_NOWHERE, PSX_MOTION_NOWHERE };
+        if (!(tag & ~PSX_MOTION_NUMBER)) {                                      /* most: a vertex as it is, once is enough */
+            if ((sx_mid[v].done & 2u) || !sx_place(0, tag, w, 0)) continue;
+            const sx_spot *s = sx_vertex(v);
+            is = sx_word(sx_clamp(s->x), sx_clamp(s->y));
+            at[0] = s->e[0]; at[1] = s->e[1];
+            sx_mid[v].done |= 2u;
+        } else {
+            sx_point o;
+            if (!sx_place(0, tag, w, 0)) continue;
+            sx_corner(0, tag, &o, 0);
+            sx_put(&is, &o);
+            if (o.fine) { at[0] = o.from[0] + o.by[0]; at[1] = o.from[1] + o.by[1]; }
+        }
+        sx_mark_corner(w, was, is, at);
     }
 }
 
@@ -1797,7 +1829,7 @@ static const sx_mark *sx_same_corner(uint32_t tag, const sx_point *o) {
     float least = 0.0f;
     int32_t w[3];
     if ((twin && sx_kind[sx_p1->vertex[twin - 1u].batch] == SX_FOUND) || !sx_place(1, tag, w, 0)) return NULL;
-    for (uint32_t h = sx_mark_key(w); sx_marks[h].picture == sx_p1->serial; h = (h + 1u) & (SX_MARKS - 1u)) {
+    for (uint32_t h = sx_mark_key(w); sx_marks[h].round == sx_mark_round; h = (h + 1u) & (SX_MARKS - 1u)) {
         if (memcmp(sx_marks[h].w, w, sizeof w) != 0) continue;
         const float d = fabsf((float)(int16_t)(sx_marks[h].is & 0xFFFFu) - o->at[2][0]) + fabsf((float)(int16_t)(sx_marks[h].is >> 16) - o->at[2][1]);
         if (!best || d < least) { best = &sx_marks[h]; least = d; }
@@ -1823,7 +1855,7 @@ static void sx_close_slit(const PsxMotionCommand *c, const sx_end *a, const sx_e
         if (m.w[k] & 1) return;
         m.w[k] /= 2;
     }
-    for (uint32_t h = sx_mark_key(m.w); sx_marks[h].picture == sx_p1->serial; h = (h + 1u) & (SX_MARKS - 1u)) {
+    for (uint32_t h = sx_mark_key(m.w); sx_marks[h].round == sx_mark_round; h = (h + 1u) & (SX_MARKS - 1u)) {
         if (memcmp(sx_marks[h].w, m.w, sizeof m.w) != 0) continue;
         m.was = sx_marks[h].was;
         m.is = sx_marks[h].is;
@@ -2351,14 +2383,18 @@ static void sx_move(const PsxMotionCommand *c, const sx_area *a) {
         ++sx_cuts;
         return;
     }
-    sx_send(c, w, exact, moved, known && (moved || memcmp(w, c->w, 4u * c->words)) ? 0xFFFFFFFFu : c->addr);
+    /* The scenery where the game drew it (the camera stands): all its corners are known exactly, so there is nothing to look up by its address */
+    const int still = exact && c->corners && known == (int32_t)c->corners && exact->known == (1u << c->corners) - 1u && sx_scale1[o[0].b - sx_p1->batch] != 0.0f;
+    sx_send(c, w, exact, moved, known && (moved || still || memcmp(w, c->w, 4u * c->words)) ? 0xFFFFFFFFu : c->addr);
 }
 
 /* ---- the edges: what the newer picture left out because the camera has turned away from it ---- */
+static uint32_t sx_hash_last;                           /* as much of the table as these pictures need, - 1: a small one stays in the fast memory */
+static uint32_t sx_names[SX_MAX_COMMAND][4];            /* p1's polygons by their vertices, each as sx_name has it */
 static uint32_t sx_key(const uint32_t *name, uint32_t corners) {
     uint32_t h = corners;
     for (uint32_t k = 0; k < corners; ++k) h = (h ^ name[k]) * 0x9E3779B1u, h ^= h >> 15;
-    return h & (SX_HASH - 1u);
+    return h & sx_hash_last;
 }
 
 /* A polygon's name: each corner's place in the world for the scenery that stands (its runs grow and shrink as blocks come and
@@ -2453,13 +2489,14 @@ static int sx_lies_over(const PsxMotionCommand *c, const PsxMotionCommand *d) {
     return 0;
 }
 
+static int sx_boxed;                                    /* the older polygons' boxes are known: they are the same at every moment */
 static void sx_order_extras(void) {
     uint32_t e = 0;
     if (!sx_extras) return;
-    for (uint32_t i = 0; i < sx_p0->commands; ++i) {
+    for (uint32_t i = sx_boxed ? sx_p0->commands : 0u; i < sx_p0->commands; ++i) {
         const PsxMotionCommand *c = &sx_p0->command[i];
         sx_layer *y = &sx_layers[i];
-        if (!y->from) continue;
+        if ((c->w[0] >> 29) != 1u) continue;
         y->l = y->t = 32767; y->r = y->b = -32768;
         for (uint32_t k = 0; k < c->corners; ++k) {
             const int16_t x = (int16_t)(c->w[c->at[k]] & 0xFFFFu), v = (int16_t)(c->w[c->at[k]] >> 16);
@@ -2469,6 +2506,7 @@ static void sx_order_extras(void) {
             if (v > y->b) y->b = v;
         }
     }
+    sx_boxed = 1;
     for (; e < sx_extras; ++e) {
         const uint32_t i = sx_extra[e].command;
         const sx_layer own = sx_layers[i];
@@ -2508,22 +2546,24 @@ static int sx_other_scene(void) {
     return (sx_seen0 >= 100u && sx_seen1 * 20u < sx_seen0) || (sx_seen1 >= 100u && sx_seen0 * 20u < sx_seen1);
 }
 
-static void sx_find_extras(const sx_area *a) {
+static void sx_find_missing(void) {
     uint32_t name[4], last = 0;
-    sx_extras = sx_seen0 = sx_seen1 = 0;
+    sx_missing_n = sx_seen0 = sx_seen1 = 0;
     sx_mode = 0;
-    memset(sx_hash, 0, sizeof sx_hash);
+    sx_boxed = 0;
+    for (sx_hash_last = 1023u; sx_hash_last < sx_p1->commands * 4u && sx_hash_last < SX_HASH - 1u;) sx_hash_last = sx_hash_last * 2u + 1u;
+    memset(sx_hash, 0, (sx_hash_last + 1u) * sizeof *sx_hash);
     memset(sx_twin, 0, sx_p1->commands * sizeof *sx_twin);
     memset(sx_layers, 0, sx_p0->commands * sizeof *sx_layers);
     for (uint32_t i = 0; i < sx_p1->commands; ++i) {
         const PsxMotionCommand *c = &sx_p1->command[i];
         if ((c->w[0] >> 29) != 1u) continue;
         if (!last) last = i + 1u;
-        if (!sx_name(sx_p1, c, name)) continue;
+        if (!sx_name(sx_p1, c, sx_names[i])) continue;
         const uint32_t run = sx_p1->vertex[sx_own(sx_p1, c->tag[0])].batch;
         sx_seen1 += sx_scale1[run] != 0.0f && !sx_is_sky(0, run);
-        uint32_t h = sx_key(name, c->corners);
-        for (int tries = 0; sx_hash[h] && tries < 64; ++tries) h = (h + 1u) & (SX_HASH - 1u);
+        uint32_t h = sx_key(sx_names[i], c->corners);
+        for (int tries = 0; sx_hash[h] && tries < 64; ++tries) h = (h + 1u) & sx_hash_last;
         if (!sx_hash[h]) sx_hash[h] = i + 1u;
     }
     if (!last) return;
@@ -2532,19 +2572,17 @@ static void sx_find_extras(const sx_area *a) {
         const PsxMotionCommand *c = &sx_p0->command[i];
         const uint32_t mode = sx_mode;
         sx_mode = sx_mode_after(mode, c);
-        uint32_t out1 = ~0u, outm = ~0u, all = 1, past = 0, behind = 0;
-        sx_point o[4];
-        const sx_mark *same[4];
+        uint32_t all = 1;
         if ((c->w[0] >> 29) != 1u) continue;
         for (uint32_t k = 0; k < c->corners; ++k) all &= c->tag[k] != 0u;
         if (!all || !c->corners) { sx_spy_bare(i, c); continue; }
         if (sx_name(sx_p0, c, name)) {
-            uint32_t h = sx_key(name, c->corners), at = 0, other[4];
+            uint32_t h = sx_key(name, c->corners), at = 0;
             const uint32_t run = sx_p0->vertex[sx_own(sx_p0, c->tag[0])].batch;
             sx_seen0 += sx_scale0[run] != 0.0f && !sx_is_sky(1, run);
-            for (int tries = 0; sx_hash[h] && tries < 64; ++tries, h = (h + 1u) & (SX_HASH - 1u)) {
+            for (int tries = 0; sx_hash[h] && tries < 64; ++tries, h = (h + 1u) & sx_hash_last) {
                 const PsxMotionCommand *d = &sx_p1->command[sx_hash[h] - 1u];
-                if (d->corners != c->corners || !sx_name(sx_p1, d, other) || memcmp(other, name, 4u * c->corners) != 0) continue;
+                if (d->corners != c->corners || memcmp(sx_names[sx_hash[h] - 1u], name, 4u * c->corners) != 0) continue;
                 if (!at) at = sx_hash[h];
                 if (sx_twin[sx_hash[h] - 1u] || (d->w[0] ^ c->w[0]) >> 24) continue;       /* two on the same corners: a wall and the light on it */
                 at = sx_hash[h];
@@ -2561,6 +2599,20 @@ static void sx_find_extras(const sx_area *a) {
                 continue;
             }
         }
+        sx_missing[sx_missing_n].command = i; sx_missing[sx_missing_n].mode = mode; sx_missing[sx_missing_n++].last = last;
+    }
+}
+
+/* Which of them this extra picture shows, and where */
+static void sx_find_extras(const sx_area *a) {
+    sx_extras = 0;
+    for (uint32_t m = 0; m < sx_missing_n; ++m) sx_layers[sx_missing[m].command].from = sx_layers[sx_missing[m].command].to = 0u;
+    for (uint32_t m = 0; m < sx_missing_n; ++m) {
+        const uint32_t i = sx_missing[m].command, mode = sx_missing[m].mode, last = sx_missing[m].last;
+        const PsxMotionCommand *c = &sx_p0->command[i];
+        uint32_t out1 = ~0u, outm = ~0u, past = 0, behind = 0;
+        sx_point o[4];
+        const sx_mark *same[4];
         for (uint32_t k = 0; k < c->corners; ++k) {
             sx_corner(1, c->tag[k], &o[k], 0);
             if ((same[k] = sx_same_corner(c->tag[k], &o[k])) != NULL) for (int j = 1; j < 3; ++j) {     /* it fits the pieces that are there */
@@ -2887,8 +2939,16 @@ static void sx_draw_all(const sx_area *a1, int32_t dx, int32_t dy, const uint8_t
     if (sx_fine) for (uint32_t i = 0; i < sx_p1->thins; ++i) {               /* where its neighbours will be, so that they close it */
         int32_t at[3][2];
         int known = 1;
-        for (int k = 0; k < 3; ++k) { const sx_spot *s = sx_vertex(sx_p1->thin[i][k] - 1u); at[k][0] = s->e[0]; at[k][1] = s->e[1]; known &= s->e[0] != PSX_MOTION_NOWHERE && s->p[2] > 0.0f; }
-        if (known) psx_motion_thin_face((const int32_t (*)[2])at);
+        uint32_t out = 15u;                             /* all three beyond the same side: so is the edge its neighbour would close */
+        for (int k = 0; k < 3; ++k) {
+            const sx_spot *s = sx_vertex(sx_p1->thin[i][k] - 1u);
+            at[k][0] = s->e[0]; at[k][1] = s->e[1];
+            known &= s->e[0] != PSX_MOTION_NOWHERE && s->p[2] > 0.0f;
+            const int32_t px = at[k][0] >> 16, py = at[k][1] >> 16;
+            out &= (uint32_t)(px < a1->l - a1->ox - a1->side - 40) | (uint32_t)(px > a1->r - a1->ox + a1->side + 40) << 1 |
+                   (uint32_t)(py < a1->t - a1->oy - 8) << 2 | (uint32_t)(py > a1->b - a1->oy + 8) << 3;
+        }
+        if (known && !out) psx_motion_thin_face((const int32_t (*)[2])at);
     }
     for (uint32_t i = 0; i <= sx_p1->commands; ++i) {
         for (uint32_t n = sx_extras ? sx_first[i] : 0u; n; n = sx_extra[n - 1u].next) {
@@ -2980,14 +3040,15 @@ static int sx_make(int x, int y, int w, int h) {
 #ifdef SX_SPY
     const int seen = getenv("TP_SIXTY_HOLES") && sx_whole(x, y, w, h, sx_px[0]) && sx_whole(x - dx, y - dy, w, h, sx_px[1]);
 #endif
-    sx_find_twins();
+    const int kept = psx_motion_same_two() && sx_kept_for == sx_p1->serial + 1u;           /* all that doesn't depend on the moment */
+    if (!kept) { sx_kept_for = 0u; sx_find_twins(); sx_find_missing(); sx_find_wanted(); }
     sx_mark_corners();
     sx_find_extras(&a1);
 #ifdef SX_SPY
     if (getenv("TP_SIXTY_KEPT")) tp_log(TPL_SIXTY, "scenery %u: %u and %u, taken over %u", (unsigned)sx_p1->serial, (unsigned)sx_seen0, (unsigned)sx_seen1, (unsigned)sx_extras);
 #endif
     if (sx_other_scene()) return SX_CUT;
-    sx_find_slides();
+    if (!kept) sx_find_slides();
     sx_added += sx_extras;
 #ifdef PSX_MOTION_WHY
     sx_look();
@@ -2999,7 +3060,9 @@ static int sx_make(int x, int y, int w, int h) {
     /* The camera went through a wall or a railing: halfway there would be a hole, or the railing over half of the screen for one
      * picture. The game's own picture stays (returning 0 puts it back) */
     uint32_t hole;
-    if (sx_flashes(&a1, &hole)) return SX_WALL;
+    const int flashes = sx_flashes(&a1, &hole, kept);
+    sx_kept_for = sx_p1->serial + 1u;
+    if (flashes) return SX_WALL;
     if (hole && !trails && psx_motion_again()) {        /* the last picture lies over all of it: it would be there twice */
         uint8_t keep[SX_ACROSS * SX_DOWN] = { 0 };
         const float *older = sx_deep[sx_p0->serial & 1u], *newer = sx_deep[sx_p1->serial & 1u];
@@ -3036,6 +3099,7 @@ static int sx_too_slow(void) {
     static int warned;
     const double now = (double)tp_time_now() * 1000.0 / (double)tp_time_freq(), ms = now - last;
     last = now;
+    if (psx_motion_in_row()) { seen = late = 0u; sum = 0.0; return 0; }     /* several for one of the game's: who shows them watches the time */
     if (rest) { --rest; return 1; }
     if (sx_since_drawn > 3u) return 0;                  /* at 30 pictures a second it draws at every other one */
     if (ms > 250.0) return 0;                           /* a load, a pause, the window being moved */
@@ -3057,6 +3121,7 @@ static int sx_too_slow(void) {
 static int sx_present(int x, int y, int w, int h) {
     static uint16_t shown[1024 * 512];
     const double t0 = (double)tp_time_now();
+    if (sx_test < 0) sx_at = psx_motion_share();
     if (sx_test == 0 && w <= 1024 && h <= 512) (void)sx_read(x, y, w, h, shown);
     const int slow = !sx_dump && sx_test < 0 && sx_too_slow();
     const int why = sx_quiet ? SX_FIRST : slow ? SX_SLOW : sx_make(x, y, w, h);
@@ -3152,28 +3217,30 @@ void tp_sixty_projected(struct CPUState *cpu, uint32_t address) {
 
 void tp_sixty_activate(void) {
     if (sx_on) return;
-    sx_kind = (uint8_t *)malloc(SX_MAX_BATCH);
-    sx_used = (uint8_t *)malloc(SX_MAX_BATCH);
-    sx_scale0 = (float *)malloc(SX_MAX_BATCH * sizeof *sx_scale0);
-    sx_scale1 = (float *)malloc(SX_MAX_BATCH * sizeof *sx_scale1);
-    sx_unit0 = (float *)malloc(SX_MAX_BATCH * sizeof *sx_unit0);
-    sx_unit1 = (float *)malloc(SX_MAX_BATCH * sizeof *sx_unit1);
-    sx_pair = (uint32_t *)malloc(SX_MAX_VERTEX * sizeof *sx_pair);
-    sx_back = (uint32_t *)malloc(SX_MAX_VERTEX * sizeof *sx_back);
-    sx_mate1 = (uint32_t *)malloc(SX_MAX_BATCH * sizeof *sx_mate1);
-    sx_mate0 = (uint32_t *)malloc(SX_MAX_BATCH * sizeof *sx_mate0);
-    sx_spun = (uint32_t *)malloc(SX_MAX_BATCH * sizeof *sx_spun);
-    sx_lone = (uint8_t *)malloc(SX_MAX_VERTEX);
-    sx_flat = (uint32_t *)malloc(SX_MAX_COMMAND * sizeof *sx_flat);
-    sx_slide = (uint32_t *)malloc(SX_MAX_COMMAND * sizeof *sx_slide);
-    sx_near0 = (uint8_t *)malloc(SX_MAX_VERTEX);
-    sx_near1 = (uint8_t *)malloc(SX_MAX_VERTEX);
-    sx_mid = (sx_spot *)malloc(SX_MAX_VERTEX * sizeof *sx_mid);
-    sx_extra = malloc(SX_MAX_EXTRA * sizeof *sx_extra);
-    sx_extra_exact = (PsxMotionExact *)malloc(SX_MAX_EXTRA * sizeof *sx_extra_exact);
-    sx_twin = (uint32_t *)malloc(SX_MAX_COMMAND * sizeof *sx_twin);
-    sx_first = (uint32_t *)malloc((SX_MAX_COMMAND + 1u) * sizeof *sx_first);
-    sx_layers = (sx_layer *)malloc(SX_MAX_COMMAND * sizeof *sx_layers);
+    if (!sx_kind) {                                      /* the first time only: it can go off and on again */
+        sx_kind = (uint8_t *)malloc(SX_MAX_BATCH);
+        sx_used = (uint8_t *)malloc(SX_MAX_BATCH);
+        sx_scale0 = (float *)malloc(SX_MAX_BATCH * sizeof *sx_scale0);
+        sx_scale1 = (float *)malloc(SX_MAX_BATCH * sizeof *sx_scale1);
+        sx_unit0 = (float *)malloc(SX_MAX_BATCH * sizeof *sx_unit0);
+        sx_unit1 = (float *)malloc(SX_MAX_BATCH * sizeof *sx_unit1);
+        sx_pair = (uint32_t *)malloc(SX_MAX_VERTEX * sizeof *sx_pair);
+        sx_back = (uint32_t *)malloc(SX_MAX_VERTEX * sizeof *sx_back);
+        sx_mate1 = (uint32_t *)malloc(SX_MAX_BATCH * sizeof *sx_mate1);
+        sx_mate0 = (uint32_t *)malloc(SX_MAX_BATCH * sizeof *sx_mate0);
+        sx_spun = (uint32_t *)malloc(SX_MAX_BATCH * sizeof *sx_spun);
+        sx_lone = (uint8_t *)malloc(SX_MAX_VERTEX);
+        sx_flat = (uint32_t *)malloc(SX_MAX_COMMAND * sizeof *sx_flat);
+        sx_slide = (uint32_t *)malloc(SX_MAX_COMMAND * sizeof *sx_slide);
+        sx_near0 = (uint8_t *)malloc(SX_MAX_VERTEX);
+        sx_near1 = (uint8_t *)malloc(SX_MAX_VERTEX);
+        sx_mid = (sx_spot *)malloc(SX_MAX_VERTEX * sizeof *sx_mid);
+        sx_extra = malloc(SX_MAX_EXTRA * sizeof *sx_extra);
+        sx_extra_exact = (PsxMotionExact *)malloc(SX_MAX_EXTRA * sizeof *sx_extra_exact);
+        sx_twin = (uint32_t *)malloc(SX_MAX_COMMAND * sizeof *sx_twin);
+        sx_first = (uint32_t *)malloc((SX_MAX_COMMAND + 1u) * sizeof *sx_first);
+        sx_layers = (sx_layer *)malloc(SX_MAX_COMMAND * sizeof *sx_layers);
+    }
     if (!sx_kind || !sx_used || !sx_scale0 || !sx_scale1 || !sx_unit0 || !sx_unit1 || !sx_pair || !sx_back || !sx_mate1 || !sx_mate0 || !sx_spun || !sx_lone || !sx_layers || !sx_flat || !sx_slide || !sx_extra_exact || !sx_near0 || !sx_near1 || !sx_mid || !sx_extra || !sx_twin || !sx_first || !psx_motion_set_enabled(1)) {
         tp_log(TPL_SIXTY, "no memory: stays off");
         return;
@@ -3186,6 +3253,22 @@ void tp_sixty_activate(void) {
     sx_quiet = getenv("TP_SIXTY_QUIET") != NULL;        /* research: record, draw nothing */
     if ((e = getenv("TP_SIXTY_DUMP")) != NULL && *e) sx_dump = fopen(e, "wb");
     psx_motion_set_callbacks(sx_flip, sx_present);
+    psx_motion_set_rate(sx_every && sx_test < 0 && !sx_dump);
     sx_on = 1;
     tp_log(TPL_SIXTY, "smooth motion is on: a picture in between every two of the game's%s", sx_test >= 0 ? " (TEST)" : "");
+}
+
+/* A faster screen: the picture at every place between the two that a refresh falls on, instead of the one in the middle. When each is
+ * shown, and what happens on a 60 Hz screen or a slow PC, is the present's matter (psx_motion_rate.h, many_row in main.cpp) */
+void tp_sixty_every(void)     { sx_every = 1; if (sx_on) psx_motion_set_rate(sx_test < 0 && !sx_dump); }
+void tp_sixty_every_off(void) { sx_every = 0; psx_motion_set_rate(0); }
+
+/* The settings menu: back to the game's own 30 pictures. */
+void tp_sixty_off(void) {
+    if (!sx_on) return;
+    sx_on = 0;
+    psx_motion_set_callbacks(NULL, NULL);
+    psx_motion_set_rate(0);
+    (void)psx_motion_set_enabled(0);                     /* nothing is recorded any more */
+    tp_log(TPL_SIXTY, "smooth motion is off");
 }

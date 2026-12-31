@@ -8,7 +8,7 @@
 #include <stdio.h>
 
 typedef enum {
-    TP_KEY_F5, TP_KEY_F7, TP_KEY_F8, TP_KEY_F11, TP_KEY_F12,
+    TP_KEY_F5, TP_KEY_F7, TP_KEY_F8, TP_KEY_F9, TP_KEY_F11, TP_KEY_F12,
     TP_KEY_GRAVE, TP_KEY_TAB, TP_KEY_PAGEUP, TP_KEY_PAGEDOWN, TP_KEY_END,     /* the console */
     TP_KEY_COUNT
 } tp_key;
@@ -38,6 +38,7 @@ int tp_output_is_free(void);                    /* nobody reads this run's stdou
 int tp_output_to(const char *path);             /* stdout and stderr appended to this file, unbuffered */
 long long tp_output_size(void);                 /* the size of the file stdout goes to, -1 if unknown */
 unsigned tp_process_id(void);
+int tp_in_background(int (*work)(void *), const char *name);   /* on a thread of its own; 0: there was none to be had */
 int tp_process_alive(unsigned pid);             /* a running copy of this same program */
 size_t tp_deflate(const void *in, size_t n, void *out, size_t cap);   /* raw deflate; 0 = store it */
 void tp_system_summary(char *out, unsigned cap);    /* Windows, CPU, memory, graphics card, screen */

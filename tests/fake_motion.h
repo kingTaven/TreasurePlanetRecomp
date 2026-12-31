@@ -9,6 +9,9 @@ typedef struct {
     PsxMotionPicture   p[2];                            /* on screen, the next one */
     PsxMotionPresentFn present;
     uint32_t           presents, serial;                /* the older picture's number for the next pair */
+    int                many;                            /* psx_motion_set_rate */
+    float              share;                           /* the moment between the two that is asked for; 0: halfway */
+    int                same;                            /* another one between the same two (psx_motion_same_two) */
     uint32_t           draw[FAKE_COMMANDS][12];
     int                drawn, agains;                   /* commands in the last pass; how often it began again */
     int                kept;                            /* it asked for the textures as they were before it */

@@ -2,7 +2,7 @@
 # tools/crash/make_crash.py from the player's own two discs, or with tp_customlevel.py and --nsf.
 id = "cortex-power-1"
 name = "Cortex Power 1"        # as the menus show it
-description = "Crash Bandicoot's level Cortex Power, whole, to run through as Jim or as Crash (F11). Start it from \"Warp to ...\" on the title screen, or with Level Select."
+description = "Crash Bandicoot's level Cortex Power, with its crates, robots, platforms, sounds and music. Play it as Jim or as Crash (F11). Start it from \"Warp to ...\" on the title screen, or with Level Select."
 file = "CORTEX1"
 donor = "LEVEL2"
 draw_distance = 32767
@@ -17,3 +17,5 @@ kind = "crash1"
 nsf = "S0000003.NSF"          # give the real place with --nsf
 scale = 0.28
 full = true
+things = true                 # with Crash's own crates, doors, robots, platforms, sounds and music
+loading = true                # and its loading picture, from the .NSD beside the .NSF

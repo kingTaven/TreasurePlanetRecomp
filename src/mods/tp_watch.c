@@ -89,6 +89,8 @@ static struct {
     int heap_seen;                           /* the game's heap */
     uint32_t heap_free, heap_low;
 } W;
+static unsigned W_loads;
+unsigned tp_watch_loads(void) { return W_loads; }
 
 /* ---- the developers' options and their button codes -------------------------------- */
 #define TP_OPTS_MAX 16
@@ -191,6 +193,7 @@ static double tp_watch_now(void) {
 /* Called by tp_gamelog.c when the game prints "Executing LVLLOAD_ProcessLoadedData": its
  * files are in, the level's data is being set up. Once per level change. */
 void tp_watch_data_loaded(void) {
+    ++W_loads;
     if (!W.primed || W.data_logged || W.level == TP_SLOT_NONE) return;
     W.data_logged = 1;
     char a[48], movie[96] = "";

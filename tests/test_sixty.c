@@ -1310,10 +1310,60 @@ static void too_slow(void) {
     CHECK(k == 1200, "and twice as long: %d", k);
 }
 
+/* 2026-12-29: Taven's game froze in Cortex Power 1 at 165 Hz. A fast screen asks for several pictures between the same two, and the list of the
+ * scenery's corners was only emptied for a new game picture: with a large scene it was full at the third, and the search in it never ended. */
+static void many_between(void) {
+    enum { ACROSS = 50, DOWN = 26 };
+#define WEST(i) ((i) % ACROSS * 20 - 440 + (i) * 31 % 11)      /* no even grid: a corner must not look like its neighbour */
+#define PAST(i) ((float)(WEST(i) - 120 + 9) * SCREEN_H / 600.0f < -260.0f)
+    int x = 0, y = 0, wrong = 0, shown = 0;
+    tt_section("smooth motion: seven pictures between the same two, in a large scene");
+    fake_reset();
+    fake_motion_reset();
+    tp_sixty_activate();
+    if (!fm.present) { CHECK(0, "it is on"); return; }
+    for (int w = 0; w < 2; ++w) {                       /* 3,900 corners, each somewhere else; the camera moves 120 to the right */
+        begin(w, 120.0f * (float)w, 0, 0, TP_SLOT_LEVEL1);
+        run(w, 0, 0, 0, RA_SCENERY);
+        for (int i = 0; i < ACROSS * DOWN; ++i) {
+            const int px = WEST(i) - 120 * w, py = i / ACROSS * 16 - 208 + i * 17 % 7;
+            if (w && PAST(i)) continue;                 /* the game leaves out what is past the edge: the mod puts it back while it can be seen */
+            const uint32_t a = vertex(w, px, py, 600), b = vertex(w, px + 9, py, 600), c = vertex(w, px, py + 9, 600);
+            triangle(w, (uint32_t)i + 1u, a, b, c);
+        }
+    }
+    for (int k = 1; k <= 7; ++k) {
+        fm.share = (float)k / 8.0f;
+        shown += show() == 1;
+        for (int i = 0; i < ACROSS * DOWN; i += 97) if (!PAST(i))
+            wrong += !corner((uint32_t)i + 1u, 0, &x, &y) || abs(x - project((float)WEST(i) - 120.0f * fm.share, 600.0f, 256)) > 1;
+    }
+    /* what is found once for the pair and kept: the same pictures, word for word, as when each is made from the beginning */
+    static uint32_t kept[7][FAKE_COMMANDS][12];
+    static PsxMotionExact kept_at[7][FAKE_COMMANDS];
+    static int kept_n[7];
+    int other = 0, more = 0;
+    for (int fresh = 0; fresh < 2; ++fresh) for (int k = 0; k < 7; ++k) {
+        fm.share = (float)(k + 1) / 8.0f;
+        fm.same = !fresh && k;
+        CHECK(show() == 1, "drawn, %s", fresh ? "from the beginning" : "with what was kept");
+        if (!fresh) { kept_n[k] = fm.drawn; memcpy(kept[k], fm.draw, (size_t)fm.drawn * sizeof kept[k][0]); memcpy(kept_at[k], fm.exact, (size_t)fm.drawn * sizeof kept_at[k][0]); continue; }
+        more += fm.drawn - fm.p[1].commands > 0;
+        other += fm.drawn != kept_n[k] || memcmp(kept[k], fm.draw, (size_t)fm.drawn * sizeof kept[k][0]) != 0 || memcmp(kept_at[k], fm.exact, (size_t)fm.drawn * sizeof kept_at[k][0]) != 0;
+    }
+    fm.same = 0;
+    CHECK(!other, "%d of 7 pictures differ from those made from the beginning", other);
+    CHECK(more >= 3, "something was put back at the edge in %d of them", more);
+    fm.share = 0.0f;
+    CHECK(shown == 7, "%d of 7 are drawn", shown);
+    CHECK(!wrong, "%d corners aren't where they belong at their moment", wrong);
+}
+
 void test_sixty(void) {
     for (fm.fine = 0; fm.fine < 2; ++fm.fine)            /* without and with the wobble fix */
         for (doubled = 0; doubled < 2; ++doubled) pictures();
     doubled = 0;
+    many_between();
     exact_places();
     tt_section("smooth motion follows a picture while it is drawn");
     const int rests = fm.rests;

@@ -17,6 +17,9 @@ enters one chosen function.
 | `tp_spin.c` | Crash's spin - the first character *action*. |
 | `tp_ride.c` | Crash on the race vehicles. |
 | `tp_hud.c`, `tp_widescreen.c` | The widescreen setting, the HUD, menus and prompts. |
+| `tp_menu.cpp`, `tp_live.c` | The settings menu in the game (F10, Select + L3); the mods it switches while you play. |
+| `tp_autosave.c` | The start of every level, kept by itself. |
+| `tp_feats.c` | Achievements, from the game's own record of what was found, won and beaten; the settings menu shows them. |
 | `tp_title.c` | Quit to Desktop and the Warp picker on the title screen. |
 | `tp_tag.c` | The version tag ("TPR 0.1.4") on every loading screen, in the game's own font. |
 | `tp_debug.c`, `tp_flycam.c` | Developer options, the Debug Info overlay, FlyCam. |
@@ -24,13 +27,19 @@ enters one chosen function.
 | `tp_console.c`, `tp_gamelog.c`, `tp_watch.c` | The console (`docs/CONSOLE.md`): the screen, the game's own messages, what the game is doing. |
 | `tp_screen.c` | The text layer over the picture, shared by the console and Debug Info. |
 | `tp_levelsel.c` | Level Select in the pause menu (`docs/LEVEL_SELECT.md`). |
-| `tp_sixty.c` | 60 FPS (Smooth Motion): a picture in between every two of the game's, from the framework's record of what the game's 3D chip projected (`psx_motion.h`). |
+| `tp_sixty.c` | 60 FPS (Smooth Motion): a picture in between every two of the game's, from the framework's record of what the game's 3D chip projected (`psx_motion.h`). On a screen faster than 60 Hz it makes a whole row between two of the game's, one for every refresh (Match the Screen): `psx_motion_rate.h` plans when each is due and which moment it shows, a thread hands each over at its time. |
 | `tp_pace.c` | The game's own pace: its wait for the next screen costs nothing (always on); Steady Speed. |
 | `tp_customlevels.c` | Custom levels from packages, played in a spare level slot. |
 | `tp_scene.c`, `tp_order.c` | Scenery too large for the game (Cortex Power 1): drawn and made solid from a file of its own; which polygon is drawn before which. |
+| `tp_gool.c`, `tp_goolview.c`, `tp_things.c`, `tp_tunes.c` | What lives in Cortex Power 1: the machine that runs the programs from Crash's disc, how the things look, Jim in Crash's place, the sounds and songs. |
 | `tp_render.c` | The larger render space (always on). |
 | `tp_report.c`, `tp_crash.c` | Crash reports a player can send; why and where the game stopped itself. |
 | `tp_log`, `tp_guest`, `tp_mem`, `tp_platform`, `tp_files` | Small foundations, see below. |
+
+The levels' own code comes from the disc, like the rest of the game's. `aot/overlays.json` tells the
+setup which files hold code, where the game loads them and where their functions begin, so the setup
+turns all of it into C and builds it into the game. If that step fails, the setup goes on without it
+and the levels are compiled while they are played.
 
 Each `.c` file starts with a comment explaining what it does and how. Each `.h`
 file is the module's interface: what other modules may call.
@@ -60,6 +69,7 @@ feature's hooks run only while the feature is on: what has to work in every game
 | Console | `console` | `tp_console.c`, `tp_gamelog.c`, `tp_watch.c` | `` ` ``, Tab, PgUp, PgDn, End |
 | Level Select (pause menu) | `level-select` | `tp_levelsel.c` | |
 | 60 FPS (Smooth Motion) | `smooth-motion` | `tp_sixty.c` | |
+| Match the Screen (more than 60 FPS; on from the start, but only does something with Smooth Motion) | `match-screen` | `tp_sixty.c`; the framework's `main.cpp` (`many_row`), `psx_motion_rate.h`, `present_thread.c` | |
 | Steady Speed | `steady-speed` | `tp_pace.c` | |
 | Instant Title | none: a patch in the manifest | | |
 

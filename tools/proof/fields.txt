@@ -1,0 +1,79 @@
+# What both sides write down after every VBlank: name, address in the PS1's RAM, type.
+# The same list is read by proof_bizhawk.lua, proof_recomp.py and proof_compare.py. Addresses are for
+# Disney's Treasure Planet, PS1, NTSC-U (SCUS-94647).
+# A fourth word @N: this value belongs to level slot N alone (its code and values are only in memory while that
+# level is loaded); in every other level 0 is written, and it is compared only in that level.
+# Two addresses with a bar between: the first with a PlayStation BIOS, the second with the open BIOS of the game.
+vbl      0x800B03C8 s32   # the game's own count of VBlanks since power-on
+target   0x800B4030 s32   # the VBlank at which the picture of this step is to be shown (not compared: it is a time)
+step     0x800B401C u32   # the game's own count of game steps in this level
+slot     0x800B494C u32   # which level is loaded: 0 title, 2 3 4 the three demos, 5 Level 1
+gstate   0x800B60B4 u32   # state of the game (448 = play)
+demo     0x800B4D58 u32   # 1 while a recording plays
+recpos   0x800B60D0 u32   # where the playback is in the recording (4 bytes a game step)
+recfile  0x800B60D4 u32   # where the recording is in memory
+loadvbl  0x800B4D98 u32   # the loading screen's own count of VBlanks
+x        0x800C75B0 s16   # Jim's place
+y        0x800C75B2 s16
+z        0x800C75B4 s16
+hx       0x800C75B8 s16   # Jim's heading
+hy       0x800C75BA s16
+hz       0x800C75BC s16
+fx       0x800B5CA0 s32   # a finer copy of a place (4096 to a unit)
+fy       0x800B5CA4 s32
+fz       0x800B5CA8 s32
+jstate   0x800B5DE4 u32   # Jim's state
+anim     0x800C75DC u8    # Jim's animation
+pad      0x800C6F48 u16   # the buttons the game read (a bit is 0 while held)
+stickx   0x800C6F46 u8    # the left stick as the game read it, left to right
+sticky   0x800C6F47 u8    # and up to down
+seed     0x800B6160 u32   # the game's random number
+seed2    0x800B578C u32   # the second random number: Morph, sparks, smoke, when an enemy with a gun fires; its first value comes from how long the start took
+lives    0x800C766D u8
+health   0x800C766E u8
+camx     0x800A97B4 s16   # the camera's place
+camy     0x800A97B6 s16
+camz     0x800A97B8 s16
+rand     0x80009010|0x8000854C u32   # the BIOS's own random number (in Scroop's fight: his side, the barrels); 0 at power-on, reported by itself
+# The title (slot 0) and the Hub's map (slot 1): only to steer the menus (see the buttons files).
+menu     0x800B4F24 u32 @0    # the title's open page: 0x800E3DFC the first one, 0x800E3E20 Start
+line     0x800E3E2E u8  @0    # the chosen line of its Start page (Load Game is 5; 53 in ours, whose title has more lines)
+card     0x800E3EFC s32 @0    # its Load Game page: 0 reads the card, 1 shows the saves, 2 loads one
+planet   0x800DC2CE s16 @1    # the map: which planet is in front (0 Montressor, 1 the Spaceport, 2 and 3)
+place    0x800DC2D0 s16 @1    # and which of its levels (0, 1, 2)
+# The Montressor Race (slot 15). Jim's place above is the rider's.
+lap      0x800EE4D0 s16 @15   # the lap (starts at 1)
+armed    0x800EE4D4 u8  @15   # 1 = the next pass of the line counts
+section  0x800EE410 u32 @15   # which piece of the track he is on
+gate     0x800EE40C s16 @15   # the last gate he crossed
+speed    0x800EE3A0 s32 @15
+speedx   0x800EE9D4 s16 @15
+speedy   0x800EE9D6 s16 @15
+speedz   0x800EE9D8 s16 @15
+heading  0x800EE3B2 s16 @15   # the board's heading (4096 a turn)
+turning  0x800EE3B0 s16 @15   # how fast it turns
+boost    0x800EE430 s16 @15   # steps of boost left (this race has no boosts to pick up)
+hop      0x800EED60 s16 @15   # 1 in a hop
+inair    0x800EED74 s16 @15
+edge     0x800EE3A4 u8  @15   # which edge of the track he touched last
+clock    0x800EEA04 s32 @15   # seconds left
+second   0x800EE3B8 s16 @15   # steps to the next second
+used     0x800EEC40 s32 @15   # seconds used
+respawn  0x800EE438 s16 @15   # counts down after a fall
+# The fight with Scroop (slot 16).
+boss     0x800E6D9C u32 @16   # where Scroop is kept in memory: always 0x80176234, so his place is
+bx       0x80176234 s16 @16
+by       0x80176236 s16 @16
+bz       0x80176238 s16 @16
+phase    0x800E6E62 s16 @16   # part of the fight (0, 1, 2)
+hits     0x800E6E64 s16 @16   # how often he was hit
+bhealth  0x800E6E68 s16 @16   # his health
+bstate   0x800E6D8C u32 @16   # what he does in the first part
+wave     0x800E6E04 u8  @16   # 1 while a wave of barrels falls
+barrelt  0x800E6E05 u8  @16   # steps since the last barrel
+row      0x800E6E06 s16 @16   # which list of lanes this wave uses
+column   0x800E6E08 s16 @16   # and where in that list it is
+holds    0x800E7388 u8  @16   # 1 while Jim holds a grenade
+gx       0x800E7344 s16 @16   # the grenade's place
+gy       0x800E7346 s16 @16
+gz       0x800E7348 s16 @16

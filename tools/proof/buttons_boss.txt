@@ -1,0 +1,198 @@
+# 35 seconds of the fight with Scroop for proof_bizhawk.py and proof_recomp.py (--mode level --card CARD --buttons this file).
+# The card: your own memory card, whose first save game has the fight with Scroop open (6 tokens or more), and Jim with most of
+# his health. Both sides need the same PlayStation BIOS (--bios FILE, SCPH1001): the dice for where Scroop runs and where the
+# barrels come from begin with a number that comes from the BIOS.
+# slot  step_from  step_to  button word (a bit is 0 while held)  [A or B: taps]  [@x,y: the left stick]  [only while ...]
+# The title (slot 0): Start, Load Game, the first save game in the list. A tap is held 3 steps of every 12.
+0     100  100000  BFFF  B  menu=0x800E3DFC              # the first page: Cross on Start
+0     100  100000  FFBF  A  menu=0x800E3E20 line!5|53    # Start: Down, until Load Game is chosen
+0     100  100000  BFFF  B  menu=0x800E3E20 line=5|53    # Cross
+0     100  100000  BFFF  B  card=1                       # the saves are there: Cross
+# The Hub's map (slot 1): Right, until Scroop is in front, then Cross.
+1       5  100000  FFDF  A  planet!1
+1       5  100000  FFDF  A  planet=1 place!1
+1       5  100000  BFFF  B  planet=1 place=1
+# The fight (slot 16). Cross closes the instructions; then between the barrels, throwing grenades. With the dice of SCPH1001 Scroop
+# is hit at steps 711 and 828, Jim at 984 and 1024.
+16     40    42  BFFF  @128,128   # Cross
+16     56    59  FFFF  @1,180
+16     59    62  FFFF  @180,254
+16     62    67  FFFF  @1,180
+16     67    72  FFFF  @1,181
+16     72    77  FFFF  @1,182
+16     77    80  FFFF  @1,128
+16     80    81  FFFF  @1,175
+16     81    82  FFFF  @128,1
+16     84    98  FFFF  @254,128
+16     98    99  FFFF  @128,1
+16    100   101  FFFF  @128,1
+16    102   103  FFFF  @128,1
+16    105   118  FFFF  @1,175
+16    118   119  FFFF  @128,1
+16    120   121  FFFF  @128,1
+16    122   123  FFFF  @128,1
+16    124   125  FFFF  @128,1
+16    127   138  FFFF  @254,128
+16    138   140  FFFF  @254,80
+16    140   141  FFFF  @128,1
+16    142   143  FFFF  @128,1
+16    144   145  FFFF  @128,1
+16    146   147  FFFF  @128,1
+16    310   321  FFFF  @1,219
+16    321   322  FFFF  @1,218
+16    322   323  FFFF  @1,219
+16    323   324  FFFF  @128,1
+16    326   327  FFFF  @254,55
+16    328   329  FFFF  @254,55
+16    330   331  FFFF  @254,55
+16    332   333  FFFF  @254,55
+16    334   335  FFFF  @254,55
+16    336   337  FFFF  @254,55
+16    338   339  FFFF  @254,51
+16    340   341  FFFF  @254,52
+16    342   343  FFFF  @254,42
+16    344   345  FFFF  @128,1
+16    346   347  FFFF  @128,1
+16    348   349  FFFF  @128,1
+16    350   351  FFFF  @128,1
+16    468   474  FFFF  @128,1
+16    474   475  7FFF  @128,128   # Square
+16    480   483  FFFF  @248,1
+16    483   486  FFFF  @254,128
+16    486   489  FFFF  @254,248
+16    489   498  FFFF  @254,176
+16    498   501  FFFF  @254,249
+16    501   504  FFFF  @254,177
+16    504   505  FFFF  @254,190
+16    506   507  FFFF  @128,1
+16    508   509  FFFF  @128,1
+16    510   511  FFFF  @128,1
+16    512   513  FFFF  @128,1
+16    514   515  FFFF  @128,1
+16    516   529  FFFF  @1,128
+16    530   531  FFFF  @128,1
+16    532   533  FFFF  @128,1
+16    534   535  FFFF  @128,1
+16    536   537  FFFF  @254,183
+16    538   539  FFFF  @254,183
+16    539   545  FFFF  @128,1
+16    545   546  FFFF  @4,254
+16    546   547  FFFF  @77,254
+16    547   549  FFFF  @128,254
+16    549   550  FFFF  @182,254
+16    550   551  FFFF  @1,77
+16    551   552  FFFF  @1,78
+16    552   553  FFFF  @1,5
+16    553   554  FFFF  @1,78
+16    554   555  FFFF  @1,5
+16    555   556  FFFF  @1,6
+16    556   557  FFFF  @128,1
+16    558   559  FFFF  @128,1
+16    559   562  FFFF  @6,254
+16    562   563  FFFF  @254,249
+16    563   565  FFFF  @254,248
+16    565   568  FFFF  @254,128
+16    568   571  FFFF  @247,1
+16    571   577  FFFF  @184,254
+16    578   579  FFFF  @254,233
+16    579   580  FFFF  @254,228
+16    580   581  FFFF  @254,203
+16    582   583  FFFF  @128,1
+16    584   585  FFFF  @128,1
+16    586   587  FFFF  @128,1
+16    588   589  FFFF  @128,1
+16    590   591  FFFF  @128,1
+16    592   593  FFFF  @128,1
+16    594   597  FFFF  @254,72
+16    597   600  FFFF  @254,176
+16    600   603  FFFF  @254,128
+16    603   606  FFFF  @254,177
+16    607   608  FFFF  @128,1
+16    609   610  FFFF  @128,1
+16    611   612  FFFF  @128,1
+16    613   614  FFFF  @128,1
+16    615   616  FFFF  @128,1
+16    617   618  FFFF  @128,1
+16    619   620  FFFF  @128,1
+16    621   622  FFFF  @128,1
+16    635   638  FFFF  @1,181
+16    638   641  FFFF  @181,254
+16    641   644  FFFF  @1,128
+16    644   647  FFFF  @254,128
+16    647   648  FFFF  @6,254
+16    648   649  FFFF  @1,241
+16    649   650  FFFF  @1,240
+16    651   652  FFFF  @128,1
+16    653   654  FFFF  @128,1
+16    655   656  FFFF  @128,1
+16    672   673  7FFF  @233,1   # Square
+16    673   675  FFFF  @233,1
+16    677   678  FFFF  @233,1
+16    678   679  FFFF  @1,224
+16    679   680  FFFF  @128,1
+16    681   682  FFFF  @128,1
+16    682   685  FFFF  @254,249
+16    686   687  FFFF  @128,1
+16    688   691  FFFF  @183,254
+16    691   694  FFFF  @79,254
+16    694   697  FFFF  @6,254
+16    697   700  FFFF  @79,254
+16    700   703  FFFF  @6,254
+16    703   704  FFFF  @7,254
+16    704   705  FFFF  @16,254
+16    705   706  FFFF  @28,254
+16    706   707  FFFF  @128,1
+16    709   720  FFFF  @254,6
+16    720   721  FFFF  @254,7
+16    721   722  FFFF  @254,11
+16    722   723  FFFF  @128,1
+16    723   726  FFFF  @254,72
+16    726   728  FFFF  @254,176
+16    728   729  FFFF  @254,177
+16    729   732  FFFF  @254,128
+16    732   734  FFFF  @254,177
+16    734   738  FFFF  @254,178
+16    738   739  FFFF  @254,175
+16    739   740  FFFF  @254,128
+16    741   742  FFFF  @128,1
+16    744   749  FFFF  @1,79
+16    749   752  FFFF  @1,128
+16    752   753  FFFF  @128,1
+16    754   755  FFFF  @128,1
+16    755   758  FFFF  @1,76
+16    758   761  FFFF  @254,179
+16    762   763  FFFF  @128,1
+16    764   765  FFFF  @178,1
+16    765   778  FFFF  @252,1
+16    778   779  FFFF  @254,128
+16    779   782  FFFF  @254,179
+16    782   783  FFFF  @128,1
+16    784   785  FFFF  @128,1
+16    786   787  FFFF  @128,1
+16    788   789  FFFF  @128,1
+16    790   791  7FFF  @238,1   # Square
+16    796   799  FFFF  @128,254
+16    799   802  FFFF  @128,1
+16    802   810  FFFF  @1,254
+16    810   812  FFFF  @2,254
+16    812   813  FFFF  @1,229
+16    813   814  FFFF  @1,214
+16    814   815  FFFF  @128,1
+16    817   828  FFFF  @254,35
+16    828   829  FFFF  @254,36
+16    829   830  FFFF  @254,37
+16    830   831  FFFF  @254,34
+16    831   832  FFFF  @128,1
+16    834   838  FFFF  @1,235
+# Walking, jumping, slashing; then Jim stands still.
+16    842   848  FFEF   # Up
+16    852   854  BFFF   # Cross (jump)
+16    858   861  7FFF   # Square (slash)
+16    885   888  7FFF   # Square
+16    900   908  FF7F   # Left
+16    912   915  7FFF   # Square
+16    920   928  FFDF   # Right
+16    935   937  BFFF   # Cross
+16    950   953  7FFF   # Square
+16    960   968  FFBF   # Down
+16   1024  1025  FFFF   # nothing; the recording ends 30 steps later

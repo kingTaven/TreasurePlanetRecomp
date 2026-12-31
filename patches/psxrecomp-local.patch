@@ -177,7 +177,7 @@ index e65259d6..f422fe86 100644
  
  S1 is reversed: settings are not mods. Internal resolution, the CRT filter,
 diff --git a/docs/MOD_PACKAGES.md b/docs/MOD_PACKAGES.md
-index 2ca011d4..da0a22b9 100644
+index 2ca011d4..f74ebdf2 100644
 --- a/docs/MOD_PACKAGES.md
 +++ b/docs/MOD_PACKAGES.md
 @@ -94,6 +94,8 @@ Two catalog roots sit beside the executable, split by who owns the files:
@@ -210,8 +210,8 @@ index 2ca011d4..da0a22b9 100644
 +section with what was on when both files were last written. It is read after
 +`state.toml` at every start, and both are written at every commit. A line that
 +differs from `[last start]` was changed since and counts; where none does,
-+`state.toml` has the newer word. So the last change wins, whichever file it
-+was made in (`ModPackageManager::apply_switches`, `switches_text`). Options
++`state.toml` has the newer word; without a `state.toml` every line counts. So
++the last change wins, whichever file it was made in (`ModPackageManager::apply_switches`, `switches_text`). Options
 +stay in `state.toml` alone.
 +
  `mods/state.toml` format 2 stores selected package versions separately from
@@ -381,10 +381,10 @@ index b4ae8ad8..3b03697b 100644
  
 diff --git a/host/psxrecomp_codegen_host.c b/host/psxrecomp_codegen_host.c
 new file mode 100644
-index 00000000..2b128745
+index 00000000..99369a5f
 --- /dev/null
 +++ b/host/psxrecomp_codegen_host.c
-@@ -0,0 +1,6433 @@
+@@ -0,0 +1,6462 @@
 +/* Portable generate → rebuild (--no-pgo from setup) → relaunch host. */
 +
 +#include "psxrecomp_codegen_host.h"
@@ -405,6 +405,7 @@ index 00000000..2b128745
 +#  include <dirent.h>
 +#  include <errno.h>
 +#  include <fcntl.h>
++#  include <glob.h>
 +#  include <signal.h>
 +#  include <spawn.h>
 +#  include <strings.h>
@@ -6081,6 +6082,32 @@ index 00000000..2b128745
 +           join_path(out, cap, g_build_dir, ".recomplauncher-build");
 +}
 +
++/* TPR local: the title may drop its generated C after a build (the marker
++ * stays, so that nothing asks for the setup again): a build needs it anew.
++ * The marker is <name>_dispatch.c, the code <name>_full*.c beside it. */
++static int prep_code_cleared(const PsxrecompCodegenHostConfig* cfg) {
++    char at[1200];
++    char* cut;
++    if (!cfg->gen_marker_relpath ||
++        !join_path(at, sizeof(at), g_project_root, cfg->gen_marker_relpath) ||
++        !(cut = strstr(at, "_dispatch.c")) ||
++        (size_t)(cut - at) + sizeof("_full*.c") > sizeof(at))
++        return 0;
++    snprintf(cut, sizeof(at) - (size_t)(cut - at), "_full*.c");
++#if defined(_WIN32)
++    WIN32_FIND_DATAA found;
++    HANDLE h = FindFirstFileA(at, &found);
++    if (h == INVALID_HANDLE_VALUE) return 1;
++    FindClose(h);
++    return 0;
++#else
++    glob_t found;
++    const int none = glob(at, GLOB_NOSORT, NULL, &found) == GLOB_NOMATCH;
++    globfree(&found);
++    return none;
++#endif
++}
++
 +static void prep_release_version(char* out, size_t cap) {
 +    char path[1200];
 +    out[0] = '\0';
@@ -6310,6 +6337,8 @@ index 00000000..2b128745
 +        prep_print(1.0f, "Already built");
 +        return 0;
 +    }
++    if (!need_generate && prep_code_cleared(cfg))
++        need_generate = 1;
 +    if (!host_preflight_project_root(err, sizeof(err)))
 +        return prep_fail(1, err);
 +    if (need_generate && !disc[0] && prep_kept_disc(disc, sizeof(disc)))
@@ -6899,7 +6928,7 @@ index 0d1beec9..156363b9 100644
  [[option]]
  feature = "cd-speed"
 diff --git a/mods/builtin/packages/psx.enhancement.fast-loading/1.0.0/manifest.toml b/mods/builtin/packages/psx.enhancement.fast-loading/1.0.0/manifest.toml
-index 4d616860..821be0ac 100644
+index 4d616860..ceb52603 100644
 --- a/mods/builtin/packages/psx.enhancement.fast-loading/1.0.0/manifest.toml
 +++ b/mods/builtin/packages/psx.enhancement.fast-loading/1.0.0/manifest.toml
 @@ -3,22 +3,21 @@ id = "psx.enhancement.fast-loading"
@@ -6922,7 +6951,7 @@ index 4d616860..821be0ac 100644
  id = "fast-loading"
  name = "Fast Loading (host pacing)"
 -description = "Deprecated and disabled by default. This compatibility feature accelerates host pacing when a generic heuristic detects loading. It does not implement a game-specific loading contract."
-+description = "Disabled by default. Host pacing is the safe accelerator: it only changes how fast real time is fed to a load, so the guest cannot desync. It does speed the game up while a load is detected, which some speedrun routes rely on NOT happening -- if that is you, leave this off and use CD Speed instead."
++description = "Shorter loading screens: the game runs faster than real time while it reads from the disc. The game itself cannot tell the difference."
  group = "Quality of Life"
  default_enabled = false
 -hidden = true
@@ -6952,7 +6981,7 @@ index 42384d43..34cbcd6e 100644
  default_enabled = false
  
 diff --git a/psxrecomp_cli.py b/psxrecomp_cli.py
-index bd335c1e..16ea8e68 100755
+index bd335c1e..5b977fe3 100755
 --- a/psxrecomp_cli.py
 +++ b/psxrecomp_cli.py
 @@ -17,6 +17,7 @@ Exit codes: 0 ok · 1 runtime · 2 usage · 3 disc verify fail
@@ -7159,7 +7188,99 @@ index bd335c1e..16ea8e68 100755
              )
      except DiscVerifyError as exc:
          progress.error(str(exc), code=EXIT_VERIFY, verify_failed=True)
-@@ -1664,6 +1725,31 @@ def _read_cmake_cache_entry(cache_file: Path, key: str) -> str:
+@@ -1442,6 +1503,16 @@ def aot_disc_cue(
+             cand = project_root / cand
+         if cand.suffix.lower() == ".cue" and cand.is_file():
+             return cand.resolve()
++    # TPR local: a later run is handed the library dump again (.chd, .pbp) and
++    # finds the disc prepared: the cue/bin of the first run lies beside the
++    # boot EXE. The pipeline checks its bytes like any other's.
++    exe = str(game.get("exe") or "").strip()
++    if exe:
++        kept = [p for p in (project_root / exe).parent.glob("*.cue") if p.is_file()]
++        for cue in sorted(kept, key=lambda p: p.stat().st_mtime, reverse=True):
++            files = re.findall(r'(?im)^\s*FILE\s+"([^"]+)"', cue.read_text(encoding="utf-8", errors="replace"))
++            if files and all((cue.parent / name).is_file() for name in files):
++                return cue.resolve()
+     return None
+ 
+ 
+@@ -1449,10 +1520,63 @@ def _aot_workers() -> int:
+     raw = os.environ.get("PSXRECOMP_AOT_WORKERS", "").strip()
+     if raw.isdigit() and int(raw) > 0:
+         return int(raw)
+-    return max(1, (os.cpu_count() or 4) - 2)
++    # Windows waits for at most 63 processes at once (ProcessPoolExecutor: 61)
++    return min(61, max(1, (os.cpu_count() or 4) - 2))
++
++
++class _AsWarnings:
++    """Progress for a shard the title can do without: what would be an error is told as a warning."""
++
++    def __init__(self, progress: "ProgressReporter") -> None:
++        self._progress = progress
++
++    def __getattr__(self, name: str) -> Any:
++        return getattr(self._progress, name)
++
++    def error(self, message: str, code: int = EXIT_ERROR) -> None:
++        self._progress.log("WARNING: " + message, level="warning")
+ 
+ 
+-def run_aot_static(
++def run_aot_static(project_root: Path, config: Path, *, progress: "ProgressReporter", **rest: Any) -> Optional[str]:
++    """_run_aot_static; for a profile with "static_optional": true a failed shard is no failed Generate.
++
++    Its overlays are then compiled (or interpreted) while playing, as in a title without a profile. An older
++    shard goes: it would be linked again although nothing checked it against this framework."""
++    profile = project_root / AOT_PROFILE_RELPATH
++    try:
++        facts = json.loads(profile.read_text(encoding="utf-8-sig")) if profile.is_file() else {}
++    except (OSError, ValueError):
++        facts = {}                                          # reported by _run_aot_static
++    optional = facts.get("static_optional") is True and bool(facts.get("static_output"))
++    try:
++        status = _run_aot_static(project_root, config, progress=_AsWarnings(progress) if optional else progress, **rest)
++    except OSError as exc:                                  # a full disk, a tool that a virus scanner holds
++        if not optional:
++            raise
++        progress.log(f"WARNING: static overlay shard: {exc}", level="warning")
++        status = None
++    if status is not None or not optional:
++        return status
++    # what it left (a few hundred MB) would be missing on a small disk when the game is built: only logs stay
++    for left in sorted((project_root / ".cache" / "aot-static").rglob("*"), reverse=True):
++        try:
++            if left.is_dir():
++                left.rmdir()
++            elif left.suffix.lower() not in (".log", ".txt") or left.stat().st_size > 1 << 20:
++                left.unlink()
++        except OSError:
++            pass
++    for old in (project_root / facts["static_output"]).parent.glob("overlays_static*.c"):
++        try:
++            old.unlink()
++        except OSError:
++            pass
++    progress.log("WARNING: going on without it: the code of those overlays is made while playing.", level="warning")
++    progress.event("aot_static", status="failed")
++    return "failed"
++
++
++def _run_aot_static(
+     project_root: Path,
+     config: Path,
+     *,
+@@ -1555,7 +1679,7 @@ def run_aot_static(
+         cmd.append("--reuse")
+     progress.phase(
+         "aot_static", pct=0.7,
+-        message="Building native code for the disc's verified overlays...",
++        message="Making the code of the levels from your disc...",
+     )
+     progress.log(" ".join(cmd))
+     status = ""
+@@ -1664,6 +1788,31 @@ def _read_cmake_cache_entry(cache_file: Path, key: str) -> str:
      return ""
  
  
@@ -7191,7 +7312,7 @@ index bd335c1e..16ea8e68 100755
  def _read_cmake_cache_generator(cache_file: Path) -> str:
      return _read_cmake_cache_entry(cache_file, "CMAKE_GENERATOR")
  
-@@ -1687,18 +1773,25 @@ def _cmake_for_build_dir(build_dir: Path) -> Path:
+@@ -1687,18 +1836,25 @@ def _cmake_for_build_dir(build_dir: Path) -> Path:
      return found
  
  
@@ -7222,7 +7343,7 @@ index bd335c1e..16ea8e68 100755
  
  
  def _cmake_configure(
-@@ -1710,6 +1803,7 @@ def _cmake_configure(
+@@ -1710,6 +1866,7 @@ def _cmake_configure(
      progress: ProgressReporter,
  ) -> None:
      build_dir.mkdir(parents=True, exist_ok=True)
@@ -7230,7 +7351,7 @@ index bd335c1e..16ea8e68 100755
      cache_file = build_dir / "CMakeCache.txt"
      toolchain_bin = resolve_embedded_toolchain_bin(project_root)
      ninja = _tool_in_dir(toolchain_bin, "ninja") or _which_tool("ninja")
-@@ -1821,11 +1915,49 @@ def _resolve_runtime_exe(build_dir: Path, target: str, exe_basename: str):
+@@ -1821,11 +1978,49 @@ def _resolve_runtime_exe(build_dir: Path, target: str, exe_basename: str):
      )
  
  
@@ -7280,7 +7401,7 @@ index bd335c1e..16ea8e68 100755
      jobs = os.environ.get("CMAKE_BUILD_PARALLEL_LEVEL") or str(
          os.cpu_count() or 4
      )
-@@ -1839,17 +1971,35 @@ def _cmake_build(
+@@ -1839,17 +2034,35 @@ def _cmake_build(
          target,
      ]
      progress.log(" ".join(cmd))
@@ -7326,7 +7447,7 @@ index bd335c1e..16ea8e68 100755
          if "still dirty after" in combined:
              err += (
                  " — Ninja reconfigure loop (often release-zip mtimes ahead of "
-@@ -2131,11 +2281,15 @@ def cmd_rebuild(args: argparse.Namespace, progress: ProgressReporter) -> int:
+@@ -2131,11 +2344,15 @@ def cmd_rebuild(args: argparse.Namespace, progress: ProgressReporter) -> int:
      ]
      # Generate already built these tools. Reuse that configured tree when
      # available; a direct runtime configure owns an isolated emitter tree.
@@ -7342,7 +7463,7 @@ index bd335c1e..16ea8e68 100755
          for emitter_build in (bios_emitter.parent, bios_emitter.parent.parent):
              if (emitter_build / "CMakeCache.txt").is_file():
                  cmake_extra.append(f"-DPSXRECOMP_BIOS_EMITTER_BUILD_DIR={emitter_build}")
-@@ -2170,9 +2324,9 @@ def cmd_rebuild(args: argparse.Namespace, progress: ProgressReporter) -> int:
+@@ -2170,9 +2387,9 @@ def cmd_rebuild(args: argparse.Namespace, progress: ProgressReporter) -> int:
          if not pgo_enabled:
              progress.phase("build", pct=0.2, message="cmake Release build...")
              _cmake_configure(
@@ -7354,7 +7475,7 @@ index bd335c1e..16ea8e68 100755
          else:
              # Framework defaults (60×2); game.toml / CLI may lengthen for hard titles.
              train_secs = int(getattr(args, "train_secs", 0) or 0)
-@@ -2190,7 +2344,7 @@ def cmd_rebuild(args: argparse.Namespace, progress: ProgressReporter) -> int:
+@@ -2190,7 +2407,7 @@ def cmd_rebuild(args: argparse.Namespace, progress: ProgressReporter) -> int:
                  project_root,
                  build_dir,
                  pgo="generate",
@@ -7363,7 +7484,7 @@ index bd335c1e..16ea8e68 100755
                  progress=progress,
              )
              _cmake_build(build_dir, target, progress)
-@@ -2217,7 +2371,7 @@ def cmd_rebuild(args: argparse.Namespace, progress: ProgressReporter) -> int:
+@@ -2217,7 +2434,7 @@ def cmd_rebuild(args: argparse.Namespace, progress: ProgressReporter) -> int:
                  project_root,
                  build_dir,
                  pgo="use",
@@ -7372,7 +7493,7 @@ index bd335c1e..16ea8e68 100755
                  progress=progress,
              )
              _cmake_build(build_dir, target, progress)
-@@ -2229,8 +2383,11 @@ def cmd_rebuild(args: argparse.Namespace, progress: ProgressReporter) -> int:
+@@ -2229,8 +2446,11 @@ def cmd_rebuild(args: argparse.Namespace, progress: ProgressReporter) -> int:
      if exe is None:
          progress.error(exe_err, code=EXIT_ERROR)
          return EXIT_ERROR
@@ -7386,7 +7507,7 @@ index bd335c1e..16ea8e68 100755
  
      prune_raw = (getattr(args, "prune_after", None) or "").strip()
      if prune_raw:
-@@ -2280,7 +2437,8 @@ def stage_overlay_toolchain_for_product(project_root: Path, exe_dir: Path, progr
+@@ -2280,7 +2500,8 @@ def stage_overlay_toolchain_for_product(project_root: Path, exe_dir: Path, progr
          mingw_bin = game_emitter.parent if (game_emitter.parent / "libgcc_s_seh-1.dll").is_file() else None
          tk = Path(release_stage.stage_toolchain(
              str(exe_dir), str(game_emitter.parent), str(tools_dir), str(inc_dir), str(dl_cache),
@@ -7396,7 +7517,7 @@ index bd335c1e..16ea8e68 100755
          # The stale-recompiler check compares the emitter's codegen hash with the runtime's tag.
          for cand in (exe_dir / "psxrecomp_codegen_include" / "overlay_codegen_hash.h",
                       inc_dir / "overlay_codegen_hash.h"):
-@@ -2732,6 +2890,10 @@ def main() -> int:
+@@ -2732,6 +2953,10 @@ def main() -> int:
      _configure_stdio()
      use_utf8_console()
      args = build_parser().parse_args()
@@ -8691,7 +8812,7 @@ index e674799b..6cc3bb2e 100644
   * is independent of the main loop and the debug-server TCP path.
   *
 diff --git a/runtime/include/gpu_gl_renderer.h b/runtime/include/gpu_gl_renderer.h
-index 3ee5ba06..ee70d653 100644
+index 3ee5ba06..3d3ca056 100644
 --- a/runtime/include/gpu_gl_renderer.h
 +++ b/runtime/include/gpu_gl_renderer.h
 @@ -346,6 +346,9 @@ void gl_renderer_set_integer_scaling(int on);
@@ -8704,6 +8825,40 @@ index 3ee5ba06..ee70d653 100644
  int  gl_renderer_get_scanlines(float *strength);
  
  /* Presentation-only gamma adjustment. gamma = 1.0 is the identity; values
+@@ -530,6 +533,19 @@ int gl_renderer_capture_display_hires(uint32_t *out, int pitch_bytes,
+                                       int x, int y, int w, int h);
+ 
+ void gl_renderer_shutdown(void);
++/* TPR local: the present thread by itself, without the render thread. Everything is drawn where it was; only the swaps go
++ * through its queue, so a picture made early waits for its time there while the game goes on. on = 0 ends it.
++ * interval: the swap interval on that thread. Returns whether it runs. */
++int gl_renderer_present_alone(int on, int slots, int interval);
++/* The next swap: at this time, dropped when it could not be shown before `expire` and another waits. what: for the log
++ * (PSX_ROW_LOG), the moment in the game's time the picture shows. */
++void gl_renderer_next_swap_at(uint64_t at_ns, uint64_t expire_ns, double what);
++/* Since the last call: pictures shown with a time of their own, and how many of them more than half a refresh late. */
++void gl_renderer_row_shown(uint32_t *shown, uint32_t *late);
++/* When the screen last refreshed, as a swap that waited for it told (interval 1); 0: not known. */
++uint64_t gl_renderer_row_refresh(void);
++void *gl_renderer_window_handle(void);       /* Windows: the window's HWND, else NULL */
++void gl_renderer_row_log_clock(void (*clock)(uint64_t *refresh_at, uint64_t *period));     /* research: what PSX_ROW_LOG writes as the screen's own time; called on the present thread */
+ 
+ /* Diagnostics (debug server): read GPU-side VRAM without touching the CPU
+  * array; report coherency flags + dirty rects. fbo_peek returns 0 when the
+diff --git a/runtime/include/gpu_render.h b/runtime/include/gpu_render.h
+index 0b95c67a..eff4cf8c 100644
+--- a/runtime/include/gpu_render.h
++++ b/runtime/include/gpu_render.h
+@@ -100,6 +100,9 @@ void gr_draw_shaded_textured_triangle(int x0, int y0, int u0, int v0,
+                                       uint16_t clut_x, uint16_t clut_y,
+                                       uint16_t texpage, int raw_texture);
+ void gr_draw_flat_rect(int x, int y, int w, int h, uint16_t color);
++/* TPR local: a 1:1 textured rect as it was drawn (semi: the blending mode, -1 without); one listener, NULL for none */
++typedef struct { int x, y, w, h, u, v, r, g, b, raw, semi; uint16_t texpage; } GrTexturedRect;
++void gr_set_textured_rect_hook(void (*hook)(const GrTexturedRect *));
+ void gr_draw_textured_rect(int x, int y, int w, int h,
+                            int u, int v,
+                            uint16_t clut_x, uint16_t clut_y,
 diff --git a/runtime/include/host_keymap.h b/runtime/include/host_keymap.h
 index 594ac484..6b85ccd9 100644
 --- a/runtime/include/host_keymap.h
@@ -8784,6 +8939,23 @@ index 8fb0aaed..3d784831 100644
  /* Software / SDL_Renderer path: draw overlays over the current backbuffer. */
  struct SDL_Renderer;
  void host_osd_draw_sdl(struct SDL_Renderer *renderer);
+diff --git a/runtime/include/host_vblank.h b/runtime/include/host_vblank.h
+index 671d76a6..ceb40aec 100644
+--- a/runtime/include/host_vblank.h
++++ b/runtime/include/host_vblank.h
+@@ -13,6 +13,12 @@ extern "C" {
+ #endif
+ /* 1 and the last vblank time / refresh period (ns), or 0 when unknown. */
+ int psx_host_vblank(uint64_t *last_vblank_ns, uint64_t *period_ns);
++
++/* TPR local. When the screen that shows this window (Windows: its HWND) began to draw the picture that is on it now, from
++ * the line the graphics card is at: exact to a few hundredths of a millisecond, on every monitor. The composer's times
++ * above are the main monitor's only, and were seen up to half a refresh off for many seconds. period_ns: between two
++ * refreshes. 0 if unknown. */
++int psx_host_scan(void *window, double period_ns, uint64_t *first_line_ns);
+ #ifdef __cplusplus
+ }
+ #endif
 diff --git a/runtime/include/launcher_device.h b/runtime/include/launcher_device.h
 index 1065bce0..e1b0f344 100644
 --- a/runtime/include/launcher_device.h
@@ -8832,6 +9004,20 @@ index 1065bce0..e1b0f344 100644
  inline int resolve_player_mode_after_launcher(int launcher_mode,
                                                bool lock_mode,
                                                int locked_mode,
+diff --git a/runtime/include/memcard.h b/runtime/include/memcard.h
+index 7ad73be1..faee499c 100644
+--- a/runtime/include/memcard.h
++++ b/runtime/include/memcard.h
+@@ -53,6 +53,9 @@ typedef struct {
+  * only used to derive default paths for slots whose path is NULL. */
+ void memcard_init_slots(const char* dir, const MemcardSlotConfig slots[2]);
+ 
++/* The file behind a slot (0 or 1), "" when the slot is empty or keeps no file. */
++const char *memcard_file(int card);
++
+ /* Why an enabled slot was left empty by the last init. The file, when there is
+  * one, is as it was: a card is only created where there is no file or an empty one. */
+ typedef enum {
 diff --git a/runtime/include/menu_look_choices.h b/runtime/include/menu_look_choices.h
 index 84e5b3df..0fa99f04 100644
 --- a/runtime/include/menu_look_choices.h
@@ -8888,7 +9074,7 @@ index 84e5b3df..0fa99f04 100644
      return true;
  }
 diff --git a/runtime/include/mod_packages.h b/runtime/include/mod_packages.h
-index ddd500a8..5eabe4d2 100644
+index ddd500a8..2807c9b2 100644
 --- a/runtime/include/mod_packages.h
 +++ b/runtime/include/mod_packages.h
 @@ -267,6 +267,33 @@ struct ModPlugin {
@@ -8962,7 +9148,7 @@ index ddd500a8..5eabe4d2 100644
      struct Resource {
          std::string package_id;
          std::string feature_id;
-@@ -525,6 +575,17 @@ public:
+@@ -525,6 +575,18 @@ public:
                             std::string* error = nullptr, bool cached_only = false,
                             const ModPrepareProgress& progress = {});
  
@@ -8971,8 +9157,9 @@ index ddd500a8..5eabe4d2 100644
 +     * set those, and can't reach state.toml's arrays of tables. The last change
 +     * wins, whichever of the two files it was made in: [last start] says what
 +     * was on when both were written, so a line that differs from it was
-+     * changed since, and where none differs the state has the newer word. A
-+     * line that fits nothing here changes nothing and is told in notes. */
++     * changed since, and where none differs the state has the newer word.
++     * Without a state.toml every line counts. A line that fits nothing here
++     * changes nothing and is told in notes. */
 +    void apply_switches(const std::string& text,
 +                        std::vector<std::string>* notes = nullptr);
 +    std::string switches_text() const;
@@ -8980,7 +9167,7 @@ index ddd500a8..5eabe4d2 100644
      bool install_archive(const std::filesystem::path& archive,
                           std::string* installed_id = nullptr,
                           std::string* installed_version = nullptr,
-@@ -604,11 +665,14 @@ public:
+@@ -604,11 +666,14 @@ public:
  
      // Defer prepared resources only for launcher diagnostics, never execution
      // or fingerprints. A commit prepares first, then resolves without deferral.
@@ -8996,6 +9183,14 @@ index ddd500a8..5eabe4d2 100644
  
      static bool read_manifest(const std::filesystem::path& path, ModPackage& out,
                                std::string* error = nullptr);
+@@ -649,6 +714,7 @@ private:
+     std::map<std::tuple<std::string, std::string, std::string>, std::filesystem::path>
+         generated_resource_defaults_;
+     std::filesystem::path root_;
++    bool has_state_file_ = true;   /* load_state found a state.toml */
+     bool developer_channel_ = kDeveloperChannelDefault;
+     std::vector<std::string> scan_errors_;
+     std::map<std::string, std::map<std::string, ModPackage>> packages_;
 diff --git a/runtime/include/mod_plugins.h b/runtime/include/mod_plugins.h
 index c045080d..62b2ba00 100644
 --- a/runtime/include/mod_plugins.h
@@ -9292,6 +9487,29 @@ index aa4731e8..2a69ff9a 100644
  } PSXPgxpSessionConfig;
  
  /* Session start, before plugin activation: forget any mod request. */
+diff --git a/runtime/include/present_thread.h b/runtime/include/present_thread.h
+index ca8dc0f3..52cbdaa5 100644
+--- a/runtime/include/present_thread.h
++++ b/runtime/include/present_thread.h
+@@ -29,7 +29,7 @@
+ extern "C" {
+ #endif
+ 
+-#define PT_MAX_SLOTS 4
++#define PT_MAX_SLOTS 12
+ 
+ /* Present thread: make the present context current (current != 0, return 0 on
+  * failure: pt_start then fails) or release it (current == 0). */
+@@ -78,6 +78,9 @@ int  pt_submit_at(void *ready, void **next_done, uint64_t *wait_ns,
+                   uint64_t at_ns, uint64_t expire_ns);
+ /* Producer: wait until nothing is queued or presenting. */
+ void pt_drain(void);
++/* TPR local: pictures queued ahead, each with its own time, are all shown, one after the other (a newer one behind it does
++ * not take a waiting picture's place); one is only dropped when its expiry passed and another waits behind it. */
++void pt_keep_order(int on);
+ 
+ typedef struct PtStats {
+     uint64_t submits, presents, waits, wait_ns, present_ns, present_max_ns, skipped;
 diff --git a/runtime/include/psx_atomic_file.h b/runtime/include/psx_atomic_file.h
 new file mode 100644
 index 00000000..f237443a
@@ -9445,12 +9663,36 @@ index 2ad710f5..dc2a9306 100644
  /* True if any of the player's D-pad direction binds is currently held (used by
   * the hybrid pad-mode auto-switch: a D-pad press flips the pad to digital). */
  int psx_keybinds_dpad_active(const uint8_t *keys, int player);
+diff --git a/runtime/include/psx_menu_host.h b/runtime/include/psx_menu_host.h
+index 793aeed9..f50f688d 100644
+--- a/runtime/include/psx_menu_host.h
++++ b/runtime/include/psx_menu_host.h
+@@ -81,6 +81,8 @@ enum { PSX_MENU_SESSION_RESTART_GAME = 5,
+  * A setting of a controller device is known only when the title offers the
+  * device. Environment and command-line overrides still win. */
+ #define PSX_MENU_HOST_HAS_PLAYER_SETTINGS 1
++/* PsxMenuHost.redraw is present (appended, TPR local). */
++#define PSX_MENU_HOST_HAS_REDRAW 1
+ #define PSX_MENU_SETTING_REFUSED 0    /* unknown, not valid, or not now (netplay) */
+ #define PSX_MENU_SETTING_LIVE 1       /* saved, in effect from the next frame */
+ #define PSX_MENU_SETTING_AT_RESTART 2 /* saved for the next start */
+@@ -177,6 +179,10 @@ typedef struct PsxMenuHost {
+     int  (*setting_get)(const char *id, char *out, int cap);
+     int  (*setting_set)(const char *id, const char *value);
+     int  (*setting_reset)(const char *id);
++    /* TPR local (PSX_MENU_HOST_HAS_REDRAW): lets the game the menu holds draw a
++     * few frames, without sound and without input, so that a changed setting
++     * shows behind the menu; then it is held again. */
++    void (*redraw)(void);
+ } PsxMenuHost;
+ 
+ typedef struct PsxMenuProvider {
 diff --git a/runtime/include/psx_motion.h b/runtime/include/psx_motion.h
 new file mode 100644
-index 00000000..33d02341
+index 00000000..014feeac
 --- /dev/null
 +++ b/runtime/include/psx_motion.h
-@@ -0,0 +1,177 @@
+@@ -0,0 +1,190 @@
 +#ifndef PSX_MOTION_H
 +#define PSX_MOTION_H
 +
@@ -9568,6 +9810,19 @@ index 00000000..33d02341
 +
 +/* Presents of the shown picture so far (1 at its first). */
 +uint32_t psx_motion_presents(void);
++/* More pictures than one a VBlank (psx_motion_rate.h). The mod says it can (psx_motion_set_rate); whoever shows them says
++ * where between the shown picture (0) and the next (1) the coming one lies, and whether it is one more in the same VBlank.
++ * psx_motion_drew: the last present had a picture of the mod's. psx_motion_not_presented: a VBlank whose picture goes out
++ * with the next row counts as one present all the same. */
++void  psx_motion_set_rate(int many);
++int   psx_motion_rate_wanted(void);            /* as it was set; psx_motion_rate: and it is recording */
++int   psx_motion_rate(void);
++void  psx_motion_set_share(float share, int more);
++float psx_motion_share(void);
++int   psx_motion_same_two(void);               /* not the first of its row: between the same two pictures as the last one, nothing ran since */
++int   psx_motion_in_row(void);
++int   psx_motion_drew(void);
++void  psx_motion_not_presented(void);
 +
 +/* flip: at each display flip, with the picture whose vertices are now all in (fill user[]).
 + * present: before each present of the picture at x, y in VRAM (w x h). Return 1 after drawing another
@@ -9628,12 +9883,157 @@ index 00000000..33d02341
 +#endif
 +
 +#endif /* PSX_MOTION_H */
+diff --git a/runtime/include/psx_motion_rate.h b/runtime/include/psx_motion_rate.h
+new file mode 100644
+index 00000000..76dcc932
+--- /dev/null
++++ b/runtime/include/psx_motion_rate.h
+@@ -0,0 +1,139 @@
++/* psx_motion_rate.h - more pictures between two of the game's than one: when each is shown, and where between the two
++ * it lies. Only arithmetic, in nanoseconds of one clock, so it can be tested without a window or a game.
++ *
++ * The game shows a picture for two VBlanks (its span). Soon after it came on screen the next one is known, long before
++ * its own turn: from then on every picture in between can be made. They are made in one row and wait in the present
++ * thread's queue for their time, so what the screen shows moves on by the same step at every refresh, whatever the
++ * refresh rate is. All of it is shown a little later than the game's own time (delay): as long as it takes until the
++ * first picture of a row can be ready, and no longer. */
++#ifndef PSX_MOTION_RATE_H
++#define PSX_MOTION_RATE_H
++#include <math.h>
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++enum { PSX_MOTION_ROW = 20 };                   /* pictures in a row at most */
++
++typedef struct PsxMotionRate {
++    double period;                              /* between two pictures on the screen */
++    double next;                                /* when the next one is due; 0: a new start */
++    double delay;                               /* everything is shown this much after the game's own time */
++    double cost, first;                         /* what one picture takes to make; the first of a row, which finds what belongs together */
++} PsxMotionRate;
++
++/* How far t is from the wanted place between two refreshes (2/5 after one: clear of both), -refresh/2 .. refresh/2 */
++static inline double psx_motion_rate_off(double t, double refresh_at, double refresh) {
++    double off = fmod(t - refresh_at - 0.4 * refresh, refresh);
++    if (off > 0.5 * refresh) off -= refresh; else if (off < -0.5 * refresh) off += refresh;
++    return off;
++}
++
++/* The row for the picture that came on screen at `shown` and stays for `span`. refresh: between two refreshes of the
++ * screen; refresh_at: when one was, 0 = not known; every: a picture at every that-manieth refresh.
++ * Fills at[] (when) and share[] (0 the shown picture .. 1 the next), returns how many. */
++static inline int psx_motion_rate_row(PsxMotionRate *r, double now, double shown, double span, double refresh, int every,
++                                      double refresh_at, double at[PSX_MOTION_ROW], float share[PSX_MOTION_ROW]) {
++    const double period = refresh * (every > 1 ? every : 1);
++    if (!(span > 0.0) || !(refresh > 0.0)) return 0;
++    if (!(r->cost > 0.0)) r->cost = 1.0e6;
++    if (!(r->first > 0.0)) r->first = 2.0e6;
++    if (r->period != period && fabs(r->period - period) > period * 0.01) r->next = 0.0;     /* another screen or setting */
++    r->period = period;
++    const double need = now + r->first + 0.4e6 - shown;
++    int fresh = !(r->next > 0.0);
++    if (!fresh && (r->next < shown + r->delay - period || r->next > shown + r->delay + span)) fresh = 1;
++    if (fresh) r->delay = need;                                     /* a new start: there at once */
++    else if (need > r->delay) r->delay += need - r->delay < 1.0e6 ? need - r->delay : 1.0e6;
++    else r->delay += (need - r->delay) * 0.005;                     /* down again slowly: nobody sees it */
++    if (r->delay < 0.0) r->delay = 0.0;
++    if (r->delay > 0.4 * span) r->delay = 0.4 * span;
++    const double start = shown + r->delay, end = start + span;
++    double t = fresh ? start : r->next;
++    if (refresh_at > 0.0) {
++        const double off = psx_motion_rate_off(t, refresh_at, refresh);
++        if (fresh) { t -= off; if (t < start) t += refresh; }
++        else if (off > 0.2 * refresh || off < -0.2 * refresh) t -= off;     /* close to a refresh, where a picture is shown twice or never: one uneven step is better */
++        else t -= off / 8.0;
++    }
++    int n = 0;
++    for (; t < end && n < PSX_MOTION_ROW; t += period) {
++        const double s = (t - start) / span;
++        at[n] = t;
++        share[n++] = s <= 0.0 ? 0.0f : s >= 0.999 ? 0.999f : (float)s;
++    }
++    r->next = t;
++    return n;
++}
++
++/* A PC that can't keep up gets fewer pictures for a while. Judged every 64 rows, about two seconds: two bad ones in a row
++ * and only every (1 + slower)th picture is made, for `rest` judgements; then a step up again, and the next one follows. Each
++ * new rest is twice as long as the last, up to 160; only a good while at the full number makes the next one short again. */
++#define PSX_MOTION_REST 5
++#define PSX_MOTION_FINE 8
++typedef struct { int slower, rest, next_rest, fine, warned; } PsxMotionRest;
++
++static inline void psx_motion_rest_over(PsxMotionRest *r) {
++    if (r->rest > 0 && --r->rest == 0 && r->slower > 0 && --r->slower > 0) r->rest = PSX_MOTION_REST;
++}
++
++/* 1: from now on one step fewer */
++static inline int psx_motion_rest_judge(PsxMotionRest *r, uint32_t bad, uint32_t all) {
++    const int full = r->slower == 0 && r->rest == 0;
++    psx_motion_rest_over(r);
++    if (all < 32u || bad * 4u < all) {
++        r->warned = 0;
++        if (full && r->fine < PSX_MOTION_FINE && ++r->fine == PSX_MOTION_FINE) r->next_rest = PSX_MOTION_REST;
++        return 0;
++    }
++    r->fine = 0;
++    if (!r->warned) { r->warned = 1; return 0; }
++    r->warned = 0;
++    ++r->slower;
++    r->rest = r->next_rest > 0 ? r->next_rest : PSX_MOTION_REST;
++    r->next_rest = r->rest < 160 ? r->rest * 2 : 160;
++    return 1;
++}
++
++/* What a picture took to make. For the first of a row the slower ones count more: it is the one that may come late */
++/* ---- a heavy view: as many pictures as there is time for ----
++ * Asked once a row. spare: what was left of the two VBlanks when the row and the game's own work were done, in ns (less than 0: it is
++ * behind the clock by that); missed: the share of the row's pictures that were left out because they could not be there in time; more:
++ * what a row of the next faster rate would take in addition; most: how far down it may go.
++ * A little too much is no reason for half the pictures: the row leaves out one now and then, and the others are at their right places.
++ * Half as many where more than one in seven is missing (on average over about eight rows), or the game itself is well behind for
++ * three rows; more again after half a second in which they would have fitted (a picture takes about a fifth less where more of
++ * them are made: measured). Where that was wrong within two seconds, the next try waits twice as long (8 seconds at most).
++ * True: slower has changed */
++#define PSX_MOTION_LOAD_WAIT 15                 /* rows: half a second */
++typedef struct { int slower, rows, wait, since, over; double spare, missed; } PsxMotionLoad;
++static inline int psx_motion_load(PsxMotionLoad *l, double spare, double missed, double more, int most) {
++    if (l->wait <= 0) { l->wait = PSX_MOTION_LOAD_WAIT; l->spare = 0.0; l->since = 1000; }
++    if (l->since < 1000) ++l->since;
++    l->over = spare < -10.0e6 ? l->over + 1 : 0;
++    if (spare < -6.0e6) spare = -6.0e6;         /* a hiccup alone (a load, another program) is no heavy view */
++    l->spare += (spare - l->spare) * 0.12;
++    l->missed += (missed - l->missed) * 0.12;
++    if ((l->missed > 0.15 || l->over >= 3) && l->slower < most) {
++        l->wait = l->since < 4 * PSX_MOTION_LOAD_WAIT ? (l->wait < 120 ? l->wait * 2 : 240) : PSX_MOTION_LOAD_WAIT;
++        ++l->slower; l->rows = l->over = 0; l->spare = l->missed = 0.0;
++        return 1;
++    }
++    if (l->slower > most) { l->slower = most; return 1; }
++    if (l->slower <= 0) return 0;
++    l->rows = l->spare > more * 0.8 + 1.0e6 ? l->rows + 1 : 0;
++    if (l->rows < l->wait) return 0;
++    --l->slower; l->rows = l->over = 0; l->since = 0; l->spare = l->missed = 0.0;
++    return 1;
++}
++
++static inline void psx_motion_rate_cost(PsxMotionRate *r, double took, int first) {
++    double *c = first ? &r->first : &r->cost;
++    if (took > 0.0) *c += (took - *c) / (first && took > *c ? 2.0 : 16.0);
++}
++
++#ifdef __cplusplus
++}
++#endif
++#endif
 diff --git a/runtime/include/psx_padmap.h b/runtime/include/psx_padmap.h
 new file mode 100644
-index 00000000..8a286c43
+index 00000000..8fc05175
 --- /dev/null
 +++ b/runtime/include/psx_padmap.h
-@@ -0,0 +1,97 @@
+@@ -0,0 +1,104 @@
 +#pragma once
 +
 +/*
@@ -9723,6 +10123,13 @@ index 00000000..8a286c43
 + * wrote is only remembered as seen. SDL's older words become today's ("leftshoulder" -> "LB"). */
 +std::string input_ini_settle(const std::string& text, bool carry);
 +
++/* For a menu in the game. bind: input.ini with the button `slot` ("cross", "ls_up") on `source`, for every controller and
++ * in the section of the one with `guid`; whatever had `source` before gets what `slot` had. The same text when there is no
++ * such slot or no word for the source. standard: every button back on its built-in place, in the same two sections. */
++std::string input_ini_bind(const std::string& text, const std::string& guid, const std::string& slot,
++                           const ControllerSource& source);
++std::string input_ini_standard(const std::string& text, const std::string& guid);
++
 +/* A controller's live state through a map. */
 +bool controller_source_pressed(SDL_GameController* h, const ControllerSource& source, int deadzone);
 +bool controller_source_is_stick_axis(const ControllerSource& source);
@@ -9772,12 +10179,27 @@ index ad0fea2a..1d191600 100644
  
  #ifdef __cplusplus
  }
+diff --git a/runtime/include/savestate.h b/runtime/include/savestate.h
+index 006ca842..16618b4b 100644
+--- a/runtime/include/savestate.h
++++ b/runtime/include/savestate.h
+@@ -25,6 +25,10 @@ extern "C" {
+ #define SAVESTATE_SLOTS 12
+ /* Independent quick-save file; the manual menu still has twelve slots. */
+ #define SAVESTATE_QUICK_SLOT SAVESTATE_SLOTS
++/* Slots of the title's own, for what it keeps by itself (an autosave): no menu of the runtime shows them. */
++#define SAVESTATE_AUTO_SLOT (SAVESTATE_QUICK_SLOT + 1)
++#define SAVESTATE_AUTO_SLOTS 3
++#define SAVESTATE_LAST_SLOT (SAVESTATE_AUTO_SLOT + SAVESTATE_AUTO_SLOTS - 1)
+ #define SAVESTATE_THUMB_W 128
+ #define SAVESTATE_THUMB_H 96
+ 
 diff --git a/runtime/include/savestate_refusal.h b/runtime/include/savestate_refusal.h
 new file mode 100644
-index 00000000..b998fa79
+index 00000000..6f1070d4
 --- /dev/null
 +++ b/runtime/include/savestate_refusal.h
-@@ -0,0 +1,43 @@
+@@ -0,0 +1,44 @@
 +/* savestate_refusal.h -- what to tell the player when a save state can't be loaded.
 + *
 + * boot_state.c lists its reasons for the log ("mods_or_memory=...(want ...)", "codegen_hash=...",
@@ -9808,21 +10230,46 @@ index 00000000..b998fa79
 +        if (strcmp(reason, "missing") == 0) why = "is empty";
 +        else if (strstr(reason, "magic=")) why = "is damaged";   /* no save state at all: whatever else it says means nothing */
 +        else if (strstr(reason, "enhancement_memory_layout"))
-+            why = "was made with other mods on,\nor an older version";
++            why = "was made with\nother mods on, or an older version";
 +        for (i = 0; !why && i < sizeof(version_parts) / sizeof(version_parts[0]); ++i)
 +            if (strstr(reason, version_parts[i])) why = "was made with\nanother version of the game";
-+        if (!why && (strstr(reason, "mods_or_memory=") || strstr(reason, "main_ram="))) why = "was made with other mods on";
++        if (!why && (strstr(reason, "mods_or_memory=") || strstr(reason, "main_ram="))) why = "was made with\nother mods on";
 +        if (!why && strstr(reason, "bios=")) why = "was made with another BIOS";
 +        if (!why && strcmp(reason, "not_configured") != 0) why = "is damaged";
 +    }
-+    if (shown <= 0) snprintf(out, cap, why ? "The quick save %s" : "Quick load failed", why);
++    if (shown < 0) snprintf(out, cap, why ? "The autosave %s" : "The autosave could not be loaded", why);
++    else if (shown == 0) snprintf(out, cap, why ? "The quick save %s" : "Quick load failed", why);
 +    else if (why)   snprintf(out, cap, "Slot %d %s", shown, why);
 +    else            snprintf(out, cap, "Load failed slot %d", shown);
 +}
 +
 +#endif /* PSX_SAVESTATE_REFUSAL_H */
+diff --git a/runtime/include/ws_feedback_rect.h b/runtime/include/ws_feedback_rect.h
+index b0746b34..84d1a878 100644
+--- a/runtime/include/ws_feedback_rect.h
++++ b/runtime/include/ws_feedback_rect.h
+@@ -35,4 +35,19 @@ static inline int ws_feedback_rect_spans(int32_t x, int32_t w, int32_t src_x0,
+     return count;
+ }
+ 
++/* TPR local: from now on such copies of the last picture go on into the bands (ws_same_place.c). */
++#ifdef __cplusplus
++extern "C"
++#endif
++void ws_same_place_copies(int on);
++
++/* TPR local: does a quad at x (VRAM X, in a draw area from left on) read the
++ * same place of the framebuffer at src_base? tpage: the texture page; u: its
++ * first texel. Only such a 15-bit copy may go on into the bands. */
++static inline int ws_feedback_same_place(int32_t x, int32_t left, uint16_t tpage,
++                                         int32_t u, int32_t src_base) {
++    return ((tpage >> 7) & 3) >= 2 && src_base >= 0 &&
++           (int32_t)(tpage & 0xF) * 64 + u - src_base == x - left;
++}
++
+ #endif
 diff --git a/runtime/runtime.cmake b/runtime/runtime.cmake
-index 7833bf78..9b5fb2ad 100644
+index 7833bf78..4728de25 100644
 --- a/runtime/runtime.cmake
 +++ b/runtime/runtime.cmake
 @@ -115,6 +115,11 @@ else()
@@ -9837,15 +10284,16 @@ index 7833bf78..9b5fb2ad 100644
  # A title may opt in only after auditing every trusted media preparer used by
  # its mod commit. Older recomp-ui pins ignore this capability and remain sync.
  option(PSX_LAUNCHER_MOD_COMMIT_WORKER_SAFE
-@@ -565,6 +570,7 @@ set(PSXRECOMP_RUNTIME_SOURCES
+@@ -565,6 +570,8 @@ set(PSXRECOMP_RUNTIME_SOURCES
      ${PSXRECOMP_ROOT}/runtime/src/projection_scale_config.cpp
      ${PSXRECOMP_ROOT}/runtime/src/pgxp.cpp
      ${PSXRECOMP_ROOT}/runtime/src/pgxp_session.cpp
 +    ${PSXRECOMP_ROOT}/runtime/src/psx_motion.c
++    ${PSXRECOMP_ROOT}/runtime/src/ws_same_place.c
      ${PSXRECOMP_ROOT}/runtime/src/nd_intro_ot.c
      ${PSXRECOMP_ROOT}/runtime/src/crc32.c
      ${PSXRECOMP_ROOT}/runtime/src/psx_sha256.c
-@@ -636,6 +642,7 @@ set(PSXRECOMP_RUNTIME_SOURCES
+@@ -636,6 +643,7 @@ set(PSXRECOMP_RUNTIME_SOURCES
      ${PSXRECOMP_ROOT}/runtime/src/mod_texture_banks.c
      ${PSXRECOMP_ROOT}/runtime/src/mod_function_replacements.c
      ${PSXRECOMP_ROOT}/runtime/src/psx_keybinds.c
@@ -9853,7 +10301,7 @@ index 7833bf78..9b5fb2ad 100644
      ${PSXRECOMP_ROOT}/runtime/src/psx_bios_backend.c
      ${PSXRECOMP_ROOT}/runtime/src/psx_netplay.c
      ${PSXRECOMP_ROOT}/runtime/src/psx_net_pad.c
-@@ -668,9 +675,11 @@ endif()
+@@ -668,9 +676,11 @@ endif()
  # deps for games that can never use them. A multiplayer title opts in with
  # -DPSX_NETPLAY=ON (or sets it before including this file).
  option(PSX_NETPLAY "Link recomp-net delay-sync (opt-in; needs recomp-net)" OFF)
@@ -9868,7 +10316,7 @@ index 7833bf78..9b5fb2ad 100644
  set(RECOMP_NET_ROOT "" CACHE PATH "Path to recomp-net; empty = auto-discover")
  if(PSX_NETPLAY AND NOT RECOMP_NET_ROOT)
      foreach(_cand
-@@ -878,9 +887,13 @@ set(PSXRECOMP_BIOS_PROFILE "${PSXRECOMP_ROOT}/bios/${PSXRECOMP_BIOS_STEM}.toml"
+@@ -878,9 +888,13 @@ set(PSXRECOMP_BIOS_PROFILE "${PSXRECOMP_ROOT}/bios/${PSXRECOMP_BIOS_STEM}.toml"
  set(PSXRECOMP_BIOS_GENERATED_DIR "${CMAKE_BINARY_DIR}/generated/bios" CACHE PATH
      "Build-tree directory for generated bundled BIOS sources and emitter stamps")
  include("${PSXRECOMP_ROOT}/cmake/GenerateOpenBios.cmake")
@@ -9885,7 +10333,7 @@ index 7833bf78..9b5fb2ad 100644
  
  # The setup host must test the same requested backends as the linker, including
  # a relocated framework checkout. Keep the path relative for portable kits.
-@@ -1930,6 +1943,9 @@ function(psxrecomp_add_runtime_target target)
+@@ -1930,6 +1944,9 @@ function(psxrecomp_add_runtime_target target)
      psxrecomp_diagnostics_policy("${PSX_BUILD_MODE}" "${PSXRT_TCP_DEBUG_RELEASE}"
          "${PSXRT_DIAG_RINGS_RELEASE}" "${PSX_DEBUG_TOOLS}"
          _psxrt_tcp_debug _psxrt_diagnostic_rings)
@@ -9895,7 +10343,7 @@ index 7833bf78..9b5fb2ad 100644
      # Read back by the release packager against the recipe's ring declaration.
      if(_psxrt_diagnostic_rings)
          set(PSX_DIAGNOSTIC_RINGS ON CACHE INTERNAL "Runtime compiled with diagnostic rings")
-@@ -1990,7 +2006,9 @@ function(psxrecomp_add_runtime_target target)
+@@ -1990,7 +2007,9 @@ function(psxrecomp_add_runtime_target target)
          psxrecomp_execution_profile(${target} CONTRACT_FILES ${_execution_contract})
      endif()
      psxrecomp_configure_board(${target} "${PSXRT_BOARD}")
@@ -9906,7 +10354,7 @@ index 7833bf78..9b5fb2ad 100644
      psxrecomp_native_idle_wait(${target} ${PSXRT_NATIVE_IDLE_WAIT_SITES})
      psxrecomp_present_images(${target})
      psxrecomp_host_pacing(${target})
-@@ -2636,8 +2654,9 @@ function(psxrecomp_add_runtime_target target)
+@@ -2636,8 +2655,9 @@ function(psxrecomp_add_runtime_target target)
      if(PSXRECOMP_HAS_LOBBY_CLIENT)
          target_compile_definitions(${target} PRIVATE PSX_HAS_LOBBY_CLIENT=1)
      endif()
@@ -9918,7 +10366,7 @@ index 7833bf78..9b5fb2ad 100644
  
      # First-divergence co-sim oracle (COSIM_ORACLE.md): the clean, deterministic build.
      # PSX_COSIM activates the cosim engine/hooks; PSX_NO_DEBUG_TOOLS strips ALL the laggy
-@@ -3134,10 +3153,10 @@ function(psxrecomp_add_game_runtime target)
+@@ -3134,10 +3154,10 @@ function(psxrecomp_add_game_runtime target)
              "Set it to the psxrecomp submodule path before including runtime.cmake.")
      endif()
  
@@ -9933,7 +10381,7 @@ index 7833bf78..9b5fb2ad 100644
  
      # Legacy BPE option name (CI / docs may still pass -DBPE_FORCE_SETUP_HOST=ON).
      if(BPE_FORCE_SETUP_HOST)
-@@ -3247,9 +3266,12 @@ function(psxrecomp_add_game_runtime target)
+@@ -3247,9 +3267,12 @@ function(psxrecomp_add_game_runtime target)
              "Compile-time default lobby URL (ws://host:port)" FORCE)
      endif()
  
@@ -9949,7 +10397,7 @@ index 7833bf78..9b5fb2ad 100644
  
      # Setup-host CI (-DPSXRECOMP_FORCE_SETUP_HOST=ON) without the wizard ships a
      # zip that never opens first-run / Generate & rebuild (BPE regression).
-@@ -3279,16 +3301,26 @@ function(psxrecomp_add_game_runtime target)
+@@ -3279,16 +3302,26 @@ function(psxrecomp_add_game_runtime target)
      endif()
  
      if(NOT _psxg_has_game_c)
@@ -9978,7 +10426,7 @@ index 7833bf78..9b5fb2ad 100644
      # The title's own sources, in every mode.
      list(APPEND _psxg_extras ${PSXG_EXTRAS_SOURCES})
  
-@@ -3373,6 +3405,9 @@ function(psxrecomp_add_game_runtime target)
+@@ -3373,6 +3406,9 @@ function(psxrecomp_add_game_runtime target)
          # C is linked"): this only fires when a codegen_setup.c-style host was
          # actually provided, since that file needs recomp-ui/launcher headers
          # that a --no-recomp-ui build does not have.
@@ -11836,7 +12284,7 @@ index e038c626..67e87fc4 100644
 +    gp0_ot_rank = s_motion_held.rank;
 +}
 diff --git a/runtime/src/gpu_gl_renderer.c b/runtime/src/gpu_gl_renderer.c
-index d62ec1b3..cc179602 100644
+index d62ec1b3..0e406e99 100644
 --- a/runtime/src/gpu_gl_renderer.c
 +++ b/runtime/src/gpu_gl_renderer.c
 @@ -710,6 +710,7 @@ static void hiw_mirror_copy(int sx, int sy, int dx, int dy, int w, int h);
@@ -11978,7 +12426,7 @@ index d62ec1b3..cc179602 100644
          } else ok = 0;
      }
      if (ok) ok = init_gpu_raster();
-@@ -7098,6 +7147,7 @@ int gl_renderer_get_swap_interval(void) {
+@@ -7098,10 +7147,12 @@ int gl_renderer_get_swap_interval(void) {
  }
  
  static void pass_resources_release(void);
@@ -11986,7 +12434,12 @@ index d62ec1b3..cc179602 100644
  
  static void present_image_ring_gl_forget(void);
  static void fmv_hd_release(void);
-@@ -7112,6 +7162,7 @@ void gl_renderer_shutdown(void) {
+ void gl_renderer_shutdown(void) {
++    (void)gl_renderer_present_alone(0, 0, 0);   /* TPR local */
+     gl_renderer_render_thread_stop();   /* drains; the context comes back to this thread */
+     presentation_gpu_shutdown();
+     fmv_hd_release();
+@@ -7112,6 +7163,7 @@ void gl_renderer_shutdown(void) {
      s_native_surface_enabled=s_native_surface_pending=0;
      gl_renderer_clear_hd_texture_cache();
      pass_resources_release();
@@ -11994,7 +12447,7 @@ index d62ec1b3..cc179602 100644
      if (s_ctx) {
          for (unsigned i = 1; i < 65536u; ++i)
              if (s_bank_tex[i]) glDeleteTextures(1, &s_bank_tex[i]);
-@@ -7511,6 +7562,8 @@ int gl_renderer_fbo_peek(int x, int y, int w, int h, uint16_t *out) {
+@@ -7511,6 +7563,8 @@ int gl_renderer_fbo_peek(int x, int y, int w, int h, uint16_t *out) {
      if (!s_raster_ok || !s_ctx) return 0;
      if (x < 0 || y < 0 || w < 1 || h < 1 ||
          x + w > VRAM_W || y + h > VRAM_H) return 0;
@@ -12003,7 +12456,122 @@ index d62ec1b3..cc179602 100644
      flush_cpu_upload();
      rect_add(&s_pack_dirty, x, y, x + w - 1, y + h - 1);
      pack_flush();
-@@ -7992,10 +8045,12 @@ static int glb_render_wide_display(uint32_t *out, int pitch, int base_x,
+@@ -7855,11 +7909,14 @@ static const char *FB_FS =
+     "uniform vec3 u_mod;        /* 8-bit modulation colour */\n"
+     "uniform int u_raw;\n"
+     "uniform int u_accurate;    /* the surfaces' colour basis, as TEX_FS */\n"
++    "uniform int u_src_scale;   /* over 0: the source's own scale, read one texel a native px, as PACK_FS */\n"
++    "uniform int u_bit15;       /* 0: all count as set; 1: only texels without bit 15; 2: only those with it */\n"
+     "void main(){\n"
+     "  vec2 n = gl_FragCoord.xy / u_dst_scale + u_src_delta;\n"
+     "  float ss = float(textureSize(u_src, 0).y) / " PSX_GPU_VRAM_HEIGHT_GLSL ".0;\n"
+-    "  vec4 c = texelFetch(u_src, ivec2(n * ss), 0);\n"
++    "  vec4 c = texelFetch(u_src, u_src_scale > 0 ? ivec2(floor(n)) * u_src_scale : ivec2(n * ss), 0);\n"
+     "  if (c.a < 0.5 && c.rgb == vec3(0.0)) discard;   /* texel 0x0000 */\n"
++    "  if (u_bit15 != 0 && (c.a >= 0.5) != (u_bit15 == 2)) discard;\n"
+     "  /* The centre samples packed 5-bit VRAM (PACK_FS); truncating the same\n"
+     "   * way keeps the bands from drifting brighter across feedback frames. */\n"
+     "  vec3 k = floor(floor(c.rgb * 255.0 + 0.5) / 8.0);\n"
+@@ -7869,7 +7926,7 @@ static const char *FB_FS =
+     "}\n";
+ static GLuint s_fb_prog = 0;
+ static GLint  s_fb_uRect, s_fb_uSize, s_fb_uSrc, s_fb_uDstScale, s_fb_uSrcDelta,
+-              s_fb_uMod, s_fb_uRaw, s_fb_uAccurate;
++              s_fb_uMod, s_fb_uRaw, s_fb_uAccurate, s_fb_uSrcScale, s_fb_uBit15;
+ 
+ static int fb_prog_ready(void) {
+     if (s_fb_prog) return 1;
+@@ -7883,12 +7940,14 @@ static int fb_prog_ready(void) {
+     s_fb_uMod       = p_glGetUniformLocation(s_fb_prog, "u_mod");
+     s_fb_uRaw       = p_glGetUniformLocation(s_fb_prog, "u_raw");
+     s_fb_uAccurate  = p_glGetUniformLocation(s_fb_prog, "u_accurate");
++    s_fb_uSrcScale  = p_glGetUniformLocation(s_fb_prog, "u_src_scale");
++    s_fb_uBit15     = p_glGetUniformLocation(s_fb_prog, "u_bit15");
+     return 1;
+ }
+ 
+ /* Program, source texture and uniforms for one band copy (wide-local px). */
+ static void fb_bind(GLuint src_tex, int dl, int dy, int w, int h, int sl, int sy,
+-                    int r, int g, int b, int raw) {
++                    int r, int g, int b, int raw, int src_scale) {
+     p_glUseProgram(s_fb_prog);
+     p_glBindVertexArray(s_empty_vao);
+     p_glActiveTexture(PSXGL_TEXTURE0);
+@@ -7901,6 +7960,8 @@ static void fb_bind(GLuint src_tex, int dl, int dy, int w, int h, int sl, int sy
+     p_glUniform3f(s_fb_uMod, (float)r, (float)g, (float)b);
+     p_glUniform1i(s_fb_uRaw, raw);
+     p_glUniform1i(s_fb_uAccurate, s_accurate_blend);
++    p_glUniform1i(s_fb_uSrcScale, src_scale);
++    p_glUniform1i(s_fb_uBit15, 0);
+ }
+ 
+ /* An existing wide surface for base_x; never allocates (nothing to copy yet). */
+@@ -7910,6 +7971,15 @@ static int wide_index_existing(int base_x) {
+     return -1;
+ }
+ 
++/* TPR local: defined with the render passes and the motion save below */
++static int  pass_make_color_fbo(GLuint *tex, GLuint *rb, GLuint *fbo, int *cur_w, int *cur_h, int w, int h,
++                                GLenum internal, GLenum fmt, GLenum type);
++static void pass_blit(GLuint src, GLuint dst, int sx, int sy, int dx, int dy, int w, int h, GLbitfield mask);
++static GLuint s_motion_wide_tex;
++static int s_motion_x, s_motion_y, s_motion_h, s_motion_wide_scale;
++static GLuint s_fb_copy_tex, s_fb_copy_fbo;
++static int s_fb_copy_w, s_fb_copy_h;
++
+ static void glb_wide_feedback_rect(int src_base, int src_x, int src_y, int dst_x, int dst_y,
+                                    int w, int h, int r, int g, int b, int raw, int semi) {
+     if (!s_raster_ok || !g_wide_cur || w <= 0 || h <= 0 || g_wide_w <= 0) return;
+@@ -7917,14 +7987,45 @@ static void glb_wide_feedback_rect(int src_base, int src_x, int src_y, int dst_x
+     flush_tex_batch();
+     hiw_flush_queue();   /* queued mirrors land in both surfaces first */
+     const int si = wide_index_existing(src_base);
+-    if (si < 0 || s_wide_fbo[si] == g_wide_cur || !fb_prog_ready()) return;
++    if (si < 0 || !fb_prog_ready()) return;
+     const int dl = dst_x + wide_dx();
+-    const int sl = src_x - src_base + g_wide_off + view_shift;
++    int sl = src_x - src_base + g_wide_off + view_shift, sy = src_y, src_scale = 0;
++    GLuint src_tex = s_wide_tex[si];
++    /* TPR local: a picture drawn in between two others lies where the older one
++     * was, and reads that one: from the copy put aside before it began. */
++    if (s_motion_textures && s_motion_wide_scale && src_base == s_motion_x &&
++        src_y >= s_motion_y && src_y + h <= s_motion_y + s_motion_h) {
++        src_tex = s_motion_wide_tex;
++        sy = src_y - s_motion_y;
++        src_scale = s_motion_wide_scale;
++    } else if (s_wide_fbo[si] == g_wide_cur) {
++        /* TPR local: both pictures lie in one surface, one below the other. A
++         * texture cannot be read while it is drawn on, so by way of a copy. */
++        const int S = s_out_scale;
++        if (src_y < dst_y + h && dst_y < src_y + h) return;
++        if (sl < 0 || src_y < 0 || sl + w > g_wide_w || src_y + h > VRAM_H ||
++            !pass_make_color_fbo(&s_fb_copy_tex, NULL, &s_fb_copy_fbo, &s_fb_copy_w, &s_fb_copy_h, w * S, h * S,
++                                 GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE))
++            return;
++        pass_blit(g_wide_cur, s_fb_copy_fbo, sl * S, src_y * S, 0, 0, w * S, h * S, GL_COLOR_BUFFER_BIT);
++        src_tex = s_fb_copy_tex;
++        sl = sy = 0;
++        src_scale = S;
++    }
+     p_glBindFramebuffer(PSXGL_FRAMEBUFFER, g_wide_cur);
+     glViewport(0, 0, g_wide_w * s_out_scale, VRAM_H * s_out_scale);
+     wide_band_scissor_x(view_pad_left, g_wide_w - view_pad_left - view_pad_right);
+     glDisable(GL_STENCIL_TEST);
+-    fb_bind(s_wide_tex[si], dl, dst_y, w, h, sl, src_y, r, g, b, raw);
++    fb_bind(src_tex, dl, dst_y, w, h, sl, sy, r, g, b, raw, src_scale);
++    if (src_scale > 0 && semi >= 0) {
++        /* TPR local: here every draw into the bands was one of the title's own,
++         * so their bit 15 is the centre's: a texel without it covers what is
++         * there instead of blending with it (a white flash fading out). */
++        p_glUniform1i(s_fb_uBit15, 1);
++        glDisable(GL_BLEND);
++        glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
++        p_glUniform1i(s_fb_uBit15, 2);
++    }
+     if (semi >= 0) apply_psx_blend(semi);
+     else glDisable(GL_BLEND);
+     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+@@ -7992,10 +8093,12 @@ static int glb_render_wide_display(uint32_t *out, int pitch, int base_x,
       * alpha = 0xFF (match SW). [An earlier reversal here made the frame
       * upside-down.] */
      int count = 0;
@@ -12017,7 +12585,7 @@ index d62ec1b3..cc179602 100644
      }
      free(tmp);
      return count;
-@@ -8820,6 +8875,137 @@ static void transaction_restore_ex(int keep_color) {
+@@ -8820,6 +8923,137 @@ static void transaction_restore_ex(int keep_color) {
  
  static void transaction_restore(void) { transaction_restore_ex(0); }
  
@@ -12155,7 +12723,7 @@ index d62ec1b3..cc179602 100644
  uint32_t gl_renderer_local_view_unavailable(void) {
      pass_refusal_init();
      if (!s_ctx || !s_raster_ok || !s_hr_fbo || gpu_display_is_depth24())
-@@ -9542,6 +9728,13 @@ static void gl_draw_osd_image(const uint32_t *px, int ow, int oh,
+@@ -9542,6 +9776,13 @@ static void gl_draw_osd_image(const uint32_t *px, int ow, int oh,
      if (p_glBlendEquationSeparate)
          p_glBlendEquationSeparate(PSXGL_FUNC_ADD, PSXGL_FUNC_ADD);
      /* GL viewport origin is bottom-left. */
@@ -12169,7 +12737,134 @@ index d62ec1b3..cc179602 100644
      glViewport(vx, wh - vy - dh, dw, dh);
      p_glUseProgram(s_present_prog);
      p_glUniform1i(s_present_uTex, 0);
-@@ -10280,9 +10473,23 @@ static void gl_swap_with_osd(void) {
+@@ -9911,6 +10152,45 @@ void gl_renderer_set_present_thread(int on, int slots) {
+ }
+ int gl_renderer_present_thread_active(void) { return s_pt_on; }
+ 
++/* TPR local: the present thread without the render thread (gpu_gl_renderer.h) */
++static int      s_pt_alone, s_pt_alone_interval;
++static uint64_t s_swap_at, s_swap_expire;          /* the coming swap's */
++static double   s_swap_what;
++static uint64_t s_pts_row_at[PT_MAX_SLOTS], s_pts_row_late[PT_MAX_SLOTS];
++static double   s_pts_row_what[PT_MAX_SLOTS];
++static _Atomic uint32_t s_row_shown, s_row_late;
++static _Atomic uint64_t s_row_refresh;
++uint64_t gl_renderer_row_refresh(void) { return s_pt_alone_interval ? atomic_load(&s_row_refresh) : 0; }
++void gl_renderer_next_swap_at(uint64_t at_ns, uint64_t expire_ns, double what) { s_swap_at = at_ns; s_swap_expire = expire_ns; s_swap_what = what; }
++void gl_renderer_row_shown(uint32_t *shown, uint32_t *late) { *shown = atomic_exchange(&s_row_shown, 0u); *late = atomic_exchange(&s_row_late, 0u); }
++void *gl_renderer_window_handle(void) {
++#ifdef _WIN32
++    return s_win ? SDL_GetPointerProperty(SDL_GetWindowProperties(s_win), SDL_PROP_WINDOW_WIN32_HWND_POINTER, NULL) : NULL;
++#else
++    return NULL;
++#endif
++}
++static void (*s_row_clock)(uint64_t *refresh_at, uint64_t *period);
++void gl_renderer_row_log_clock(void (*clock)(uint64_t *refresh_at, uint64_t *period)) { s_row_clock = clock; }
++/* Present thread, right before and after its swap */
++static void row_swapped(int slot, uint64_t before) {
++    const uint64_t at = s_pts_row_at[slot], after = rt_now_ns();
++    s_pts_row_at[slot] = 0;
++    if (after - before > 300000u) atomic_store(&s_row_refresh, after);
++    if (at) {
++        atomic_fetch_add(&s_row_shown, 1u);
++        if (before > at + s_pts_row_late[slot]) atomic_fetch_add(&s_row_late, 1u);
++    }
++    static FILE *log;
++    static int tried;
++    if (!tried) { const char *e = getenv("PSX_ROW_LOG"); tried = 1; if (e && *e) log = fopen(e, "w"); }
++    if (!log) return;
++    uint64_t vb = 0, period = 0;
++    if (s_row_clock) s_row_clock(&vb, &period);
++    fprintf(log, "%llu %llu %llu %.0f %llu %llu\n", (unsigned long long)at, (unsigned long long)before, (unsigned long long)after,
++            at ? s_pts_row_what[slot] : 0.0, (unsigned long long)vb, (unsigned long long)period);
++}
++
+ /* Composing context: the current slot, (re)allocated at the window's size. */
+ static GLuint pt_target_fbo(void) {
+     const int i = pt_current();
+@@ -9930,12 +10210,16 @@ static GLuint pt_target_fbo(void) {
+         s_pts_fbo[i] = s_pts_rb[i] = s_pts_tex[i] = 0;
+     }
+     s_pts_tex[i] = make_tex(s_pt_format, ww, wh, GL_RGBA, GL_UNSIGNED_BYTE);
++    if (!s_pt_alone)              /* TPR local: nothing drawn on the way to the window looks at depth; many slots, less memory */
+     p_glGenRenderbuffers(1, &s_pts_rb[i]);
++    if (s_pts_rb[i]) {
+     p_glBindRenderbuffer(PSXGL_RENDERBUFFER, s_pts_rb[i]);
+     p_glRenderbufferStorage(PSXGL_RENDERBUFFER, PSXGL_DEPTH24_STENCIL8, ww, wh);
++    }
+     p_glGenFramebuffers(1, &s_pts_fbo[i]);
+     p_glBindFramebuffer_raw(PSXGL_FRAMEBUFFER, s_pts_fbo[i]);
+     p_glFramebufferTexture2D(PSXGL_FRAMEBUFFER, PSXGL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, s_pts_tex[i], 0);
++    if (s_pts_rb[i])
+     p_glFramebufferRenderbuffer(PSXGL_FRAMEBUFFER, PSXGL_DEPTH_STENCIL_ATTACHMENT,
+                                 PSXGL_RENDERBUFFER, s_pts_rb[i]);
+     if (p_glCheckFramebufferStatus(PSXGL_FRAMEBUFFER) != PSXGL_FRAMEBUFFER_COMPLETE)
+@@ -10025,7 +10309,8 @@ static void *pt_cb_present(void *user, int slot, void *ready) {
+         s_ptp_interval_gen = s_pt_interval_gen;
+         /* A context rebind re-applies the interval; keep a tripped
+          * self-heal's vsync off. */
+-        const int interval = psx_present_vsync_disabled() ? 0 : s_swap_interval;
++        int interval = psx_present_vsync_disabled() ? 0 : s_swap_interval;
++        if (s_pt_alone && !psx_present_vsync_disabled()) interval = s_pt_alone_interval;
+         if (SDL_GL_SetSwapInterval(interval) != 0 && interval < 0)
+             SDL_GL_SetSwapInterval(1);
+     }
+@@ -10078,7 +10363,9 @@ static void *pt_cb_present(void *user, int slot, void *ready) {
+         }
+     }
+     void *done = p_glFenceSync(PT_SYNC_GPU_COMMANDS_COMPLETE, 0);
++    const uint64_t row_before = s_pt_alone ? rt_now_ns() : 0;
+     gl_window_swap();
++    if (s_pt_alone) row_swapped(slot, row_before);
+     vblank_note_present(plat_sample != 0);
+     return done;
+ }
+@@ -10154,6 +10441,26 @@ static void pt_end(void) {
+     p_glBindFramebuffer(PSXGL_FRAMEBUFFER, 0);
+ }
+ 
++int gl_renderer_present_alone(int on, int slots, int interval) {
++    if (s_rth_on || !s_win || !s_ctx) return 0;
++    if (on) {
++        if (s_pt_alone_interval != interval) { s_pt_alone_interval = interval; s_pt_interval_gen++; }
++        if (s_pt_on) return 1;
++        s_pt_alone = 1;
++        gl_renderer_set_present_thread(1, slots);
++        pt_keep_order(1);
++        if (pt_begin()) return 1;
++    }
++    if (s_pt_alone) {
++        if (s_pt_on) pt_end();
++        pt_keep_order(0);
++        s_pt_want = s_pt_alone = 0;
++        s_swap_at = 0;
++        (void)SDL_GL_SetSwapInterval(psx_present_vsync_disabled() ? 0 : s_swap_interval);
++    }
++    return 0;
++}
++
+ /* The swap: direct, or queued to the present thread (at_ns != 0: an
+  * optional image the present thread shows at that time, see pt_submit_at). */
+ static void gl_present_swap_at(uint64_t at_ns, uint64_t expire_ns) {
+@@ -10203,6 +10510,16 @@ static uint64_t native_present_at(uint64_t deadline, uint64_t now) {
+ 
+ static void gl_present_swap(void) {
+     uint64_t at = 0;
++    if (s_pt_alone && s_pt_on) {                    /* TPR local: at its own time, or at once */
++        const int slot = pt_current();
++        const uint64_t expire = s_swap_at ? s_swap_expire : 0;
++        at = s_swap_at;
++        s_swap_at = 0;
++        if (slot >= 0) { s_pts_row_at[slot] = at; s_pts_row_late[slot] = expire > at ? (expire - at) / 2 : 0; s_pts_row_what[slot] = s_swap_what; }
++        gl_present_swap_at(at, expire);
++        return;
++    }
++    s_swap_at = 0;
+     if (s_pt_on && s_present_deadline_replay) {
+         const uint64_t now = rt_now_ns();
+         at = native_present_at(s_present_deadline_replay, now);
+@@ -10280,9 +10597,23 @@ static void gl_swap_with_osd(void) {
                  gl_draw_osd_image(px, ow, oh, rect[2], rect[3], rect[0], rect[1], ww, wh);
              }
  #endif
@@ -12194,8 +12889,44 @@ index d62ec1b3..cc179602 100644
              if (!cap_on && ov_image(1, &px, &ow, &oh) && px) {
                  const int dw = ow * ui, dh = oh * ui;
                  int vx = (ww > dw + margin) ? (ww - dw - margin) : margin;
+diff --git a/runtime/src/gpu_render.c b/runtime/src/gpu_render.c
+index f38f184d..a9b159e1 100644
+--- a/runtime/src/gpu_render.c
++++ b/runtime/src/gpu_render.c
+@@ -171,10 +171,17 @@ void gr_set_scale(int scale)                         { g_b->set_scale(scale); }
+ int  gr_scale(void)                                  { return g_b->scale(); }
+ void gr_set_texture_filter(int bilinear)             { g_b->set_texture_filter(bilinear); }
+ int  gr_texture_filter(void)                         { return g_b->texture_filter(); }
+-void gr_set_semi_transparency(int e, int m)          { g_b->set_semi_transparency(e, m); g_hd_semi=e; }
++/* TPR local: whoever wants to see every 1:1 textured rect, after it was drawn, with the colour and blending it had */
++static void (*g_rect_hook)(const GrTexturedRect *);
++static GrTexturedRect g_rect_state = { .semi = -1 };
++void gr_set_textured_rect_hook(void (*hook)(const GrTexturedRect *)) { g_rect_hook = hook; }
++void gr_set_semi_transparency(int e, int m)          { g_b->set_semi_transparency(e, m); g_hd_semi=e; g_rect_state.semi = e ? m : -1; }
+ void gr_set_mask_bits(int s, int c)                  { g_b->set_mask_bits(s, c); }
+ void gr_set_texture_window(uint32_t raw)             { g_b->set_texture_window(raw); g_hd_texture_window=raw; }
+-void gr_set_color_modulation(int r, int g, int b, int raw) { g_b->set_color_modulation(r, g, b, raw); }
++void gr_set_color_modulation(int r, int g, int b, int raw) {
++    g_b->set_color_modulation(r, g, b, raw);
++    g_rect_state.r = r; g_rect_state.g = g; g_rect_state.b = b; g_rect_state.raw = raw;
++}
+ void gr_set_precise_triangle(int enabled, int32_t x0, int32_t y0, int32_t x1, int32_t y1,
+                              int32_t x2, int32_t y2) {
+     if (g_b->set_precise_triangle)
+@@ -245,6 +252,11 @@ void gr_draw_textured_rect(int x, int y, int w, int h, int u, int v,
+     hd_observe_rect(u,v,u+w,v+h,clut_x,clut_y,texpage);
+     g_b->draw_textured_rect(x, y, w, h, u, v, clut_x, clut_y, texpage);
+     if (w > 0 && h > 0) hd_invalidate_draw(x,y,x+w-1,y+h-1);
++    if (g_rect_hook) {
++        GrTexturedRect q = g_rect_state;
++        q.x = x; q.y = y; q.w = w; q.h = h; q.u = u; q.v = v; q.texpage = texpage;
++        g_rect_hook(&q);
++    }
+ }
+ void gr_draw_textured_rect_scaled(int x, int y, int w, int h, int u0, int v0, int u1, int v1,
+                                   uint16_t clut_x, uint16_t clut_y, uint16_t texpage) {
 diff --git a/runtime/src/gpu_sw_renderer.c b/runtime/src/gpu_sw_renderer.c
-index 1ef624b3..631bfa9e 100644
+index 1ef624b3..a701fa98 100644
 --- a/runtime/src/gpu_sw_renderer.c
 +++ b/runtime/src/gpu_sw_renderer.c
 @@ -49,6 +49,7 @@ extern int gpu_ws_local_split_source_width(void);
@@ -12263,7 +12994,61 @@ index 1ef624b3..631bfa9e 100644
  }
  
  /* ------------------------------------------------------------------ */
-@@ -1940,6 +1949,40 @@ void sw_wide_feedback_rect(int src_base, int src_x, int src_y, int dst_x, int ds
+@@ -1911,28 +1920,48 @@ static uint16_t *wide_surf_existing(int base_x) {
+ /* Band texels count as bit 15 set: the band columns' own bit 15 is not
+  * authoritative (margin fills write 0), and a framebuffer trail keeps the
+  * centre at bit 15 once it blends, so the bands blend exactly like it. */
++static int g_motion_x, g_motion_y, g_motion_w, g_motion_h, g_motion_s;      /* TPR local: the motion save's, below */
++static uint16_t *g_motion_wide, *g_motion_wide_of;
++
+ void sw_wide_feedback_rect(int src_base, int src_x, int src_y, int dst_x, int dst_y,
+                            int w, int h, int r, int g, int b, int raw, int semi) {
+     const uint16_t *src = wide_surf_existing(src_base);
+-    if (!src || !g_wide_cur || src == g_wide_cur || w <= 0 || h <= 0) return;
++    if (!src || !g_wide_cur || w <= 0 || h <= 0) return;
+     RTarget t = rt_wide();
+     const int s = t.s;
++    int one = 1, rows = t.h;        /* source px a step: a native px at a time where the centre reads VRAM so */
++    int own_bit15 = 0;              /* TPR local: a title's own trail within one surface: bit 15 is the centre's there */
++    /* TPR local, as the OpenGL renderer: a picture in between reads the older
++     * one from the copy put aside; else two pictures in one surface are fine
++     * as long as they lie one below the other. */
++    if (g_texels != g_vram && src == g_motion_wide_of && g_motion_wide && src_y >= g_motion_y &&
++        src_y + h <= g_motion_y + g_motion_h && g_motion_s == s) {
++        src = g_motion_wide;
++        src_y -= g_motion_y;
++        rows = g_motion_h * s;
++        one = s;
++        own_bit15 = 1;
++    } else if (src == g_wide_cur) {
++        if (src_y < dst_y + h && dst_y < src_y + h) return;
++        one = s;
++        own_bit15 = 1;
++    }
+     const int sx0 = (src_x - src_base + g_wide_off + view_shift) * s;
+     const int dx0 = (dst_x + wide_dx()) * s;
+     const int saved_enabled = g_semi_trans_enabled, saved_mode = g_semi_trans_mode;
+     g_semi_trans_enabled = semi >= 0;
+     g_semi_trans_mode = semi >= 0 ? semi : saved_mode;
+     for (int row = 0; row < h * s; row++) {
+-        const int sy = src_y * s + row;
+-        if (sy < 0 || sy >= t.h) continue;
++        const int sy = src_y * s + row / one * one;
++        if (sy < 0 || sy >= rows) continue;
+         for (int col = 0; col < w * s; col++) {
+-            const int sx = sx0 + col;
++            const int sx = sx0 + col / one * one;
+             if (sx < 0 || sx >= t.w) continue;
+             const uint16_t texel = src[(size_t)sy * t.w + sx];
+             if (texel == 0x0000) continue;
+             /* Bit 15 is forced: see sw_wide_feedback_rect's comment. put_textured
+              * takes the factor sw_set_color_modulation stores. */
+-            put_textured(&t, dx0 + col, dst_y * s + row, (uint16_t)(texel | 0x8000),
++            put_textured(&t, dx0 + col, dst_y * s + row, own_bit15 ? texel : (uint16_t)(texel | 0x8000),
+                          r, g, b, raw);
+         }
+     }
+@@ -1940,6 +1969,40 @@ void sw_wide_feedback_rect(int src_base, int src_x, int src_y, int dst_x, int ds
      g_semi_trans_mode = saved_mode;
  }
  
@@ -12304,7 +13089,7 @@ index 1ef624b3..631bfa9e 100644
  /* Present source: convert the wide surface for the displayed buffer (base_x) to
   * ARGB. Output is (g_wide_w*scale) wide × (disp_h*scale) tall. Returns 0 if no
   * surface exists for base_x (caller falls back to the canonical present). */
-@@ -1949,6 +1992,7 @@ int sw_render_wide_display(uint32_t *out_pixels, int out_pitch, int base_x,
+@@ -1949,6 +2012,7 @@ int sw_render_wide_display(uint32_t *out_pixels, int out_pitch, int base_x,
      for (int i = 0; i < WIDE_MAX_SURF; i++)
          if (g_wide_surf[i] && g_wide_base[i] == base_x) { surf = g_wide_surf[i]; break; }
      if (!surf || g_wide_w <= 0) return 0;
@@ -12312,7 +13097,7 @@ index 1ef624b3..631bfa9e 100644
      int s = g_scale;
      int W = g_wide_w * s;
      int H = VRAM_HEIGHT * s;
-@@ -1980,6 +2024,7 @@ int sw_wide_dump_full(uint32_t *out, int cap_pixels, int *ow, int *oh, int base_
+@@ -1980,6 +2044,7 @@ int sw_wide_dump_full(uint32_t *out, int cap_pixels, int *ow, int *oh, int base_
      int s = g_scale;
      int W = g_wide_w * s, H = VRAM_HEIGHT * s;
      if ((long long)W * H > cap_pixels) return 0;
@@ -12320,7 +13105,7 @@ index 1ef624b3..631bfa9e 100644
      for (int i = 0; i < W * H; i++) out[i] = rgb555_to_argb(surf[i]);
      if (ow) *ow = W;
      if (oh) *oh = H;
-@@ -2075,3 +2120,69 @@ int sw_state_load(const void *in, size_t size) {
+@@ -2075,3 +2140,69 @@ int sw_state_load(const void *in, size_t size) {
      if (g_hr) memcpy(g_hr, p, (size_t)g_hr_w * g_hr_h * sizeof(uint16_t));
      return 1;
  }
@@ -13199,6 +13984,82 @@ index 5821e53b..203aa989 100644
      s_sdl_ren = renderer;
  #if HOST_OSD_VISUAL
      {
+diff --git a/runtime/src/host_vblank.c b/runtime/src/host_vblank.c
+index ee6a2d48..ac023738 100644
+--- a/runtime/src/host_vblank.c
++++ b/runtime/src/host_vblank.c
+@@ -1,4 +1,5 @@
+ /* host_vblank.c - see host_vblank.h. */
++#include <math.h>
+ #include "host_vblank.h"
+ 
+ #ifdef _WIN32
+@@ -33,7 +34,65 @@ int psx_host_vblank(uint64_t *last_vblank_ns, uint64_t *period_ns) {
+     if (period_ns) *period_ns = (uint64_t)((double)qpc_period * 1e9 / (double)f.QuadPart);
+     return 1;
+ }
++
++/* gdi32 exports these; their header is the driver kit's (d3dkmthk.h) */
++typedef struct { HDC dc; UINT adapter; LUID luid; UINT source; } KmtOpen;
++typedef struct { UINT adapter, source; BOOLEAN blank; UINT line; } KmtLine;
++typedef LONG (WINAPI *KmtFn)(void *);
++
++int psx_host_scan(void *window, double period_ns, uint64_t *first_line_ns) {
++    static _Thread_local struct { HMONITOR monitor; KmtFn open, line, close; KmtLine at; UINT lines; int usable, trust; double last; } s;
++    if (!window || !(period_ns > 0.0)) return 0;
++    const HMONITOR monitor = MonitorFromWindow((HWND)window, MONITOR_DEFAULTTONEAREST);
++    if (monitor != s.monitor) {
++        const HMODULE gdi = GetModuleHandleW(L"gdi32.dll");
++        if (gdi && !s.open) {
++            s.open = (KmtFn)(void *)GetProcAddress(gdi, "D3DKMTOpenAdapterFromHdc");
++            s.line = (KmtFn)(void *)GetProcAddress(gdi, "D3DKMTGetScanLine");
++            s.close = (KmtFn)(void *)GetProcAddress(gdi, "D3DKMTCloseAdapter");
++        }
++        if (s.usable && s.close) { UINT adapter = s.at.adapter; (void)s.close(&adapter); }
++        s.monitor = monitor;
++        s.usable = s.trust = 0;
++        MONITORINFOEXW info = {0};
++        DEVMODEW mode = {0};
++        info.cbSize = sizeof info;
++        mode.dmSize = sizeof mode;
++        if (!s.open || !s.line || !s.close || !GetMonitorInfoW(monitor, (MONITORINFO *)&info)) return 0;
++        KmtOpen open = {0};
++        open.dc = CreateDCW(NULL, info.szDevice, NULL, NULL);
++        if (!open.dc) return 0;
++        const LONG failed = s.open(&open);
++        DeleteDC(open.dc);
++        if (failed) return 0;
++        s.at.adapter = open.adapter;
++        s.at.source = open.source;
++        s.lines = EnumDisplaySettingsW(info.szDevice, ENUM_CURRENT_SETTINGS, &mode) ? mode.dmPelsHeight + mode.dmPelsHeight / 40u : 1u;     /* the lines of the pause between two pictures aren't told: learned */
++        s.usable = 1;
++    }
++    if (!s.usable) return 0;
++    LARGE_INTEGER f, before, after;
++    QueryPerformanceFrequency(&f);
++    for (int tries = 0; tries < 3; ++tries) {
++        QueryPerformanceCounter(&before);
++        if (s.line(&s.at)) { s.monitor = NULL; return 0; }          /* the screen went away or changed: opened anew the next time */
++        QueryPerformanceCounter(&after);
++        if (s.at.line >= s.lines) s.lines = s.at.line + 1u;
++        if ((double)(after.QuadPart - before.QuadPart) * 1e4 > (double)f.QuadPart) continue;      /* interrupted for 0.1 ms: no use */
++        const double first = (double)before.QuadPart * 1e9 / (double)f.QuadPart - (double)s.at.line / (double)s.lines * period_ns;
++        /* a driver that makes the line up: whole refreshes must lie between two readings, four times in a row */
++        s.trust = fabs(remainder(first - s.last, period_ns)) < period_ns * 0.1 ? (s.trust < 4 ? s.trust + 1 : 4) : 0;
++        s.last = first;
++        *first_line_ns = (uint64_t)first;
++        return s.trust == 4;
++    }
++    return 0;
++}
+ #else
++int psx_host_scan(void *window, double period_ns, uint64_t *first_line_ns) {
++    (void)window; (void)period_ns; (void)first_line_ns;
++    return 0;
++}
+ int psx_host_vblank(uint64_t *last_vblank_ns, uint64_t *period_ns) {
+     (void)last_vblank_ns; (void)period_ns;
+     return 0;
 diff --git a/runtime/src/interrupts.c b/runtime/src/interrupts.c
 index d8731c8f..a4564a25 100644
 --- a/runtime/src/interrupts.c
@@ -13279,7 +14140,7 @@ index 29c63ed6..3cc18ed5 100644
      /* A device setting is that device's configuration: the launcher shows it
       * on the Controller page for a seat whose Type is the device, never on a
 diff --git a/runtime/src/main.cpp b/runtime/src/main.cpp
-index c7d67636..49e25a01 100644
+index c7d67636..23748498 100644
 --- a/runtime/src/main.cpp
 +++ b/runtime/src/main.cpp
 @@ -1,6 +1,3 @@
@@ -13297,15 +14158,17 @@ index c7d67636..49e25a01 100644
  #include "psx_rewind.h"
  #include "psx_savestate_menu.h"
  #include "host_osd.h"
-@@ -99,6 +97,7 @@ extern "C" uint32_t g_guest_last_store_addr, g_guest_last_store_val;
+@@ -99,6 +97,9 @@ extern "C" uint32_t g_guest_last_store_addr, g_guest_last_store_val;
  #include "pgxp.h"
  #include "pgxp_deprecation.hpp"
  #include "pgxp_session.h"
 +#include "psx_motion.h"
++#include "psx_motion_rate.h"
++#include "host_vblank.h"
  #include "interrupts.h"
  #include "psx_video_timing.h"
  #include "present_ring.h"
-@@ -107,6 +106,7 @@ extern "C" uint32_t g_guest_last_store_addr, g_guest_last_store_val;
+@@ -107,6 +108,7 @@ extern "C" uint32_t g_guest_last_store_addr, g_guest_last_store_val;
  #include "gpu_render.h"
  #include "gpu_hd_textures.h"
  #include "gpu_gl_renderer.h"
@@ -13313,7 +14176,7 @@ index c7d67636..49e25a01 100644
  #include "presentation_gpu.h"
  #include "render_pass.h"
  /* Declarations only: STB_IMAGE_IMPLEMENTATION lives in psx_window_icon.cpp. */
-@@ -209,6 +209,7 @@ extern "C" uint32_t g_guest_last_store_addr, g_guest_last_store_val;
+@@ -209,6 +211,7 @@ extern "C" uint32_t g_guest_last_store_addr, g_guest_last_store_val;
  #include "psx_runtime_menu.h"
  #include "psx_host_menu.h"
  #include "psx_menu_host.h"     /* optional in-game menu hooks (P1 pause, ...) */    /* configurable keyboard->DualShock keybinds (keybinds.ini) */
@@ -13321,7 +14184,7 @@ index c7d67636..49e25a01 100644
  #include "psx_window_icon.h"
  
  #if defined(RECOMP_LAUNCHER)
-@@ -238,6 +239,16 @@ static constexpr bool kLauncherNativeMouseCap = false;
+@@ -238,6 +241,16 @@ static constexpr bool kLauncherNativeMouseCap = false;
  #if defined(PSX_MEMORY_CARD_MANAGER) && defined(RECOMP_LAUNCHER_HAS_CARD_MANAGER)
  #include "psx_card_manager/launcher_service.hpp"
  #endif
@@ -13338,7 +14201,7 @@ index c7d67636..49e25a01 100644
  #endif
  #include "psx_sdl.h"
  #include "host_controller_hints.h"
-@@ -799,6 +810,11 @@ static void fps_telemetry_toggle(void) {
+@@ -799,6 +812,11 @@ static void fps_telemetry_toggle(void) {
   * concept here; do not suppress in that case. */
  static bool host_hotkey_input_focused(void) {
      if (!sdl_window) return true;
@@ -13350,7 +14213,7 @@ index c7d67636..49e25a01 100644
      return (SDL_GetWindowFlags(sdl_window) & SDL_WINDOW_INPUT_FOCUS) != 0;
  }
  
-@@ -1176,8 +1192,9 @@ static void post_load_probe_on_vblank(int turbo_active, int present_reached) {
+@@ -1176,8 +1194,9 @@ static void post_load_probe_on_vblank(int turbo_active, int present_reached) {
   * restored VRAM — including a blank if display was disabled in the snapshot. */
  static void savestate_input_guard_arm(void);
  extern "C" void psx_frontend_on_savestate_notify(int is_load, int slot, int ok) {
@@ -13361,7 +14224,14 @@ index c7d67636..49e25a01 100644
      if (!is_load && ok)
          psx_savestate_menu_note_slots_changed();
      if (is_load && ok)
-@@ -1189,15 +1206,20 @@ extern "C" void psx_frontend_on_savestate_notify(int is_load, int slot, int ok)
+@@ -1186,18 +1205,27 @@ extern "C" void psx_frontend_on_savestate_notify(int is_load, int slot, int ok)
+         snprintf(buf, sizeof(buf), "%s", is_load
+                  ? (ok ? "Quick loaded" : "Quick load failed")
+                  : (ok ? "Quick saved" : "Quick save failed"));
++    } else if (slot >= SAVESTATE_AUTO_SLOT) {
++        snprintf(buf, sizeof(buf), "%s", is_load
++                 ? (ok ? "Back at the autosave" : "The autosave could not be loaded")
++                 : (ok ? "Autosaved" : "Autosave failed"));
      } else if (is_load) {
          if (ok)
              snprintf(buf, sizeof(buf), "Loaded slot %d", disp);
@@ -13385,7 +14255,7 @@ index c7d67636..49e25a01 100644
  }
  
  extern "C" void psx_frontend_on_savestate_refused(int is_load, int slot,
-@@ -1282,6 +1304,9 @@ extern "C" void psx_frontend_on_rb_snap_loaded(void) {
+@@ -1282,9 +1310,14 @@ extern "C" void psx_frontend_on_rb_snap_loaded(void) {
  
  /* [video] options, resolved from the game config (defaults: native + AA). */
  static int           g_video_scale = 1;     /* internal-resolution SSAA factor */
@@ -13395,7 +14265,12 @@ index c7d67636..49e25a01 100644
  /* Linear present filtering for this session: the title's [video]
   * antialiasing, or the player's Smooth scaling setting (session_host_look). */
  static bool          g_video_aa    = true;
-@@ -1517,6 +1542,8 @@ static bool          g_video_scale_applies = true;
++/* TPR local. Frames the game still draws, silently, under the open menu (PsxMenuHost.redraw). */
++static std::atomic<int> g_ovl_redraw{0};
+ static int           g_video_post_aa = 0;   /* [video] antialiasing_mode / PSX_AA_MODE (GL_POST_AA_*) */
+ static int           g_video_post_aa_env = -1; /* one-run override survives mod resolution */
+ static float         g_video_bloom = 0.0f;  /* [video] bloom (PSX_BLOOM overrides) */
+@@ -1517,6 +1550,8 @@ static bool          g_video_scale_applies = true;
  static bool          g_video_hidpi_window = false;
  
  static int video_scale_ceiling(void) {
@@ -13404,7 +14279,7 @@ index c7d67636..49e25a01 100644
      return g_video_renderer == 1 ? GL_MAX_INTERNAL_SCALE : SW_MAX_INTERNAL_SCALE;
  }
  
-@@ -2548,6 +2575,14 @@ extern "C" int psx_debug_window_size(int w, int h) {
+@@ -2548,6 +2583,14 @@ extern "C" int psx_debug_window_size(int w, int h) {
  }
  
  static bool          g_gl_active = false;    /* GL context live -> GL present path */
@@ -13419,7 +14294,33 @@ index c7d67636..49e25a01 100644
  static bool          g_vk_active = false;    /* Vulkan context live -> VK present path */
  
  /* present_shot — capture the COMPOSED present surface, i.e. the frame after the
-@@ -3188,6 +3223,15 @@ static std::filesystem::path exe_dir_from_argv(const char* argv0) {
+@@ -3017,6 +3060,25 @@ static int g_turbo_audio_sink_config_enabled = 0;
+ static int g_turbo_load_wall_multiplier = 0;
+ static int g_turbo_load_release_frames = TURBO_LOADS_RELEASE_FRAMES;
+ static bool g_fast_loading_optout = false;   /* game.toml [runtime] fast_loading_optout */
++
++/* TPR local. Fast Loading and CD Speed switched while the game runs (mod_builtin_speed.c): the same step as at a session's
++ * start, from the numbers psx_mod_set_load_acceleration and psx_mod_set_disc_speed noted. A multiplier of 1 and a divisor
++ * of 1 are the console's own pace. */
++extern "C" void psx_mod_speed_apply_live(void) {
++    const int m = g_mod_load_wall_multiplier;
++    const bool fast = m >= 0 && m != 1 && !g_fast_loading_optout;
++    if (fast) {
++        g_turbo_load_wall_multiplier = m;
++        g_turbo_load_release_frames = g_mod_load_release_frames;
++    }
++    g_turbo_audio_sink_enabled = fast ? m > 1 : g_turbo_audio_sink_config_enabled;
++    g_turbo_loads_enabled = fast ? 1 : 0;
++    if (g_mod_disc_speed_divisor >= 0) {
++        cdrom_set_game_speed(g_mod_disc_speed_divisor);
++        cdrom_set_speed(g_mod_disc_speed_divisor);
++    }
++    if (g_mod_disc_instant_rate > 0) cdrom_set_instant_rate(g_mod_disc_instant_rate);
++}
+ static SDL_AudioDeviceID sdl_audio_device;
+ static uint64_t audio_host_closes, audio_stream_clears, audio_bridge_inits;
+ static void audio_clear_tracked(SDL_AudioDeviceID device) {
+@@ -3188,6 +3250,15 @@ static std::filesystem::path exe_dir_from_argv(const char* argv0) {
              if (ec) exe_dir.clear();
          }
      }
@@ -13435,7 +14336,7 @@ index c7d67636..49e25a01 100644
      if (exe_dir.empty() && argv0 && argv0[0]) {
          exe_dir = PSXRecompV4::host_absolute(argv0, ec).parent_path();
          if (ec) exe_dir.clear();
-@@ -3198,6 +3242,17 @@ static std::filesystem::path exe_dir_from_argv(const char* argv0) {
+@@ -3198,6 +3269,17 @@ static std::filesystem::path exe_dir_from_argv(const char* argv0) {
      return exe_dir;
  }
  
@@ -13453,7 +14354,7 @@ index c7d67636..49e25a01 100644
  static void load_host_keymap(const char *argv0) {
      namespace fs = std::filesystem;
      const fs::path config = exe_dir_from_argv(argv0) / "config.ini";
-@@ -3295,7 +3350,8 @@ static std::filesystem::path resolve_existing_runtime_path(const char* requested
+@@ -3295,7 +3377,8 @@ static std::filesystem::path resolve_existing_runtime_path(const char* requested
      if (PSXRecompV4::host_path_is_absolute(p))
          return fs::exists(p, ec) ? PSXRecompV4::host_absolute(p, ec) : fs::path{};
  
@@ -13463,7 +14364,7 @@ index c7d67636..49e25a01 100644
      const fs::path root = exe_dir_from_argv(argv0);
      fs::path direct = root / p;
      if (fs::exists(direct, ec)) return PSXRecompV4::host_absolute(direct, ec);
-@@ -3304,6 +3360,24 @@ static std::filesystem::path resolve_existing_runtime_path(const char* requested
+@@ -3304,6 +3387,24 @@ static std::filesystem::path resolve_existing_runtime_path(const char* requested
      return {};
  }
  
@@ -13488,7 +14389,7 @@ index c7d67636..49e25a01 100644
  static std::filesystem::path sidecar_cfg_path(const char* argv0, const char* filename) {
      return exe_dir_from_argv(argv0) / filename;
  }
-@@ -3366,8 +3440,15 @@ static void write_cached_path(const char* argv0, const char* filename,
+@@ -3366,8 +3467,15 @@ static void write_cached_path(const char* argv0, const char* filename,
              PSXRecompV4::relative_to_folder(path, exe_dir_from_argv(argv0))) + "\n");
  }
  
@@ -13505,7 +14406,7 @@ index c7d67636..49e25a01 100644
  
  /* The last warning shown to the player, and how many there have been. A
   * refused start reports the box its own check has just shown. */
-@@ -3380,7 +3461,7 @@ static void launcher_warning(const char* title, const std::string& msg) {
+@@ -3380,7 +3488,7 @@ static void launcher_warning(const char* title, const std::string& msg) {
      s_player_message_title = title ? title : "";
      s_player_message_text  = msg;
      std::fprintf(stderr, "%s: %s\n", title, msg.c_str());
@@ -13514,7 +14415,7 @@ index c7d67636..49e25a01 100644
      // hang an unattended/CI/scripted run forever waiting for a click.
      // SDL_ShowSimpleMessageBox is cross-platform; the Win32-only MessageBoxA left
      // macOS and Linux users with a silent exit (v0.4.0 macOS report, 2026-09-15).
-@@ -3492,7 +3573,7 @@ static bool pick_runtime_file(const char* title, const char* filter,
+@@ -3492,7 +3600,7 @@ static bool pick_runtime_file(const char* title, const char* filter,
      // Also when unattended in a hidden window (--hidden-window).
      if (frontend_unattended()) {
          std::fprintf(stderr,
@@ -13523,7 +14424,7 @@ index c7d67636..49e25a01 100644
              "  Supply it on the command line:  %s <path>   (or set it in game.toml).\n",
              title, cli_flag);
          return false;
-@@ -3973,6 +4054,16 @@ static std::filesystem::path resolve_bios_for_runtime(const char* requested,
+@@ -3973,6 +4081,16 @@ static std::filesystem::path resolve_bios_for_runtime(const char* requested,
      const bool bundled_only =
          openbios_allowed && bundled && !player_bios_selectable;
  
@@ -13540,7 +14441,54 @@ index c7d67636..49e25a01 100644
      if (psx_bios_registry_count == 0) {
          launcher_warning("Missing compiled BIOS code",
              "This installation is incomplete. Install the compiled application again.");
-@@ -6429,62 +6520,23 @@ static void sdl_audio_update(int hard_mute_active, int turbo_sink_active) {
+@@ -4266,8 +4384,12 @@ static void apply_netplay_local_viewport_aspect(bool netplay_enabled) {
+  * wall-clock pacer double-blocks the vblank callback (present is before the
+  * guest resumes), which shows up as MotK FMV ~30–40 FPS in netplay vs ~50+
+  * offline. Force immediate swaps for the session; restore on soft-exit. */
++/* TPR local. "Exact speed": the console's own rate on a 60 Hz screen too, where the game otherwise keeps step with the
++ * screen (0.3% fast). Its price is one picture shown twice about every 5.5 seconds. */
++static int g_exact_speed = 0;
++
+ static int host_refresh_matches_guest_cadence(void) {
+-    if (g_host_refresh_hz <= 0.0 || g_guest_frame_period_ms <= 0.0)
++    if (g_exact_speed || g_host_refresh_hz <= 0.0 || g_guest_frame_period_ms <= 0.0)
+         return 0;
+     const double guest_hz = 1000.0 / g_guest_frame_period_ms;
+     return std::fabs(g_host_refresh_hz - guest_hz) <= guest_hz * 0.02;
+@@ -4343,6 +4465,14 @@ static void refresh_host_display_cadence(int force_log, int force_probe) {
+ #endif
+ }
+ 
++/* TPR local. Before the window is there it only notes the choice; the first look at the screen reads it. */
++extern "C" void psx_host_exact_speed(int on) {
++    on = on ? 1 : 0;
++    if (on == g_exact_speed) return;
++    g_exact_speed = on;
++    refresh_host_display_cadence(1, 1);
++}
++
+ /* Host pacing follows the guest's live video standard (GP1(08h) bit 3,
+  * psx_video_timing.h). A PAL disc that switches to NTSC, or the reverse,
+  * changes the guest VBlank rate; the wall-clock cadence, the host-refresh
+@@ -4882,6 +5012,8 @@ static void shutdown_runtime(void) {
+     if (s_drc_ready) { rab_free(&s_drc); s_drc_ready = false; }
+     close_controller();
+     debug_server_shutdown();
++    /* TPR local: the thread that shows the pictures in between has no window to show them in from here on */
++    if (g_gl_active && SDL_GL_GetCurrentContext()) (void)gl_renderer_present_alone(0, 0, 0);
+     if (g_vk_active) {
+         vk_renderer_shutdown();
+         g_vk_active = false;
+@@ -5069,7 +5201,7 @@ static void sdl_audio_pump(bool discard_output = false) {
+     /* Host master volume (launcher / numpad +/-). Applied after fade so mute
+      * edges stay continuous and volume steps take effect immediately. */
+     {
+-        const int vol = host_volume_get();
++        const int vol = g_ovl_redraw.load() > 0 ? 0 : host_volume_get();
+         if (vol < 100) {
+             const float g = (float)vol / 100.0f;
+             sdl_audio_gain_ramp(sdl_audio_buf, frames, g, g);
+@@ -6429,62 +6561,23 @@ static void sdl_audio_update(int hard_mute_active, int turbo_sink_active) {
  #define PAD_CROSS    (1 << 14)
  #define PAD_SQUARE   (1 << 15)
  
@@ -13613,7 +14561,7 @@ index c7d67636..49e25a01 100644
  /* Per-GUID overrides from input.ini [mapping.<guid>]. Absent GUID => global. */
  static std::unordered_map<std::string, ControllerMap> controller_maps_by_guid;
  
-@@ -6585,293 +6637,45 @@ static std::string lower_copy(std::string s) {
+@@ -6585,293 +6678,45 @@ static std::string lower_copy(std::string s) {
      return s;
  }
  
@@ -13936,7 +14884,7 @@ index c7d67636..49e25a01 100644
  }
  
  static PsxJogconFfbBackend player_ffb_backend(PlayerInput& p) {
-@@ -6925,6 +6729,47 @@ static void emit_controller_rumble(void*, uint32_t device, uint16_t low,
+@@ -6925,6 +6770,47 @@ static void emit_controller_rumble(void*, uint32_t device, uint16_t low,
      }
  }
  
@@ -13984,7 +14932,7 @@ index c7d67636..49e25a01 100644
  static void close_player(PlayerInput& p) {
      close_player_haptic(p);
      if (p.handle) {
-@@ -6954,6 +6799,14 @@ static int device_claimed_by_other(int self_slot, SDL_JoystickID inst) {
+@@ -6954,6 +6840,14 @@ static int device_claimed_by_other(int self_slot, SDL_JoystickID inst) {
      return 0;
  }
  
@@ -13999,7 +14947,7 @@ index c7d67636..49e25a01 100644
  /* Open the SDL controller whose GUID matches p.guid. If no exact GUID match
   * exists (e.g. a different physical unit of the same model, or Steam's virtual
   * pad at an unpredictable slot), fall back to the first controller not already
-@@ -7311,26 +7164,10 @@ static void set_player_device(PlayerInput& p, const std::string& dev, int mode)
+@@ -7311,26 +7205,10 @@ static void set_player_device(PlayerInput& p, const std::string& dev, int mode)
      }
  }
  
@@ -14028,7 +14976,7 @@ index c7d67636..49e25a01 100644
  }
  
  /* Keyboard -> PSX button word for `player` (1 or 2), via the configurable
-@@ -7345,54 +7182,17 @@ static uint16_t pad_from_keyboard(int player) {
+@@ -7345,54 +7223,17 @@ static uint16_t pad_from_keyboard(int player) {
      return psx_keybinds_pad_word(keys, player);
  }
  
@@ -14089,7 +15037,7 @@ index c7d67636..49e25a01 100644
  }
  
  /* Radial deadzone: process a stick's X and Y together so the dead region is a
-@@ -7410,9 +7210,9 @@ static uint16_t controller_pad_buttons(const ControllerMap& map,
+@@ -7410,9 +7251,9 @@ static uint16_t controller_pad_buttons(const ControllerMap& map,
   * setting, which an inlined copy of the maths here silently dropped. */
  static void axes_to_pad_pair(int16_t vx, int16_t vy, uint8_t* obx, uint8_t* oby,
                               int deadzone_raw) {
@@ -14102,7 +15050,7 @@ index c7d67636..49e25a01 100644
  }
  
  /* Buttons for a player's selected device (0xFFFF = none pressed). `player` is
-@@ -8218,7 +8018,8 @@ static int capture_pad_slot_view(int s, PsxNetPad* out, bool guarded,
+@@ -8218,7 +8059,8 @@ static int capture_pad_slot_view(int s, PsxNetPad* out, bool guarded,
      if (eff_analog || host_view) {
          if (src.keybinds && host_hotkey_input_focused()) {
              const Uint8* keys = SDL_GetKeyboardState(NULL);
@@ -14112,7 +15060,7 @@ index c7d67636..49e25a01 100644
          }
          if (src.all_pads)
              dev_any_controller_sticks(st);
-@@ -8919,6 +8720,12 @@ static void netplay_barrier_admit(int override) {
+@@ -8919,6 +8761,12 @@ static void netplay_barrier_admit(int override) {
  #ifndef PSX_NO_DEBUG_TOOLS
          debug_server_poll();
  #endif
@@ -14125,7 +15073,7 @@ index c7d67636..49e25a01 100644
          if (!g_headless) {
              SDL_Event ev;
              while (SDL_PollEvent(&ev)) {
-@@ -10308,10 +10115,17 @@ static void runtime_menu_host_loop(void) {
+@@ -10308,10 +10156,17 @@ static void runtime_menu_host_loop(void) {
      for (int i = 0; i < 6; ++i) held[i] = p1_host_button_down(nullptr, buttons[i]);
      int chord_was = runtime_menu_chord_down();
      while (psx_runtime_menu_is_open()) {
@@ -14143,7 +15091,7 @@ index c7d67636..49e25a01 100644
          while (!g_headless && SDL_PollEvent(&ev)) {
              if (ev.type == SDL_QUIT) {
                  psx_runtime_menu_close();
-@@ -10377,6 +10191,11 @@ static void rewind_host_pause_loop(void) {
+@@ -10377,6 +10232,11 @@ static void rewind_host_pause_loop(void) {
      psx_local_mouse_reset();
      freeze_heartbeat_set_paused(1);
      while (psx_rewind_is_open()) {
@@ -14155,7 +15103,7 @@ index c7d67636..49e25a01 100644
  #ifndef PSX_NO_DEBUG_TOOLS
          /* The guest is frozen; keep the debug endpoint live so injected
           * input, screenshots and status reads can drive the filmstrip. */
-@@ -10391,6 +10210,7 @@ static void rewind_host_pause_loop(void) {
+@@ -10391,6 +10251,7 @@ static void rewind_host_pause_loop(void) {
              continue;
          }
          SDL_Event ev;
@@ -14163,7 +15111,15 @@ index c7d67636..49e25a01 100644
          while (SDL_PollEvent(&ev)) {
              (void)psx_local_mouse_event(ev);
              host_pause_forward_pad_release(ev);
-@@ -10574,12 +10394,18 @@ static void savestate_menu_host_pause_loop(void) {
+@@ -10453,6 +10314,7 @@ static void host_pause_loop(void) {
+         /* Keep pause-pop and quit serviceable in shipping builds too.
+          * The debug server remains opt-in; polling is a no-op without it. */
+         debug_server_poll();
++        virtual_pad_update();
+         SDL_Event ev;
+         while (!g_headless && SDL_PollEvent(&ev)) {
+             (void)psx_local_mouse_event(ev);
+@@ -10574,12 +10436,18 @@ static void savestate_menu_host_pause_loop(void) {
      psx_local_mouse_reset();
      freeze_heartbeat_set_paused(1);
      while (savestate_menu_is_open()) {
@@ -14182,7 +15138,7 @@ index c7d67636..49e25a01 100644
          while (SDL_PollEvent(&ev)) {
              (void)psx_local_mouse_event(ev);
              host_pause_forward_pad_release(ev);
-@@ -11039,6 +10865,15 @@ static void audio_buffer_diagnostics_tick() {
+@@ -11039,6 +10907,15 @@ static void audio_buffer_diagnostics_tick() {
   * With PSX_REPLAY_EXIT_AT_END=1 a recording exits 0 when written, 5 when
   * not. */
  static const char *g_replay_cli_path = nullptr;
@@ -14198,7 +15154,205 @@ index c7d67636..49e25a01 100644
  static const char *g_replay_cli_verdict = nullptr;
  static bool g_replay_cli_fast = false;
  static std::filesystem::path s_replay_bios_file;
-@@ -11737,6 +11572,16 @@ static NetplayVblankEpilogue sdl_vblank_present_body(void) {
+@@ -11493,6 +11370,185 @@ static void replay_record_sampled_input(void) {
+ 
+ static bool s_capture_load_pending;
+ 
++/* ---- TPR local: as many pictures as the screen shows (psx_motion.h, psx_motion_rate.h) ----
++ * A mod that can draw the picture between two of the game's anywhere (0 the shown one .. 1 the next) is asked for one at
++ * every refresh of the screen, instead of one in the middle. The game shows a picture for two VBlanks. At the second one the
++ * next picture is known, and the emulation is ahead of the clock: there, before the pacer waits, the whole row is made and
++ * queued with its times (gl_renderer_present_alone), and the game goes on. The first showing of a picture then waits for
++ * its row. Where no row can be made (a film, a jump of the camera, a picture at every VBlank) it goes back to a picture a
++ * VBlank by itself, exactly as without this. */
++static NetplayVblankEpilogue sdl_present_display(NetplayVblankEpilogue ep, bool manual_turbo_active, bool turbo_load_paced, int &probe_reached);
++static struct {
++    PsxMotionRate r;
++    PsxMotionRest rest;
++    PsxMotionLoad load;
++    double spare_sum, spare_least;                  /* for the research log */
++    int spares;
++    double skipped;                                 /* the share of the last row that could not be there in time */
++    double left, more;                              /* of the VBlank after the last row; what a row of the next faster rate takes in addition */
++    int told;
++    bool engaged, only_drawn, row_made, held, broken;
++    int good, fails, idle;
++    uint32_t rows, pictures, missed, all_rows, all_pictures, all_failed;
++} s_many;
++
++static int many_every(void) {                       /* a picture at every which refresh; 0: this screen shows one a VBlank */
++    const double hz = g_host_refresh_hz, vb = g_frame_period_ms > 0.0 ? 1000.0 / g_frame_period_ms : 0.0;
++    if (vb <= 0.0 || hz < 45.0 || std::fabs(hz - vb) <= vb * 0.02) return 0;
++    return (int)std::ceil(hz / 250.0);
++}
++
++/* Under Windows the desktop's composer shows whole pictures by itself (a borderless window too: window_fullscreen.h keeps it composed), and on NVIDIA a swap that waits for the screen holds
++ * up all drawing (host_driver_vsync_unreliable): there the times alone keep the rhythm. */
++static int many_interval(void) {
++#ifdef _WIN32
++    return 0;
++#else
++    return present_effective_swap_interval() != 0 ? 1 : 0;
++#endif
++}
++
++/* Exclusive full screen stays at a picture a VBlank, from this thread: pictures handed over by another thread may never
++ * reach a screen that one window covers exactly (window_fullscreen.h, seen on an RTX 3060), and no test can see that. */
++static bool many_window(void) {
++    if (!sdl_window) return false;
++    const Uint32 flags = SDL_GetWindowFlags(sdl_window);
++#ifdef _WIN32
++    if ((flags & SDL_WINDOW_FULLSCREEN_DESKTOP) == SDL_WINDOW_FULLSCREEN) return false;
++#endif
++    return !(flags & SDL_WINDOW_MINIMIZED);
++}
++
++static void many_leave(void) { s_many.engaged = false; s_many.good = 0; }
++
++/* Every 64 rows (about two seconds): too many pictures late? Then fewer for a while (psx_motion_rest_judge). */
++static void many_judge(int every) {
++    if (++s_many.rows < 64u) return;
++    uint32_t shown = 0, late = 0;
++    gl_renderer_row_shown(&shown, &late);
++    const uint32_t bad = late + s_many.missed, all = shown + s_many.missed;
++    s_many.rows = s_many.missed = 0;
++    if (!psx_motion_rest_judge(&s_many.rest, bad, all)) return;
++    double hz = g_host_refresh_hz / (every * (1 + s_many.rest.slower));
++    if (hz < 1000.0 / g_frame_period_ms) hz = 1000.0 / g_frame_period_ms;              /* then many_row leaves it to one a VBlank */
++    std::printf("psxrecomp: %u of %u pictures late: %.0f a second for %d s\n", bad, all, hz, s_many.rest.rest * 2);
++    std::fflush(stdout);
++}
++
++/* For the research log only: when the screen's last refresh was, as exactly as it can be told */
++static void many_log_clock(uint64_t *at, uint64_t *period) {
++    const double refresh = 1e9 / g_host_refresh_hz;
++    if (!psx_host_vblank(at, period) || std::fabs((double)*period - refresh) > refresh * 0.01) *period = (uint64_t)refresh;
++    (void)psx_host_scan(gl_renderer_window_handle(), (double)*period, at);
++}
++
++/* Before the pacer waits. True: nothing more is to be shown for this VBlank. */
++static bool many_row(bool blocked) {
++    int every = psx_motion_rate_wanted() && g_gl_active && g_gl_fbo_present && !g_render_thread && !s_many.broken &&
++                gr_backend() == GR_BACKEND_OPENGL && many_window() ? many_every() : 0;
++    if (!every) {
++        many_leave();
++        s_many.rest.slower = s_many.rest.rest = 0;
++        s_many.load = PsxMotionLoad{};
++        (void)gl_renderer_present_alone(0, 0, 0);
++        return false;
++    }
++    if (blocked || !psx_motion_rate() || !present_should_wall_pace() || !s_frame_pacer.next_deadline) { many_leave(); return false; }
++    const double vb = g_frame_period_ms * 1e6, span = 2.0 * vb;
++    double refresh = 1e9 / g_host_refresh_hz;
++    const int base = every, most = (std::max)(0, (int)(vb * 0.95 / (refresh * base)) - 1);
++    if (psx_motion_presents() == 0u && s_many.engaged && s_many.row_made) {              /* the last row is out: did it fit, and would more? */
++        const double left = ((double)s_frame_pacer.next_deadline - (double)SDL_GetPerformanceCounter()) * 1e9 / (double)SDL_GetPerformanceFrequency();
++        const int was = s_many.load.slower;
++        const double spare = s_many.left + left;
++        s_many.spare_sum += spare;
++        if (!s_many.spares++ || spare < s_many.spare_least) s_many.spare_least = spare;
++        if (psx_motion_load(&s_many.load, spare, s_many.skipped, s_many.more, most) && ++s_many.told <= 12) {
++            std::printf("psxrecomp: %s: %.0f pictures a second%s\n", s_many.load.slower > was ? "a heavy view" : "lighter again", g_host_refresh_hz / (base * (1 + s_many.load.slower)),
++                        s_many.told == 12 ? " (no more of these lines)" : "");
++            std::fflush(stdout);
++        }
++    }
++    const int slower = (std::max)(s_many.rest.slower, s_many.load.slower);
++    if (refresh * base * (1 + slower) > vb * 0.95 && s_many.rest.slower) {               /* fewer than a picture a VBlank would be worse than none */
++        many_leave();
++        if (++s_many.rows >= 128u) { s_many.rows = 0; psx_motion_rest_over(&s_many.rest); }
++        return false;
++    }
++    every *= 1 + slower;
++    if (psx_motion_presents() == 0u) {                                                  /* it came on screen just now */
++        if (!s_many.engaged) {
++            s_many.good = psx_motion_drew() ? s_many.good + 1 : 0;
++            if (s_many.good < 2) return false;
++            const int row = (int)std::ceil(span / (refresh * every));
++            gl_renderer_row_log_clock(many_log_clock);
++            if (!gl_renderer_present_alone(1, row + 2, many_interval())) { s_many.broken = true; return false; }
++            s_many.engaged = true;
++            s_many.fails = 0;
++            s_many.r.next = 0.0;
++        } else if (s_many.held && !s_many.row_made) { s_many.held = false; many_leave(); return false; }   /* the last one was never shown: one at every VBlank here */
++        s_many.held = true;
++        s_many.row_made = false;
++        s_many.idle = 0;
++        psx_motion_not_presented();                                                     /* its row begins with it */
++        return true;
++    }
++    if (!s_many.engaged) return false;
++    if (s_many.row_made) {                                                              /* the game is late, or stands still */
++        if (++s_many.idle > 5) { many_leave(); return false; }                          /* leaving shows the shown picture again: a step back when the next was there */
++        psx_motion_not_presented();
++        return true;
++    }
++    const uint64_t counter = SDL_GetPerformanceCounter();
++    const double now = (double)rt_now_ns();
++    const double due = now + ((double)s_frame_pacer.next_deadline - (double)counter) * 1e9 / (double)SDL_GetPerformanceFrequency();
++    double refresh_at = 0.0, at[PSX_MOTION_ROW];
++    float share[PSX_MOTION_ROW];
++    uint64_t was = 0, between = 0, line = 0;
++    const bool told = psx_host_vblank(&was, &between) && between && std::fabs((double)between - refresh) < refresh * 0.01;
++    if (told) refresh = (double)between;
++    static double scan_at = 0.0, scan_refresh = 0.0;                                     /* a refresh of this screen the graphics card told: good for a second */
++    static const bool pretended = std::getenv("PSX_HOST_REFRESH_HZ") != nullptr;           /* a test: such a screen has no line to ask for */
++    if (!pretended && psx_host_scan(gl_renderer_window_handle(), refresh, &line)) { scan_at = (double)line; scan_refresh = refresh; }
++    const bool scanned = scan_at > 0.0 && now - scan_at < 1e9 && std::fabs(scan_refresh - refresh) < refresh * 0.001;
++    refresh_at = scanned ? scan_at : told ? (double)was : (double)gl_renderer_row_refresh();
++    const double shown = due - vb;
++    const int n = psx_motion_rate_row(&s_many.r, now, shown, span, refresh, every, refresh_at, at, share);
++    int made = 0, skipped = 0;
++    bool drew = false;
++    for (int i = 0; i < n; ++i) {
++        const double t = (double)rt_now_ns();
++        if (i + 1 < n && t + (made ? s_many.r.cost : s_many.r.first) > at[i] + 0.5 * s_many.r.period) { ++s_many.missed; ++skipped; continue; }    /* it could not be there in time */
++        psx_motion_set_share(share[i], made > 0);
++        s_many.only_drawn = made > 0;
++        gl_renderer_next_swap_at((uint64_t)at[i], (uint64_t)(at[i] + s_many.r.period), shown + share[i] * span);
++        int probe = 0;
++        (void)sdl_present_display(NetplayVblankEpilogue{}, false, false, probe);
++        ++made;
++        if (made == 1) { drew = psx_motion_drew() != 0; if (!drew) break; }             /* the game's own picture went out instead */
++        psx_motion_rate_cost(&s_many.r, (double)rt_now_ns() - t, made == 1);
++    }
++    psx_motion_set_share(-1.0f, 0);
++    s_many.left = (std::max)(0.0, due - (double)rt_now_ns());
++    s_many.skipped = n > 0 ? (double)skipped / n : 0.0;
++    s_many.more = slower > 0 ? s_many.r.cost * span / (refresh * base) * (1.0 / slower - 1.0 / (1 + slower)) : 0.0;
++    s_many.only_drawn = false;
++    s_many.row_made = true;
++    ++s_many.all_rows;
++    s_many.all_pictures += (uint32_t)made;
++    if (!drew) { ++s_many.all_failed; if (++s_many.fails >= 2) many_leave(); }
++    else { s_many.fails = 0; many_judge(base); }
++    static const bool say = std::getenv("PSX_ROW_LOG") != nullptr;
++    if (say && s_many.all_rows % 150u == 0u) {
++        std::printf("psxrecomp: rows %u (%u without a picture), pictures %u; now %d in a row, the first %.2f ms, more %.2f; begun %.2f ms after the flip, shown %.2f ms later; to spare %.2f ms, at least %.2f\n",
++                    s_many.all_rows, s_many.all_failed, s_many.all_pictures, made, s_many.r.first / 1e6, s_many.r.cost / 1e6, (now - shown) / 1e6, s_many.r.delay / 1e6,
++                    s_many.spares ? s_many.spare_sum / s_many.spares / 1e6 : 0.0, s_many.spare_least / 1e6);
++        s_many.spares = 0; s_many.spare_sum = 0.0;
++        std::fflush(stdout);
++    }
++    return true;
++}
++
+ static NetplayVblankEpilogue sdl_vblank_present_body(void) {
+     NetplayVblankEpilogue ep{};
+     if (s_capture_load_pending) {
+@@ -11638,6 +11694,11 @@ static NetplayVblankEpilogue sdl_vblank_present_body(void) {
+                     ? (double)g_frame_interpolation_fps
+                     : g_host_refresh_hz;
+             }
++            {   /* TPR local: what the rows really put on the screen */
++                static uint32_t before;
++                if (s_many.engaged) display_fps = (double)(s_many.all_pictures - before) / seconds;
++                before = s_many.all_pictures;
++            }
+             if (!g_headless && sdl_window) {
+                 char title[256];
+                 if (display_fps > 0.0) {
+@@ -11737,6 +11798,16 @@ static NetplayVblankEpilogue sdl_vblank_present_body(void) {
                                   &g_runtime_perf.provider_poll_ticks);
      }
  
@@ -14215,7 +15369,7 @@ index c7d67636..49e25a01 100644
      {
          int ready = 0;
          const int requested = mod_runtime_disc_request(&ready);
-@@ -11760,6 +11605,7 @@ static NetplayVblankEpilogue sdl_vblank_present_body(void) {
+@@ -11760,6 +11831,7 @@ static NetplayVblankEpilogue sdl_vblank_present_body(void) {
      direct_shortcut_claim_update();
      if (!g_headless && !capture_input_only) {
          /* Pump SDL events to prevent window freeze. */
@@ -14223,7 +15377,36 @@ index c7d67636..49e25a01 100644
          psx_local_mouse_begin(sdl_window, !mouse_seat_configured() && local_mouse_live(override));
          if (!drain_host_events()) return ep;
          host_pause_service();
-@@ -12300,6 +12146,9 @@ static NetplayVblankEpilogue sdl_vblank_present_body(void) {
+@@ -12177,6 +12249,10 @@ static NetplayVblankEpilogue sdl_vblank_present_body(void) {
+         s_netplay_depth24_present_skip = 0;
+     }
+ 
++    /* TPR local: more pictures than one a VBlank are made here, while the clock is behind */
++    const bool row_out = many_row(manual_turbo_active || turbo_load_paced || turbo_loads_active || fmv_skip_active ||
++                                  psx_netplay_active() || psx_selfcheck_resim_active());
++
+     /* Offline wall-clock pacing before present. Skipped when driver vsync
+      * owns cadence (~60 Hz panel) so the two waits cannot double-block.
+      * Netplay paces in the epilogue AFTER present so Swap overlaps the
+@@ -12251,6 +12327,7 @@ static NetplayVblankEpilogue sdl_vblank_present_body(void) {
+      * tracking while > 0); this skips the Swap of each held VBlank. */
+     if (gpu_depth24_present_hold_tick())
+         return ep;
++    if (row_out) return ep;             /* TPR local: on its way already, or with the next row */
+ 
+     /* Rollback resim (§33/§47): short catch-up keeps hold-last; long catch-up
+      * periodically presents live Replay VRAM so the display shows progress
+@@ -12295,11 +12372,19 @@ static NetplayVblankEpilogue sdl_vblank_present_body(void) {
+             s_netplay_present_sim_watermark = sim;
+     }
+ 
++    return sdl_present_display(ep, manual_turbo_active, turbo_load_paced, probe_reached);
++}
++
++/* TPR local: this half of the present by itself, so a row of pictures can go through it one by one (many_row) */
++static NetplayVblankEpilogue sdl_present_display(NetplayVblankEpilogue ep, bool manual_turbo_active, bool turbo_load_paced, int &probe_reached) {
+     /* ---- Display from our VRAM ---- */
+     /* Canonical presentation/present span. It starts here and ends at function
       * exit, so skipped presents still contribute; pacer is measured above. */
      RuntimePerfSectionScope canonical_scope(&g_runtime_perf.canonical_ticks);
      probe_reached = 1;
@@ -14233,16 +15416,17 @@ index c7d67636..49e25a01 100644
      uint32_t w = 0, h = 0, present_h = 0;
      uint32_t present_w = 0;  /* display width actually presented (w + native-wide EXTRA) */
      int active_scale = 1;   /* hi-res mirror used only for 15-bit display */
-@@ -12451,6 +12300,8 @@ static NetplayVblankEpilogue sdl_vblank_present_body(void) {
+@@ -12451,6 +12536,9 @@ static NetplayVblankEpilogue sdl_vblank_present_body(void) {
           * depth24: do NOT sync_cpu (FBO readback can clobber packed RGB888) and
           * do NOT flush_cpu_uploads (MDEC already wrote the CPU mirror; forcing
           * FBO uploads every frame cut MotK intro from ~50 to ~30 FPS). */
 +        if (g_psx_motion_on && !di.depth24 && !local_viewport_crop)
 +            motion_present.on = psx_motion_present_begin((int)di.display_x, (int)di.display_y, (int)w, (int)h) != 0;
++        if (s_many.only_drawn && !motion_present.on) { gl_renderer_next_swap_at(0, 0, 0.0); return ep; }     /* the last one of the row stays */
  #ifndef PSX_SDL_NO_RENDER
          /* Netplay local viewport without native-wide columns (squash or 4:3):
           * present this peer's half straight from the high-resolution FBO.
-@@ -12825,6 +12676,20 @@ static NetplayVblankEpilogue sdl_vblank_present_body(void) {
+@@ -12825,6 +12913,20 @@ static NetplayVblankEpilogue sdl_vblank_present_body(void) {
          }
      }
      if (dst_px) sw_logical_size(true);
@@ -14263,7 +15447,7 @@ index c7d67636..49e25a01 100644
      host_osd_draw_sdl(sdl_renderer);
      /* §33: remember active rect for resim hold-last (not full 640x512). */
      s_sw_hold_src = src;
-@@ -13228,7 +13093,8 @@ extern "C" unsigned psx_video_apply_live(const PsxHostVideoSettings *next) {
+@@ -13228,7 +13330,8 @@ extern "C" unsigned psx_video_apply_live(const PsxHostVideoSettings *next) {
  
  #ifndef PSX_NO_DEBUG_TOOLS
  /* ---- Live rendering A/B keys (debug-tools builds) --------------------------
@@ -14273,7 +15457,7 @@ index c7d67636..49e25a01 100644
   * while the game runs and shows the new state on the OSD:
   *   1 internal scale 1x -> 2x -> 4x -> Match display (ceiling) -> 1x
   *   2 dynamic resolution controller   3 widescreen 16:9 native-wide / 4:3
-@@ -13248,7 +13114,7 @@ extern "C" int  gpu_texture_correction_enabled(void);
+@@ -13248,7 +13351,7 @@ extern "C" int  gpu_texture_correction_enabled(void);
  extern "C" int  gl_renderer_get_wide_fast(void);
  static int debug_toggles_on(void) {
      static int on = -1;
@@ -14282,7 +15466,7 @@ index c7d67636..49e25a01 100644
      return on;
  }
  static int s_dbg_scale_target = 0;
-@@ -13836,6 +13702,38 @@ namespace {
+@@ -13836,6 +13939,38 @@ namespace {
              std::snprintf(out->detail,sizeof(out->detail),"%s",input.status?input.status:"");return 1;
          }
          const bool explicit_image = bios_path && bios_path[0];
@@ -14321,7 +15505,24 @@ index c7d67636..49e25a01 100644
          if (!explicit_image && !s_openbios_allowed) {
              std::snprintf(out->detail, sizeof(out->detail),
                            "Select your retail BIOS image in Settings (%s).",
-@@ -20393,7 +20291,7 @@ extern "C" int psx_debug_menu_host_json(char* out, size_t cap) {
+@@ -20150,6 +20285,8 @@ void menu_settings_service(void);
+ int mh_setting_get(const char* id, char* out, int cap);
+ int mh_setting_set(const char* id, const char* value);
+ int mh_setting_reset(const char* id);
++/* Six host frames: the game draws every second one and shows it one later. */
++void mh_redraw(void) { g_ovl_redraw = 6; }
+ /* A session setting with PSX_MENU_SESSION_LAUNCHER_CHOICES: the row, and
+  * whether its value indexes the launcher's choices; 0 when the bit is set
+  * on anything but a look row. */
+@@ -20314,6 +20451,7 @@ PsxMenuHost g_menu_host = {
+     mh_session_get, mh_session_set, mh_session_enabled,
+     mh_session_choice,
+     mh_setting_get, mh_setting_set, mh_setting_reset,
++    mh_redraw,
+ };
+ 
+ int ovl_sink(const void* ev, void*) { return g_ovl && g_ovl->event ? g_ovl->event(g_ovl->ctx, ev) : 0; }
+@@ -20393,7 +20531,7 @@ extern "C" int psx_debug_menu_host_json(char* out, size_t cap) {
          psx_host_ui_capture_active(), mh_netplay_active(), v.internal_resolution,
          v.fullscreen, v.render_thread, v.frame_generation, mh_disc_count(),
          mh_disc_mounted(), host_volume_get(), g_players[0].deadzone,
@@ -14330,7 +15531,17 @@ index c7d67636..49e25a01 100644
          (int)psx_keybinds_get()->player[0].cross,
          controller_map[4].sources.empty() || controller_map[4].sources[0].kind != ControllerSource::Kind::Button
              ? -1 : controller_map[4].sources[0].id);
-@@ -20552,7 +20450,7 @@ static void host_pause_service(void) {
+@@ -20445,7 +20583,8 @@ static void host_pause_service(void) {
+         std::fprintf(stdout, "psxrecomp: in-game menu disc %d -> %d\n", disc, rc);
+     }
+     psx_host_set_ui_capture(ovl_open());
+-    const bool want = g_ovl_pause_wanted != 0 && ovl_open();
++    const bool want = g_ovl_pause_wanted != 0 && ovl_open() && g_ovl_redraw.load() <= 0;
++    if (g_ovl_redraw.load() > 0 && psx_host_pause_depth() == 0) --g_ovl_redraw;
+     if (want && !g_ovl_pause_held) g_ovl_pause_held = psx_host_pause_push("overlay") != 0;
+     else if (!want && g_ovl_pause_held) { psx_host_pause_pop(); g_ovl_pause_held = false; }
+     PsxHostVideoSettings video{};
+@@ -20552,7 +20691,7 @@ static void host_pause_service(void) {
          (void)savestate_submit_slot(slot, (req & 0x100) ? 1 : 0);
      }
      if (g_ovl_reload_binds.exchange(0)) {
@@ -14339,7 +15550,7 @@ index c7d67636..49e25a01 100644
          load_input_config(g_ovl_argv0.c_str());
          controller_deadzone = g_players[0].deadzone;   /* not input.ini's, as at the start */
          load_host_keymap(g_ovl_argv0.c_str());
-@@ -20726,9 +20624,15 @@ int main(int argc, char** argv) {
+@@ -20726,9 +20865,15 @@ int main(int argc, char** argv) {
      }
      const int regional_result = PSXRecompV4::regional::startup(argc, argv);
      if (regional_result >= 0) return regional_result;
@@ -14356,7 +15567,7 @@ index c7d67636..49e25a01 100644
      std::fprintf(stderr, "psxrecomp: main() entered\n");
      psx_stderr_async_init();   /* PSX_X_LOG_ASYNC (OFF by default) */
  #ifdef _WIN32
-@@ -20777,6 +20681,11 @@ int main(int argc, char** argv) {
+@@ -20777,6 +20922,11 @@ int main(int argc, char** argv) {
          return ok ? 0 : 1;
      }
  
@@ -14368,7 +15579,7 @@ index c7d67636..49e25a01 100644
  
      /* Install crash handlers early so they catch issues during init too.
       * Writes psx_last_run_report.json on signal/SEH/atexit/fail-fast. */
-@@ -20968,6 +20877,8 @@ int main(int argc, char** argv) {
+@@ -20968,6 +21118,8 @@ int main(int argc, char** argv) {
          } else if (std::strcmp(argv[i], "--net-session-id") == 0 && i + 1 < argc) {
              net_cfg.enabled = 1;
              net_cfg.session_id = (uint32_t)std::strtoul(argv[++i], nullptr, 10);
@@ -14377,7 +15588,7 @@ index c7d67636..49e25a01 100644
          } else if (argv[i][0] != '-') {
              /* The positional BIOS alias predates the named CLI. Consume it at
               * most once. In particular, never let a stray split argument
-@@ -21000,9 +20911,16 @@ int main(int argc, char** argv) {
+@@ -21000,9 +21152,16 @@ int main(int argc, char** argv) {
              return 2;
          }
      }
@@ -14394,7 +15605,7 @@ index c7d67636..49e25a01 100644
  
      /* Test hook: a hidden game window that still runs the launcher (and its
       * in-game menu), unlike --hidden-window. */
-@@ -21188,6 +21106,9 @@ int main(int argc, char** argv) {
+@@ -21188,6 +21347,9 @@ int main(int argc, char** argv) {
              } else if (PSX_BOARD_EXTERNAL) {
                  throw std::runtime_error("This ROM-board build requires an explicit [board] manifest");
              }
@@ -14404,7 +15615,7 @@ index c7d67636..49e25a01 100644
              game_name = gc.name;
              game_id   = gc.id;
              game_region = gc.region;
-@@ -21355,6 +21276,7 @@ int main(int argc, char** argv) {
+@@ -21355,6 +21517,7 @@ int main(int argc, char** argv) {
              g_title_scale = g_video_scale;
              g_video_dynres_min   = gc.runtime.video_dynamic_resolution_min;
              g_title_resolution.dynamic_resolution_min = g_video_dynres_min;
@@ -14412,7 +15623,7 @@ index c7d67636..49e25a01 100644
              if (gc.runtime.video_window_width > 0) {
                  g_video_win_w = gc.runtime.video_window_width;
              }
-@@ -21384,6 +21306,10 @@ int main(int argc, char** argv) {
+@@ -21384,6 +21547,10 @@ int main(int argc, char** argv) {
              g_video_pgxp_preserve_projection =
                  gc.runtime.video_pgxp_preserve_projection ? 1 : 0;
              g_video_pgxp_mod_only = gc.runtime.video_pgxp_mod_only ? 1 : 0;
@@ -14423,7 +15634,7 @@ index c7d67636..49e25a01 100644
              g_video_pgxp_depth_buffer = gc.runtime.video_pgxp_depth_buffer ? 1 : 0;
              g_video_fmv_chroma = gc.runtime.video_fmv_chroma_smoothing ? 1 : 0;
              g_video_integer_scaling = gc.runtime.video_integer_scaling ? 1 : 0;
-@@ -21794,6 +21720,10 @@ int main(int argc, char** argv) {
+@@ -21794,6 +21961,10 @@ int main(int argc, char** argv) {
               * magnitude to compensate for a game's own internal deadzone. */
              if (gc.runtime.has_anti_deadzone)
                  controller_anti_deadzone = gc.runtime.anti_deadzone;
@@ -14434,7 +15645,7 @@ index c7d67636..49e25a01 100644
              /* Console port for SCPH-1070 when offline/netplay arms multitap.
               * Most titles use Port 1; Bomberman Party Edition needs Port 2. */
              if (gc.runtime.has_multitap_port) {
-@@ -22008,7 +21938,7 @@ int main(int argc, char** argv) {
+@@ -22008,7 +22179,7 @@ int main(int argc, char** argv) {
          /* A start that skips the launcher by this setting alone is scripted
           * too: a refusal must not open a box there. */
          s_start_interactive = start_is_interactive(
@@ -14443,7 +15654,7 @@ index c7d67636..49e25a01 100644
          if (us.has_renderer) {
              /* The player's choice: only a renderer the launcher offers. */
              const auto choice = PSXRecompV4::player_saved_renderer(us.renderer, vulkan_offered);
-@@ -22408,10 +22338,14 @@ int main(int argc, char** argv) {
+@@ -22408,10 +22579,14 @@ int main(int argc, char** argv) {
       * downstream — the launcher Mods tab (gi.mods), disc patching, the
       * psx_mod_set_* callbacks — is inert until this runs. */
      {
@@ -14459,7 +15670,7 @@ index c7d67636..49e25a01 100644
              std::fprintf(stderr, "psxrecomp: mods unavailable: %s\n",
                           mod_error.c_str());
  #ifdef PSX_SPEEDRUN
-@@ -22480,11 +22414,150 @@ int main(int argc, char** argv) {
+@@ -22480,11 +22655,150 @@ int main(int argc, char** argv) {
          overlay_autocapture_set_enabled(0);
          const char *cfg_backend = deferred_overlay_backend.empty()
                  ? nullptr : deferred_overlay_backend.c_str();
@@ -14615,7 +15826,7 @@ index c7d67636..49e25a01 100644
          timing.success();
      };
  
-@@ -22743,6 +22816,8 @@ int main(int argc, char** argv) {
+@@ -22743,6 +23057,8 @@ int main(int argc, char** argv) {
                      const std::string& d = player_device[i];
                      ls.player_src[i] =
                          PSXRecompV4::launcher_source_from_device(d, launcher_offers_mouse(), launcher_offers_guncon());
@@ -14624,7 +15835,7 @@ index c7d67636..49e25a01 100644
                      /* Round to the nearest launcher percent. Truncation turned a
                       * saved 20% value (6553/32767) into 19%, which the launcher's
                       * 5% normalization then silently reduced to 15%. */
-@@ -22921,6 +22996,44 @@ int main(int argc, char** argv) {
+@@ -22921,6 +23237,44 @@ int main(int argc, char** argv) {
                  /*resume_netplay_room=*/0);
              gi.discs = rui_discs.empty() ? nullptr : rui_discs.data();
              gi.num_discs = (int)rui_discs.size();
@@ -14669,7 +15880,7 @@ index c7d67636..49e25a01 100644
              launcher_boot_timing_mark("host:setup_checks_done");
  #if defined(PSX_HAS_RECOMP_NET) && defined(PSX_HAS_LOBBY_CLIENT)
              g_lnch_netplay_game_name = game_name.empty() ? "PSX" : game_name;
-@@ -22945,9 +23058,11 @@ int main(int argc, char** argv) {
+@@ -22945,9 +23299,11 @@ int main(int argc, char** argv) {
  #endif
              char rui_out_disc[1024] = {0};
              launcher_boot_timing_mark("host:before_run_window");
@@ -14681,7 +15892,7 @@ index c7d67636..49e25a01 100644
              launcher_boot_timing_mark("host:after_run_window");
  
              lr = rui_rc;
-@@ -23005,18 +23120,17 @@ int main(int argc, char** argv) {
+@@ -23005,18 +23361,17 @@ int main(int argc, char** argv) {
                          } else if (ls.player_src[i] == 3 && launcher_offers_mouse()) {
                              player_device[i] = "mouse";
                          } else if (ls.player_src[i] == 1) {
@@ -14705,7 +15916,7 @@ index c7d67636..49e25a01 100644
                          }
                          /* Mode is resolved separately from the device, because
                           * the launcher round-trip is the SECOND way a locked
-@@ -23031,7 +23145,10 @@ int main(int argc, char** argv) {
+@@ -23031,7 +23386,10 @@ int main(int argc, char** argv) {
                           * depend on that to boot the declared pad type. */
                          player_mode[i] =
                              PSXRecompV4::resolve_player_mode_after_launcher(
@@ -14717,7 +15928,7 @@ index c7d67636..49e25a01 100644
                                  ctrl_locked_mode[i],
                                  g_mod_controller_mode_override[i]);
                          player_deadzone[i] = ls.deadzone[i] * 32767 / 100;
-@@ -23253,6 +23370,16 @@ int main(int argc, char** argv) {
+@@ -23253,6 +23611,16 @@ int main(int argc, char** argv) {
                  SDL_Quit();
                  return 0;
              }
@@ -14734,7 +15945,7 @@ index c7d67636..49e25a01 100644
              if (lr == 0) {
                  if (ls.netplay_launch.enabled) {
                      net_cfg.enabled = 1;
-@@ -23468,6 +23595,7 @@ int main(int argc, char** argv) {
+@@ -23468,6 +23836,7 @@ int main(int argc, char** argv) {
           * offline mod selection is left untouched. */
          PSXRecompV4::HostLaunchTimingScope timing(HOST_LAUNCH_RUNTIME_COMMIT);
          std::string mod_error;
@@ -14742,7 +15953,7 @@ index c7d67636..49e25a01 100644
          if (net_cfg.enabled) {
              if (!netplay_commit_mods(resolved_disc, &mod_error)) {
                  std::fprintf(stderr,
-@@ -23479,13 +23607,22 @@ int main(int argc, char** argv) {
+@@ -23479,13 +23848,22 @@ int main(int argc, char** argv) {
                      "A netplay match runs without mods, and they could not be "
                      "switched off, so the match cannot start.\n\n" + mod_error);
              }
@@ -14766,7 +15977,7 @@ index c7d67636..49e25a01 100644
      }
      /* Session start: every session runs this after its mod commit or netplay
       * clear -- the first boot here, and the lobby rematch, which re-enters at
-@@ -23899,8 +24036,7 @@ session_reboot:
+@@ -23899,8 +24277,7 @@ session_reboot:
           * and clamps there to the driver's texture limits and a memory budget
           * (gl_scale_limits.h), so only its compile-time bound applies here.
           * Software keeps a CPU mirror of 1 MiB*S^2 and Vulkan accepts 1..4. */
@@ -14776,7 +15987,7 @@ index c7d67636..49e25a01 100644
          if (g_video_scale > ceiling) {
              std::fprintf(stdout, "psxrecomp: supersampling %dx clamped to %dx "
                           "(%s maximum)\n", g_video_scale, ceiling,
-@@ -23978,6 +24114,9 @@ session_reboot:
+@@ -23978,6 +24355,9 @@ session_reboot:
       * psx_pgxp_session_arm alongside the fields above. */
      pgxp_cfg.player_cpu_mode_set = g_player_pgxp_cpu_set,
          pgxp_cfg.player_culling = g_player_pgxp_culling;
@@ -14786,7 +15997,7 @@ index c7d67636..49e25a01 100644
      PSXPgxpSessionInputs pgxp_in{};
      const PSXPgxpSessionArm pgxp_arm = psx_pgxp_session_arm(&pgxp_cfg, &pgxp_in);
      if (pgxp_in.env_geometry >= 0) g_video_geometry_correction = pgxp_in.env_geometry;
-@@ -24070,7 +24209,7 @@ session_reboot:
+@@ -24070,7 +24450,7 @@ session_reboot:
      }
      /* Present-time screen-colour model (verified-enhancement LUT). Default raw
       * is byte-identical; PSX_SCREEN env overrides this at scanout. */
@@ -14795,7 +16006,7 @@ index c7d67636..49e25a01 100644
      if (const int ir = effective_internal_resolution(); ir != PSX_IR_UNSET) {
          const char* lbl = psx_ir_label_for(ir);
          char custom[32];
-@@ -24467,6 +24606,7 @@ session_reboot:
+@@ -24467,6 +24847,7 @@ session_reboot:
          gl_renderer_set_bloom(g_video_bloom);
          gl_renderer_set_post_shader(g_video_post_shader.c_str());
          g_gl_active = gl_renderer_init_context(s_headless_gl_window) != 0;
@@ -14803,7 +16014,7 @@ index c7d67636..49e25a01 100644
          if (!g_gl_active || gr_backend() != GR_BACKEND_OPENGL ||
              !(SDL_GetWindowFlags(s_headless_gl_window) & SDL_WINDOW_HIDDEN)) {
              std::fprintf(stderr, "psxrecomp: hidden OpenGL validation unavailable; refusing fallback\n");
-@@ -24522,6 +24662,7 @@ session_reboot:
+@@ -24522,6 +24903,7 @@ session_reboot:
                              "cannot start.\n\nSDL_Init: ") + SDL_GetError());
          }
      }
@@ -14811,7 +16022,7 @@ index c7d67636..49e25a01 100644
      load_input_config(argv[0]);
      /* The launcher / settings.toml / game.toml deadzone (when set) is the
       * user-facing authority; apply it over the input.ini value here, after
-@@ -24646,6 +24787,14 @@ session_reboot:
+@@ -24646,6 +25028,14 @@ session_reboot:
          game_w, game_h,
          win_flags
      );
@@ -14826,7 +16037,7 @@ index c7d67636..49e25a01 100644
      if (!sdl_window) {
          std::fprintf(stderr, "SDL_CreateWindow failed: %s\n", SDL_GetError());
          return refuse_start("video_init", "Game window could not be opened",
-@@ -24719,6 +24868,7 @@ session_reboot:
+@@ -24719,6 +25109,7 @@ session_reboot:
          gl_renderer_set_bloom(g_video_bloom);
          gl_renderer_set_post_shader(g_video_post_shader.c_str());
          g_gl_active = (gl_renderer_init_context(sdl_window) != 0);
@@ -14834,7 +16045,7 @@ index c7d67636..49e25a01 100644
          dynres_setup();
          psx_video_current(&g_video_boot);  /* boot snapshot for restart-only rows */
          recomp_overlay_setup(argv[0], s_picker_game_name, disc_path_str,
-@@ -24853,6 +25003,12 @@ session_reboot:
+@@ -24853,6 +25244,12 @@ session_reboot:
      sdl_renderer = SDL_CreateRenderer(sdl_window, -1, rflags);
      if (!sdl_renderer)
          sdl_renderer = SDL_CreateRenderer(sdl_window, -1, SDL_RENDERER_ACCELERATED);
@@ -14847,7 +16058,7 @@ index c7d67636..49e25a01 100644
      if (!sdl_renderer) {
          std::fprintf(stderr, "SDL_CreateRenderer failed: %s\n", SDL_GetError());
          return refuse_start("video_init", "Game window could not be opened",
-@@ -25765,6 +25921,8 @@ soft_return_lobby:
+@@ -25765,6 +26162,8 @@ soft_return_lobby:
                  const std::string& d = player_device[i];
                  ls.player_src[i] =
                      PSXRecompV4::launcher_source_from_device(d, launcher_offers_mouse(), launcher_offers_guncon());
@@ -14856,7 +16067,7 @@ index c7d67636..49e25a01 100644
                  /* The running one: an in-game menu may have changed it. */
                  player_deadzone[i] = g_players[i].deadzone;
                  ls.deadzone[i] =
-@@ -25822,12 +25980,16 @@ soft_return_lobby:
+@@ -25822,12 +26221,16 @@ soft_return_lobby:
              /*resume_netplay_room=*/rui_resume_room);
          gi.discs = rui_discs.empty() ? nullptr : rui_discs.data();
          gi.num_discs = (int)rui_discs.size();
@@ -14873,7 +16084,7 @@ index c7d67636..49e25a01 100644
  
          if (rui_rc == 1) {
              /* User closed the launcher — leave the lobby and exit. */
-@@ -25839,12 +26001,21 @@ soft_return_lobby:
+@@ -25839,12 +26242,21 @@ soft_return_lobby:
              SDL_Quit();
              return 0;
          }
@@ -14896,7 +16107,7 @@ index c7d67636..49e25a01 100644
              host_volume_set(ls.volume);
              if (rui_out_disc[0]) {
                  resolved_disc = normalize_disc_path_for_launch(rui_out_disc);
-@@ -25919,16 +26090,15 @@ soft_return_lobby:
+@@ -25919,16 +26331,15 @@ soft_return_lobby:
                          } else if (ls.player_src[i] == 3 && launcher_offers_mouse()) {
                              player_device[i] = "mouse";
                          } else if (ls.player_src[i] == 1) {
@@ -14918,7 +16129,7 @@ index c7d67636..49e25a01 100644
                      }
                      /* Same resolution as the first launcher-exit path. The
                       * override here is the previous session's; the rematch's
-@@ -25936,7 +26106,10 @@ soft_return_lobby:
+@@ -25936,7 +26347,10 @@ soft_return_lobby:
                       * and applies the new session's override over this. */
                      player_mode[i] =
                          PSXRecompV4::resolve_player_mode_after_launcher(
@@ -14946,7 +16157,7 @@ index be62382f..38754af4 100644
          !pst_r_bytes(&r, mdec.uv_quant, 64u))
          return 0;
 diff --git a/runtime/src/memcard.c b/runtime/src/memcard.c
-index a523b7a4..acef2202 100644
+index a523b7a4..b6575ede 100644
 --- a/runtime/src/memcard.c
 +++ b/runtime/src/memcard.c
 @@ -40,6 +40,8 @@ typedef struct {
@@ -14958,7 +16169,7 @@ index a523b7a4..acef2202 100644
      uint8_t* extension;
      uint32_t extension_size;
      int extension_read_failed;
-@@ -49,6 +51,12 @@ typedef struct {
+@@ -49,10 +51,21 @@ typedef struct {
  } MemCard;
  
  static MemCard cards[MAX_CARDS];
@@ -14971,7 +16182,16 @@ index a523b7a4..acef2202 100644
  static MemcardExtensionLoad extension_load;
  static MemcardExtensionSave extension_save;
  /* Replay playback: the player's cards, put back by memcard_replay_end. */
-@@ -259,7 +267,7 @@ void memcard_init_slots(const char* dir, const MemcardSlotConfig slots[2]) {
+ static MemCard player_cards[MAX_CARDS];
++
++const char *memcard_file(int card)
++{
++    return card >= 0 && card < MAX_CARDS && cards[card].present ? cards[card].filepath : "";
++}
+ static int replay_active;
+ 
+ void memcard_set_extension_codec(MemcardExtensionLoad load,
+@@ -259,7 +272,7 @@ void memcard_init_slots(const char* dir, const MemcardSlotConfig slots[2]) {
  
      for (int i = 0; i < MAX_CARDS; i++) {
          cards[i].present = 0;
@@ -14980,7 +16200,7 @@ index a523b7a4..acef2202 100644
  
          const int enabled = slots ? slots[i].enabled : 1;
          const char* path  = slots ? slots[i].path : NULL;
-@@ -375,10 +383,36 @@ int memcard_write_sector(int card, int sector, const uint8_t* buf) {
+@@ -375,10 +388,36 @@ int memcard_write_sector(int card, int sector, const uint8_t* buf) {
      if (sector < 0 || sector >= MEMCARD_SECTORS) return -1;
  
      memcpy(cards[card].data + sector * MEMCARD_SECTOR_SIZE, buf, MEMCARD_SECTOR_SIZE);
@@ -15017,7 +16237,7 @@ index a523b7a4..acef2202 100644
  void memcard_flush(int card) {
      if (card < 0 || card >= MAX_CARDS) return;
      if (!cards[card].dirty) return;
-@@ -392,6 +426,11 @@ void memcard_flush(int card) {
+@@ -392,6 +431,11 @@ void memcard_flush(int card) {
          c->flush_result = -2;
          return;
      }
@@ -15029,7 +16249,7 @@ index a523b7a4..acef2202 100644
      if (extension_save) {
          updated = (uint8_t*)malloc(MEMCARD_EXTENSION_MAX);
          if (!updated) { c->flush_result = -1; return; }
-@@ -406,7 +445,7 @@ void memcard_flush(int card) {
+@@ -406,7 +450,7 @@ void memcard_flush(int card) {
      }
      c->flush_result = publish_card(c, tail, size);
      if (c->flush_result == 0) {
@@ -15038,7 +16258,7 @@ index a523b7a4..acef2202 100644
          if (updated) {
              free(c->extension);
              c->extension = updated;
-@@ -483,14 +522,14 @@ int memcard_store_block_file(int card, const uint8_t name[20], const uint8_t *da
+@@ -483,14 +527,14 @@ int memcard_store_block_file(int card, const uint8_t name[20], const uint8_t *da
      }
      memcpy(file, data, MEMCARD_BLOCK_BYTES);
      if (replay_active) return 0;
@@ -15055,7 +16275,7 @@ index a523b7a4..acef2202 100644
      notify_extension_load(card);
      return c->flush_result;
  }
-@@ -546,7 +585,7 @@ int memcard_import_raw(int card, const uint8_t *src) {
+@@ -546,7 +590,7 @@ int memcard_import_raw(int card, const uint8_t *src) {
      discard_extension(&cards[card]);
      notify_extension_load(card);
      cards[card].present = 1;
@@ -15064,7 +16284,7 @@ index a523b7a4..acef2202 100644
      memcard_flush(card);
      return cards[card].flush_result;
  }
-@@ -562,7 +601,7 @@ int memcard_rebind_dir(const char *dir) {
+@@ -562,7 +606,7 @@ int memcard_rebind_dir(const char *dir) {
          if (bind_file(&cards[i], NULL, dir) != 0) result = -1;
          /* Force a flush of current RAM into the sandbox path when dirty or
           * when establishing the guest mirror for the first time. */
@@ -15073,7 +16293,7 @@ index a523b7a4..acef2202 100644
          memcard_flush(i);
      }
      return result;
-@@ -597,7 +636,7 @@ int memcard_rebind_path(int card, const char *path) {
+@@ -597,7 +641,7 @@ int memcard_rebind_path(int card, const char *path) {
      }
      cards[card].filepath[0] = '\0';
      cards[card].present = 0;
@@ -15082,7 +16302,7 @@ index a523b7a4..acef2202 100644
      return named ? -1 : 0;
  }
  
-@@ -610,7 +649,7 @@ int memcard_reload_bound(void) {
+@@ -610,7 +654,7 @@ int memcard_reload_bound(void) {
          if (cards[i].filepath[0] == '\0') {
              discard_extension(&cards[i]);
              cards[i].present = 0;
@@ -15091,7 +16311,7 @@ index a523b7a4..acef2202 100644
              continue;
          }
          f = open_card(cards[i].filepath, &missing);
-@@ -618,16 +657,16 @@ int memcard_reload_bound(void) {
+@@ -618,16 +662,16 @@ int memcard_reload_bound(void) {
          if (!f) {
              discard_extension(&cards[i]);
              cards[i].present = 0;
@@ -15111,8 +16331,81 @@ index a523b7a4..acef2202 100644
          }
          fclose(f);
      }
+diff --git a/runtime/src/menu_player_settings.inc b/runtime/src/menu_player_settings.inc
+index bc02b57f..54ebef87 100644
+--- a/runtime/src/menu_player_settings.inc
++++ b/runtime/src/menu_player_settings.inc
+@@ -4,11 +4,17 @@
+  * Part of main.cpp. */
+ namespace {
+ 
++/* TPR local. The look settings (host_enhancements.h): the running renderer takes them all. */
++bool menu_setting_look(const std::string& id) {
++    return id == "video.crt_filter" || id == "video.scanlines" || id == "video.antialiasing" ||
++           id == "video.texture_filtering" || id == "video.fmv_filter" ||
++           id == "video.antialiasing_mode" || id == "video.dithering";
++}
+ /* What only changes this player's own picture and sound stays open online. */
+ bool menu_setting_local(const std::string& id) {
+     return id == "video.fullscreen" || id == "video.vsync" || id == "video.window_width" ||
+            id == "audio.volume" || id == "video.antialiasing_mode" || id == "video.dithering" ||
+-           id == "video.integer_scaling";
++           id == "video.integer_scaling" || menu_setting_look(id) || id == "video.wobble_fix";
+ }
+ bool menu_setting_resolution(const std::string& id) {
+     return id == "video.internal_resolution" || id == "video.dynamic_resolution" || id == "video.supersample";
+@@ -62,12 +68,23 @@ void menu_setting_apply(const std::string& id, const std::string& value) {
+         }
+     } else if (id == "audio.volume") {
+         host_volume_set(number);
+-    } else if (id == "video.antialiasing_mode") {
+-        g_video_post_aa = std::max(0, ovl_look_id_index(kOvlAaIds, value));
++    } else if (menu_setting_look(id)) {
++        /* As at the session's start: the player's choice, the whole look from it, then the renderer. */
++        (void)psx_host_enh_player_set(id.c_str(), value.c_str());
++        psx_host_enh_reset();
++        session_host_look();
++        apply_screen_kind();
++        psx_video_set_scanlines(g_video_scanlines ? 1 : 0, g_video_scanline_strength);
++        gr_set_texture_filter(session_texture_filter(g_mod_texfilter));
+         (void)gl_renderer_set_post_aa(g_video_post_aa);
+-    } else if (id == "video.dithering") {
+-        g_video_dithering = std::max(0, ovl_look_id_index(kOvlDitherIds, value));
+         gl_renderer_set_dithering(g_video_dithering);
++    } else if (id == "video.wobble_fix") {
++        /* The one switch stands for all of it (pgxp_session.cpp). */
++        g_video_wobble_fix = on ? 1 : 0;
++        gte_geometry_correction_set(on);
++        gpu_texture_correction_set(on);
++        pgxp_set_cpu_mode(on);
++        pgxp_set_preserve_projection(on);
+     } else if (id == "video.integer_scaling") {
+         g_video_integer_scaling = on;
+         gl_renderer_set_integer_scaling(g_video_integer_scaling);
+diff --git a/runtime/src/mod_builtin_speed.c b/runtime/src/mod_builtin_speed.c
+index c48dceea..2eebb716 100644
+--- a/runtime/src/mod_builtin_speed.c
++++ b/runtime/src/mod_builtin_speed.c
+@@ -63,6 +63,17 @@ static void builtin_cd_speed_activate(void) {
+         (unsigned)speed_option_number(PKG_CD, "cd-speed", "multiplier", 4), 0u);
+ }
+ 
++/* TPR local. The title's settings menu switches both while the game runs. */
++void psx_mod_speed_apply_live(void);
++void psx_builtin_fast_loading(int on) {
++    if (on) builtin_fast_loading_activate(); else (void)psx_mod_set_load_acceleration(1u, 0u);
++    psx_mod_speed_apply_live();
++}
++void psx_builtin_cd_speed(int on) {
++    if (on) builtin_cd_speed_activate(); else (void)psx_mod_set_disc_speed(1u, 0u);
++    psx_mod_speed_apply_live();
++}
++
+ PSX_MOD_CONSTRUCTOR(psx_register_builtin_speed_plugins) {
+     (void)psx_mod_register_activation_plugin(
+         "psx.fast-loading", builtin_fast_loading_activate);
 diff --git a/runtime/src/mod_packages.cpp b/runtime/src/mod_packages.cpp
-index 07e5fbb1..89e3ddc5 100644
+index 07e5fbb1..4e613fc4 100644
 --- a/runtime/src/mod_packages.cpp
 +++ b/runtime/src/mod_packages.cpp
 @@ -237,6 +237,12 @@ SemVer parse_semver(const std::string& text) {
@@ -15241,6 +16534,15 @@ index 07e5fbb1..89e3ddc5 100644
          if (cfg.contains("derived_disc")) {
              if (feature_style)
                  throw std::runtime_error(
+@@ -3162,7 +3274,7 @@ bool ModPackageManager::load_state(std::string* error) {
+     quick_visibility_.clear();
+     sources_.clear();
+     const fs::path path = root_ / "state.toml";
+-    if (!fs::exists(path)) return true;
++    if (!(has_state_file_ = fs::exists(path))) return true;
+     try {
+         const toml::value cfg = toml::parse(path.string());
+         const int64_t version = toml::find<int64_t>(cfg, "format_version");
 @@ -3339,6 +3451,105 @@ bool ModPackageManager::save_state(std::string* error) const {
      return true;
  }
@@ -15281,7 +16583,7 @@ index 07e5fbb1..89e3ddc5 100644
 +            (eq == std::string::npos || close < eq)) {
 +            section = trimmed(line.substr(open + 1, close - open - 1));
 +            for (char& c : section) c = (char)std::tolower((unsigned char)c);
-+            has_last = has_last || section == kLastStart;
++            has_last = has_last || (section == kLastStart && has_state_file_);   /* without state.toml this file has the only word */
 +            continue;
 +        }
 +        if (eq == std::string::npos || section.empty()) continue;
@@ -15437,7 +16739,7 @@ index 07e5fbb1..89e3ddc5 100644
              // Launcher previews must not ask players to select files that the
              // preparer creates on Play. Runtime commits always validate them.
 diff --git a/runtime/src/mod_runtime.cpp b/runtime/src/mod_runtime.cpp
-index 6685f05f..28c1b2b6 100644
+index 6685f05f..f7c6a8a4 100644
 --- a/runtime/src/mod_runtime.cpp
 +++ b/runtime/src/mod_runtime.cpp
 @@ -12,6 +12,7 @@
@@ -15911,7 +17213,15 @@ index 6685f05f..28c1b2b6 100644
      using namespace PSXRecompV4;
      ++g_mod_vblanks;
      RuntimeMods& s = state();
-@@ -4820,6 +5150,8 @@ static bool mod_host_output_write_blocked(void) {
+@@ -4169,6 +4499,7 @@ extern "C" int psx_mod_save_selection(void) {
+         std::fprintf(stderr, "psxrecomp: mods: could not save state.toml: %s\n", error.c_str());
+         return 0;
+     }
++    write_switches(s);   /* an outside launcher shows it before the next start too */
+     if (!record_selection_file(s, s.loaded_catalog)) s.catalog_stamped = false;
+     return 1;
+ }
+@@ -4820,6 +5151,8 @@ static bool mod_host_output_write_blocked(void) {
  extern "C" int psx_mod_function_entry(CPUState* cpu, uint32_t address) {
      using namespace PSXRecompV4;
      if (!g_psx_mod_function_entry_hooks || !cpu) return 0;
@@ -15920,7 +17230,7 @@ index 6685f05f..28c1b2b6 100644
      RuntimeMods& s = state();
      if (mod_plan_hooks_parked()) {
          run_host_output_hooks(cpu, address);
-@@ -4864,6 +5196,7 @@ extern "C" int psx_mod_function_entry_has_hook(uint32_t address) {
+@@ -4864,6 +5197,7 @@ extern "C" int psx_mod_function_entry_has_hook(uint32_t address) {
              [](const auto& hook, uint32_t value) { return hook.key < value; });
          return it != table.end() && it->key == key;
      };
@@ -15928,7 +17238,7 @@ index 6685f05f..28c1b2b6 100644
      return has_key(active_function_entry_hooks()) ||
             (has_key(game_netplay_entry_hooks()) && game_netplay_hooks_enabled());
  }
-@@ -5091,3 +5424,4 @@ extern "C" int psx_mod_feature_set_option(const char* package_id, const char* fe
+@@ -5091,3 +5425,4 @@ extern "C" int psx_mod_feature_set_option(const char* package_id, const char* fe
                                            const char* option_id, const char* value) {
      return PSXRecompV4::feature_set_option_impl(package_id, feature_id, option_id, value);
  }
@@ -17367,6 +18677,46 @@ index 9cb91d85..6aff5b31 100644
      values["video.geometry_correction"]=player_setting_flag(g_video_geometry_correction!=0);
      values["video.perspective_texturing"]=player_setting_flag(g_video_perspective_texturing!=0);
      values["video.internal_resolution"]=psx_ir_id_for(PSX_HOST_ENH_RESOLUTION_DEFAULT);
+diff --git a/runtime/src/present_thread.c b/runtime/src/present_thread.c
+index 06ed53c1..e1e7913a 100644
+--- a/runtime/src/present_thread.c
++++ b/runtime/src/present_thread.c
+@@ -85,6 +85,8 @@ static struct {
+     PtStats  st;
+ } P;
+ static int s_pt_inited = 0;
++static volatile int s_pt_order = 0;            /* TPR local: pt_keep_order */
++void pt_keep_order(int on) { s_pt_order = on ? 1 : 0; }
+ 
+ static void *present_loop(void) {
+     int ok = P.cfg.ctx(P.cfg.user, 1);
+@@ -111,11 +113,16 @@ static void *present_loop(void) {
+          * without an expiry is always presented. */
+         int skip = 0;
+         while (at && !P.stop) {
+-            if (P.q_len && expire) { skip = 1; break; }
++            if (P.q_len && expire && !s_pt_order) { skip = 1; break; }
+             const uint64_t t = now_ns();
+             if (t >= at) break;
+             const uint64_t left = at - t;
+             mtx_unlock(&P.mtx);
++            if (s_pt_order) {             /* a row's picture has the middle of a refresh to be shown in: no need to spin */
++                sleep_us(left > 2000000 ? 1000 : left > 100000 ? left / 1000 - 50 : 50);
++                mtx_lock(&P.mtx);
++                continue;
++            }
+             if (left > 1500000) {
+                 /* 1 ms steps: a newer submission is noticed promptly. */
+                 sleep_us(left - 1000000 > 1000000 ? 1000 : (left - 1000000) / 1000);
+@@ -127,7 +134,7 @@ static void *present_loop(void) {
+             if (P.q_len && expire) skip = 1;
+             break;
+         }
+-        if (!skip && expire && now_ns() >= expire) skip = 1;
++        if (!skip && expire && now_ns() >= expire && (!s_pt_order || P.q_len)) skip = 1;
+         if (skip) {
+             P.st.skipped++;
+             if (ready && P.cfg.dispose) P.cfg.dispose(P.cfg.user, ready);
 diff --git a/runtime/src/psx_fiber.c b/runtime/src/psx_fiber.c
 index a379eca0..29697baf 100644
 --- a/runtime/src/psx_fiber.c
@@ -17616,10 +18966,10 @@ index 6995cdb1..e24f2dd2 100644
      const PsxPlayerBinds *pb = player_binds_c(player);
 diff --git a/runtime/src/psx_motion.c b/runtime/src/psx_motion.c
 new file mode 100644
-index 00000000..ebfd87ff
+index 00000000..747bb1cb
 --- /dev/null
 +++ b/runtime/src/psx_motion.c
-@@ -0,0 +1,519 @@
+@@ -0,0 +1,538 @@
 +/* psx_motion.c - the motion record (psx_motion.h): each picture's projected vertices and GP0 commands, and
 + * which vertex each polygon corner came from. */
 +#include "psx_motion.h"
@@ -17796,6 +19146,23 @@ index 00000000..ebfd87ff
 +const PsxMotionPicture *psx_motion_shown(void) { return mo_pic(2); }
 +const PsxMotionPicture *psx_motion_next(void) { return mo_pic(1); }
 +uint32_t psx_motion_presents(void) { return s_presents; }
++
++static int s_many, s_row, s_more, s_drew;          /* psx_motion_set_rate; a row is being made; not its first; the last present */
++static float s_share = 0.5f;
++void  psx_motion_set_rate(int many) { s_many = many ? 1 : 0; }
++int   psx_motion_rate_wanted(void) { return s_many; }
++int   psx_motion_rate(void) { return s_many && g_psx_motion_on && s_on_present; }
++void  psx_motion_set_share(float share, int more) {
++    s_row = share >= 0.0f;                         /* below 0: no row, one picture in the middle */
++    s_share = s_row ? share : 0.5f;
++    s_more = s_row && more;
++    s_drew = 0;
++}
++float psx_motion_share(void) { return s_share; }
++int   psx_motion_in_row(void) { return s_row; }
++int   psx_motion_same_two(void) { return s_more; }
++int   psx_motion_drew(void) { return s_drew; }
++void  psx_motion_not_presented(void) { ++s_presents; }
 +
 +/* ---- where a word is remembered ---- */
 +static MoTag *mo_at(uint32_t addr) {
@@ -18117,8 +19484,9 @@ index 00000000..ebfd87ff
 +}
 +
 +int psx_motion_present_begin(int x, int y, int w, int h) {
++    s_drew = 0;
 +    if (!g_psx_motion_on) return 0;
-+    ++s_presents;
++    if (!s_more) ++s_presents;
 +    if (!s_on_present) return 0;
 +    s_area[0] = x; s_area[1] = y; s_area[2] = w; s_area[3] = h;
 +    s_saved = s_keep_textures = 0;
@@ -18126,7 +19494,8 @@ index 00000000..ebfd87ff
 +    const int drew = s_on_present(x, y, w, h);
 +    s_in_present = 0;
 +    if (s_saved > 0 && !drew) { psx_motion_present_end(); return 0; }    /* thought better of it */
-+    return s_saved > 0;
++    s_drew = s_saved > 0;
++    return s_drew;
 +}
 +
 +void psx_motion_present_end(void) {
@@ -18141,10 +19510,10 @@ index 00000000..ebfd87ff
 +}
 diff --git a/runtime/src/psx_padmap.cpp b/runtime/src/psx_padmap.cpp
 new file mode 100644
-index 00000000..9c862b64
+index 00000000..7e599a76
 --- /dev/null
 +++ b/runtime/src/psx_padmap.cpp
-@@ -0,0 +1,587 @@
+@@ -0,0 +1,633 @@
 +/* psx_padmap: input.ini, which button of a controller presses which PlayStation button. See psx_padmap.h. */
 +#include "psx_padmap.h"
 +
@@ -18353,7 +19722,7 @@ index 00000000..9c862b64
 +
 +std::vector<Line> lines_of(const std::string& text) {
 +    std::vector<Line> lines;
-+    size_t at = 0;
++    size_t at = text.compare(0, 3, "\xEF\xBB\xBF") == 0 ? 3 : 0;   /* the mark an editor can put before the first line */
 +    while (at < text.size()) {
 +        size_t nl = text.find('\n', at);
 +        const bool has = nl != std::string::npos;
@@ -18650,6 +20019,52 @@ index 00000000..9c862b64
 +    return text_of(lines);
 +}
 +
++/* The word this file has for a button's place: every one a slot has as its default. "" for the others (the guide button). */
++static std::string word_of(const ControllerSource& source) {
++    if (source.letter) return std::string(1, source.letter);
++    for (const Slot& s : kSlots) {
++        std::vector<ControllerSource> one;
++        std::vector<std::string> unknown;
++        if (controller_map_parse_value(s.text, one, unknown) == PadValue::Buttons && same_sources(one, { source })) return s.text;
++    }
++    return "";
++}
++
++static void put_both(std::vector<Line>& lines, const std::string& guid, int slot, const std::string& value) {
++    if (!values_in(lines, "mapping").found) {
++        if (!lines.empty() && lines.back().eol.empty()) lines.back().eol = "\n";
++        lines.push_back({ "[mapping]", lines.empty() ? "\n" : lines[0].eol });
++    }
++    put_value(lines, "mapping", slot, value);
++    if (!guid.empty()) put_value(lines, "mapping." + guid, slot, value);
++}
++
++std::string input_ini_bind(const std::string& text, const std::string& guid, const std::string& slot,
++                           const ControllerSource& source) {
++    const std::string word = word_of(source);
++    const int mine = slot_of(slot);
++    if (word.empty() || mine < 0) return text;
++    const InputIni ini = input_ini_parse(text);
++    const auto own = ini.own.find(guid);
++    const ControllerMap& map = own != ini.own.end() ? own->second : ini.shared;
++    std::string had;
++    for (const ControllerSource& s : map[mine].sources) had += (had.empty() ? "" : ", ") + word_of(s);
++    std::vector<Line> lines = lines_of(text);
++    for (int i = 0; i < kControllerMapN; ++i) {
++        const std::vector<ControllerSource>& theirs = map[i].sources;
++        if (i != mine && std::any_of(theirs.begin(), theirs.end(), [&](const ControllerSource& s) { return s.kind == source.kind && s.id == source.id; }))
++            put_both(lines, guid, i, had.empty() ? "none" : had);
++    }
++    put_both(lines, guid, mine, word);
++    return text_of(lines);
++}
++
++std::string input_ini_standard(const std::string& text, const std::string& guid) {
++    std::vector<Line> lines = lines_of(text);
++    for (int i = 0; i < kControllerMapN; ++i) put_both(lines, guid, i, kSlots[i].text);
++    return text_of(lines);
++}
++
 +#if defined(PSX_SDL3)
 +/* Where this controller has the letter, or `place` when it has none of the four (a DualSense). */
 +static int button_with_letter(SDL_GameController* h, char letter, int place) {
@@ -18816,7 +20231,7 @@ index 22ef4783..bf794f8f 100644
      scaled_y = (int)lround(raw_y * scale);
  
 diff --git a/runtime/src/savestate.c b/runtime/src/savestate.c
-index 7e1b2350..37921a00 100644
+index 7e1b2350..97b3eae6 100644
 --- a/runtime/src/savestate.c
 +++ b/runtime/src/savestate.c
 @@ -7,6 +7,7 @@
@@ -18827,7 +20242,27 @@ index 7e1b2350..37921a00 100644
  #include <recomp_persistence/atomic_file.h>
  #include "memcard.h"
  #include "mod_netplay.h"
-@@ -842,6 +843,11 @@ int savestate_slot_compatible(int slot, char* reason, size_t reason_cap) {
+@@ -615,7 +616,7 @@ static int slot_file_path(int slot, int disc, const char* extension, char* out,
+     if (!out || cap == 0) return 0;
+     out[0] = '\0';
+     if (!s_configured || !s_content_scope_valid) return 0;
+-    if (slot < 0 || slot > SAVESTATE_QUICK_SLOT) return 0;
++    if (slot < 0 || slot > SAVESTATE_LAST_SLOT) return 0;
+     if (disc >= 1)
+         snprintf(disc_token, sizeof(disc_token), "_disc%d", disc);
+     else
+@@ -626,6 +627,10 @@ static int slot_file_path(int slot, int disc, const char* extension, char* out,
+         length = snprintf(out, cap, "%s%sstate_%08X%s%s_quick.%s",
+                  s_dir, (s_dir[0] ? "/" : ""), (unsigned)s_entry_pc,
+                  disc_token, s_content_token, extension);
++    else if (slot >= SAVESTATE_AUTO_SLOT)
++        length = snprintf(out, cap, "%s%sstate_%08X%s%s_auto%d.%s",
++                 s_dir, (s_dir[0] ? "/" : ""), (unsigned)s_entry_pc,
++                 disc_token, s_content_token, slot - SAVESTATE_AUTO_SLOT + 1, extension);
+     else
+         length = snprintf(out, cap, "%s%sstate_%08X%s%s_slot%02d.%s",
+              s_dir, (s_dir[0] ? "/" : ""), (unsigned)s_entry_pc,
+@@ -842,6 +847,11 @@ int savestate_slot_compatible(int slot, char* reason, size_t reason_cap) {
      else
          ok = boot_state_check_buffer(data, size, s_bios_checksum, s_entry_pc,
                                       reason, reason_cap);
@@ -18839,7 +20274,25 @@ index 7e1b2350..37921a00 100644
      free(data);
      return ok;
  }
-@@ -1462,9 +1468,12 @@ void savestate_poll(CPUState* cpu, uint32_t resume_pc) {
+@@ -959,7 +969,7 @@ static int request_save_inner(int slot) {
+         psx_frontend_on_savestate_refused(0, slot, "Save states are not available yet");
+         return 0;
+     }
+-    if (slot < 0 || slot > SAVESTATE_QUICK_SLOT) return 0;
++    if (slot < 0 || slot > SAVESTATE_LAST_SLOT) return 0;
+     s_save_failed = 0;
+     s_last_save_pc = 0; /* block netplay transfer until this write stamps a PC */
+     s_save_defer_slot = -1;
+@@ -981,7 +991,7 @@ static int request_load_inner(int slot) {
+         psx_frontend_on_savestate_refused(1, slot, "Save states are not available yet");
+         return 0;
+     }
+-    if (slot < 0 || slot > SAVESTATE_QUICK_SLOT) return 0;
++    if (slot < 0 || slot > SAVESTATE_LAST_SLOT) return 0;
+     if (!psx_scheduler_state_restore_allowed()) {
+         /* LLE (host-fiber) mode: the restore longjmp target lives on the
+          * scheduler fiber; cross-fiber unwind is unsafe. HLE is the default. */
+@@ -1462,9 +1472,12 @@ void savestate_poll(CPUState* cpu, uint32_t resume_pc) {
              }
              if (!loaded) {
                  if (!refusal[0] && !state_file_loadable(path, reason, sizeof(reason)) &&
@@ -18849,7 +20302,7 @@ index 7e1b2350..37921a00 100644
 +                    reason[0]) {
 +                    /* What it says on screen depends on what doesn't fit (other mods, an older version, another BIOS). */
 +                    savestate_refusal_text(refusal, sizeof(refusal),
-+                                           slot == SAVESTATE_QUICK_SLOT ? 0 : slot + 1, reason);
++                                           slot >= SAVESTATE_AUTO_SLOT ? -1 : slot == SAVESTATE_QUICK_SLOT ? 0 : slot + 1, reason);
 +                    fprintf(stderr, "savestate: slot %d does not fit: %s\n", slot, reason);
 +                }
                  fprintf(stderr,
@@ -18975,6 +20428,37 @@ index 2ccadb01..86719618 100644
              int width = 0, height = 0, channels = 0;
              std::unique_ptr<stbi_uc, decltype(&stbi_image_free)> pixels(
                  stbi_load_from_memory(encoded, static_cast<int>(encoded_size),
+diff --git a/runtime/src/ws_same_place.c b/runtime/src/ws_same_place.c
+new file mode 100644
+index 00000000..5dacf4cf
+--- /dev/null
++++ b/runtime/src/ws_same_place.c
+@@ -0,0 +1,25 @@
++/* ws_same_place.c - TPR local: a title that lays its last picture over the new one, 1:1 and at the same place (a trail
++ * over the whole screen), gets the same in the widescreen bands (ws_same_place_copies). Such a copy is known by what it
++ * reads, not by its address, so a picture drawn again elsewhere (psx_motion) gets it as well.
++ * This listens behind the renderer's front and not in gpu.c: that file's text is part of the execution identity (save
++ * states, replays), and nothing here is of any consequence to the game. */
++#include "gpu.h"
++#include "gpu_render.h"
++#include "ws_feedback_rect.h"
++
++static void same_place(const GrTexturedRect *q) {
++    const int margin = gpu_ws_configured_x_reveal(), width = gpu_ws_display_width();
++    GpuDrawArea area;
++    gpu_get_draw_area(&area);
++    if (margin <= 0 || width <= 0 || area.right < area.left || area.right - area.left + 1u != (uint32_t)width) return;
++    const int32_t left = (int32_t)area.left, src_x0 = (int32_t)(q->texpage & 0xF) * 64 + q->u;
++    const int src_base = src_x0 - (q->x - left);        /* where the picture it reads begins, if it is one: */
++    if (!ws_feedback_same_place(q->x, left, q->texpage, q->u, src_base)) return;
++    WsFeedbackSpan spans[2];
++    const int count = ws_feedback_rect_spans(q->x, q->w, src_x0, left, width, margin, spans);
++    for (int i = 0; i < count; ++i)                     /* the renderer knows its pictures and leaves any other place alone */
++        gr_wide_feedback_rect(src_base, spans[i].src_x, (int32_t)((q->texpage >> 4) & 1) * 256 + q->v, spans[i].dst_x, q->y,
++                              spans[i].w, q->h, q->r, q->g, q->b, q->raw, q->semi);
++}
++
++void ws_same_place_copies(int on) { gr_set_textured_rect_hook(on ? same_place : 0); }
 diff --git a/runtime/tests/fixture_link.py b/runtime/tests/fixture_link.py
 index 1986fc9c..09a530b1 100644
 --- a/runtime/tests/fixture_link.py
@@ -20691,10 +22175,10 @@ index 68b0b71b..16117ca3 100644
      if (failures) {
          std::cerr << failures << " mod package test(s) failed\n";
 diff --git a/runtime/tests/test_mod_runtime.cpp b/runtime/tests/test_mod_runtime.cpp
-index b9db1344..1aba3247 100644
+index b9db1344..e2863816 100644
 --- a/runtime/tests/test_mod_runtime.cpp
 +++ b/runtime/tests/test_mod_runtime.cpp
-@@ -3230,6 +3230,58 @@ replace = "03"
+@@ -3230,6 +3230,71 @@ replace = "03"
                "changing dropdown replaces the picker instead of exposing both");
      }
  #endif
@@ -20732,6 +22216,13 @@ index b9db1344..1aba3247 100644
 +              "a mod switched on in the flat file runs, and both files say so");
 +        const std::string kept = text(ini);
 +        check(start(&unfit) == 1 && text(ini) == kept, "and at the next start");
++        check(psx_mod_feature_enable("flat.test", "tick", 0) && psx_mod_save_selection() == 1 &&
++                  text(ini).find("tick = off\n") != std::string::npos,
++              "switched off in the game's menu, the flat file says so at once");
++        check(start(&unfit) == 0, "and the next start goes by it");
++        check(psx_mod_feature_enable("flat.test", "tick", 1) && psx_mod_save_selection() == 1 && text(ini) == kept &&
++                  start(&unfit) == 1,
++              "and switched on again");
 +        std::string off = kept;
 +        off.replace(off.find("tick = on"), 9, "tick = off");
 +        write_text(ini, off);
@@ -20744,6 +22235,12 @@ index b9db1344..1aba3247 100644
 +        check(start(&unfit) == 1 && unfit == std::vector<std::string>{"other.disc"} &&
 +                  text(ini).find("wrong = on\n") != std::string::npos,
 +              "a start without the menu goes on without it, and the switch stays as it was set");
++        fs::remove(mods / "state.toml");
++        write_text(ini, "[flat.test]\ntick=on\n");
++        check(start(&unfit) == 1, "switched on by an outside launcher before the very first start: it runs");
++        fs::remove(mods / "state.toml");
++        check(start(&unfit) == 1 && text(ini).find("tick = on\n") != std::string::npos,
++              "and with a whole flat file kept from another folder");
 +        fs::remove(ini);
 +        fs::create_directories(ini / "in the way");
 +        check(start(&unfit) == 1, "a flat file that can't be written doesn't stop the game");
@@ -20755,10 +22252,10 @@ index b9db1344..1aba3247 100644
      std::cout << "mod runtime tests passed\n";
 diff --git a/runtime/tests/test_padmap.cpp b/runtime/tests/test_padmap.cpp
 new file mode 100644
-index 00000000..fa49053e
+index 00000000..de3ddebf
 --- /dev/null
 +++ b/runtime/tests/test_padmap.cpp
-@@ -0,0 +1,245 @@
+@@ -0,0 +1,288 @@
 +/* input.ini (psx_padmap): the words, the file's sections, the last change winning, and a press on a real SDL
 + * controller (SDL3's virtual joystick) coming out as the right PlayStation button. */
 +#include "psx_padmap.h"
@@ -20849,6 +22346,9 @@ index 00000000..fa49053e
 +    expect_same(input_ini_parse(input_ini_default_text()).shared, built_in, "a new file");
 +    expect_same(input_ini_parse(kOldFile).shared, built_in, "an old file");
 +    CHECK(input_ini_parse(kOldFile).deadzone == 3277, "deadzone");
++    const std::string marked = "\xEF\xBB\xBF[mapping]\ncross = circle\n";
++    CHECK(describe(sources_of(input_ini_parse(marked).shared, "cross")) == "b1 ", "an editor's mark hides the first section");
++    CHECK(input_ini_settle(marked, false).compare(0, 9, "[mapping]") == 0, "an editor's mark stays in the file");
 +
 +    /* One line in a file a launcher made, no space around the =. */
 +    ControllerMap want = built_in;
@@ -20994,8 +22494,48 @@ index 00000000..fa49053e
 +}
 +#endif
 +
++/* A menu in the game puts a button somewhere else. */
++static void test_bind() {
++    using Kind = ControllerSource::Kind;
++    const ControllerSource b{ Kind::Button, SDL_CONTROLLER_BUTTON_B }, lt{ Kind::AxisPositive, SDL_CONTROLLER_AXIS_TRIGGERLEFT },
++                           up{ Kind::AxisNegative, SDL_CONTROLLER_AXIS_RIGHTY }, guide{ Kind::Button, SDL_CONTROLLER_BUTTON_GUIDE };
++    const std::string plain = input_ini_default_text();
++    const auto is = [](const std::string& text, const char* pad, const char* key, const char* want, const char* what) {
++        const InputIni ini = input_ini_parse(text);
++        const auto own = ini.own.find(pad);
++        const std::string got = describe(sources_of(own != ini.own.end() ? own->second : ini.shared, key));
++        CHECK(got == want, "%s: %s is '%s', expected '%s'", what, key, got.c_str(), want);
++    };
++    std::string t = input_ini_bind(plain, "", "cross", b);
++    is(t, "", "cross", "b1 ", "bound"); is(t, "", "circle", "b0 ", "swapped"); is(t, "", "square", "b2 ", "left alone");
++    CHECK(t.compare(0, 40, plain, 0, 40) == 0 && t.size() > plain.size() - 8 && t.size() < plain.size() + 8, "the rest of the file changed");
++    t = input_ini_bind(t, "", "cross", { Kind::Button, SDL_CONTROLLER_BUTTON_A });
++    CHECK(t == plain, "there and back is not the same file");
++    t = input_ini_bind(plain, "", "l1", lt);
++    is(t, "", "l1", "+4 ", "a trigger"); is(t, "", "l2", "b9 ", "the trigger's own button");
++    t = input_ini_bind(plain, "", "triangle", up);
++    is(t, "", "triangle", "-3 ", "a stick"); is(t, "", "rs_up", "b3 ", "the stick's own direction");
++    CHECK(input_ini_bind(plain, "", "cross", guide) == plain && input_ini_bind(plain, "", "jump", b) == plain, "no such button, and the file changed");
++
++    /* A controller with buttons of its own: what counts for it is swapped, there and in [mapping]; another one follows at the reload. */
++    const std::string own = "[mapping]\r\ncross = a ; jump\r\ncircle = b\r\n[mapping.0a]\r\ncross = x\r\nsquare = a\r\n[mapping.0b]\r\ncircle = LB\r\n";
++    t = input_ini_bind(input_ini_settle(own, true), "0a", "cross", b);
++    is(t, "0a", "cross", "b1 ", "its own"); is(t, "0a", "circle", "b2 ", "its own, swapped"); is(t, "-", "cross", "b1 ", "for the others");
++    CHECK(t.find("cross = b ; jump\r\n") != std::string::npos, "the note behind the button is gone");
++    is(input_ini_settle(t, true), "0b", "cross", "b1 ", "the other controller, after the reload");
++    /* A button that was switched off, two on one, no section at all. */
++    t = input_ini_bind("[mapping]\ncross = none\ncircle = b, LB\n", "", "cross", b);
++    is(t, "", "cross", "b1 ", "switched on"); is(t, "", "circle", "", "gave both away");
++    is(input_ini_bind("", "", "cross", b), "", "cross", "b1 ", "an empty file");
++    /* All back. */
++    t = input_ini_standard(input_ini_bind(own, "0a", "cross", lt), "0a");
++    expect_same(input_ini_parse(t).own["0a"], controller_map_defaults(), "standard, its own");
++    expect_same(input_ini_parse(t).shared, controller_map_defaults(), "standard, for all");
++}
++
 +int main() {
 +    test_words();
++    test_bind();
 +    test_file();
 +    test_settle();
 +#if defined(PSX_SDL3)
@@ -21550,6 +23090,60 @@ index 6499e590..ce7587ff 100644
      assert(count > 50);
  
      /* A whole number written another way keeps its value. */
+diff --git a/runtime/tests/test_present_thread.c b/runtime/tests/test_present_thread.c
+index 0c80b2a2..4e95325e 100644
+--- a/runtime/tests/test_present_thread.c
++++ b/runtime/tests/test_present_thread.c
+@@ -178,9 +178,49 @@ static void run_timed(void) {
+     pt_stop();
+ }
+ 
++/* TPR local: a row of timed pictures queued at once: every one of them shown, in order, none before its time; a picture
++ * whose time ran out is dropped while another waits behind it, and shown when it is the last. */
++static void run_rows(void) {
++    reset();
++    present_us = 0;
++    PtConfig c = cfg(PT_MAX_SLOTS);
++    check(pt_start(&c), "rows: start");
++    pt_keep_order(1);
++    void *d = NULL;
++    for (int round = 0; round < 3; round++) {
++        const uint64_t at = mono_ns() + 3000000;
++        const int before = atomic_load(&n_presented);
++        for (int i = 0; i < 8; i++) {
++            atomic_store(&slot_busy[pt_current()], 1);
++            (void)pt_submit_at((void *)(uintptr_t)(100 * round + i + 1), &d, NULL, at + (uint64_t)i * 3000000, at + (uint64_t)(i + 4) * 3000000);
++        }
++        check(atomic_load(&n_presented) <= before + 1, "rows: queued ahead of their times");
++        pt_drain();
++        check(atomic_load(&n_presented) == before + 8, "rows: all shown");
++        check(atomic_load(&last_present_ns) >= at + 7 * 3000000ull, "rows: the last one waited for its time");
++        for (int i = 0; i < 8; i++)
++            check(presented[before + i] == (uintptr_t)(100 * round + i + 1), "rows: in order");
++    }
++    const int before = atomic_load(&n_presented);
++    const uint64_t past = mono_ns() - 50000000;
++    atomic_store(&slot_busy[pt_current()], 1);
++    (void)pt_submit_at((void *)(uintptr_t)901, &d, NULL, mono_ns() + 4000000, 0);
++    atomic_store(&slot_busy[pt_current()], 1);
++    (void)pt_submit_at((void *)(uintptr_t)902, &d, NULL, past, past + 1);
++    atomic_store(&slot_busy[pt_current()], 1);
++    (void)pt_submit_at((void *)(uintptr_t)903, &d, NULL, past, past + 1);
++    pt_drain();
++    check(atomic_load(&n_presented) == before + 2 && presented[before] == 901 && presented[before + 1] == 903,
++          "rows: too late and another behind it: dropped; the last one is shown however late");
++    check(!atomic_load(&order_bad), "rows: a slot was shown while it was free");
++    pt_keep_order(0);
++    pt_stop();
++}
++
+ int main(void) {
+     srand(7);
+     run_timed();
++    run_rows();
+     run(3, 0, 0);
+     run(3, 1500, 1);
+     run(2, 800, 1);
 diff --git a/runtime/tests/test_psx_motion.c b/runtime/tests/test_psx_motion.c
 new file mode 100644
 index 00000000..15c3d269
@@ -21768,10 +23362,10 @@ index daf69524..fca8e2ce 100644
  
 diff --git a/runtime/tests/test_savestate_refusal.c b/runtime/tests/test_savestate_refusal.c
 new file mode 100644
-index 00000000..09174dd5
+index 00000000..52e5cc6b
 --- /dev/null
 +++ b/runtime/tests/test_savestate_refusal.c
-@@ -0,0 +1,69 @@
+@@ -0,0 +1,71 @@
 +/*
 + * test_savestate_refusal.c -- what a player reads when a save state can't be loaded
 + * (savestate_refusal.h), for every reason boot_state_check_buffer can give.
@@ -21791,11 +23385,11 @@ index 00000000..09174dd5
 +
 +int main(void) {
 +    char small[8];
-+    expect("enhancement_memory_layout", "Slot 3 was made with other mods on,\nor an older version");
-+    expect("enhancement_memory_layout_or_execution_profile_or_host_provider,no_build_record", "Slot 3 was made with other mods on,\nor an older version");
-+    expect("mods_or_memory=13AD8000(want 00000000)", "Slot 3 was made with other mods on");
-+    expect("main_ram=00200000(want 00800000)", "Slot 3 was made with other mods on");
-+    expect("bios=00000001(want 00000002),mods_or_memory=13AD8000(want 00000000)", "Slot 3 was made with other mods on");
++    expect("enhancement_memory_layout", "Slot 3 was made with\nother mods on, or an older version");
++    expect("enhancement_memory_layout_or_execution_profile_or_host_provider,no_build_record", "Slot 3 was made with\nother mods on, or an older version");
++    expect("mods_or_memory=13AD8000(want 00000000)", "Slot 3 was made with\nother mods on");
++    expect("main_ram=00200000(want 00800000)", "Slot 3 was made with\nother mods on");
++    expect("bios=00000001(want 00000002),mods_or_memory=13AD8000(want 00000000)", "Slot 3 was made with\nother mods on");
 +    expect("version=7(want 8..9)", "Slot 3 was made with\nanother version of the game");
 +    expect("Save state belongs to another build (version 19; expected 20..20),no_build_record", "Slot 3 was made with\nanother version of the game");
 +    expect("build_record=00000001(want 00000002)", "Slot 3 was made with\nanother version of the game");
@@ -21831,7 +23425,9 @@ index 00000000..09174dd5
 +    {   /* the quick save has no number */
 +        char got[96];
 +        savestate_refusal_text(got, sizeof(got), 0, "enhancement_memory_layout_or_execution_profile_or_host_provider");
-+        if (strcmp(got, "The quick save was made with other mods on,\nor an older version") != 0) { g_failed++; printf("FAIL quick save: \"%s\"\n", got); }
++        if (strcmp(got, "The quick save was made with\nother mods on, or an older version") != 0) { g_failed++; printf("FAIL quick save: \"%s\"\n", got); }
++        savestate_refusal_text(got, sizeof(got), -1, "mods_or_memory=1");
++        if (strcmp(got, "The autosave was made with\nother mods on") != 0) { g_failed++; printf("FAIL autosave: \"%s\"\n", got); }
 +        savestate_refusal_text(got, sizeof(got), 0, "");
 +        if (strcmp(got, "Quick load failed") != 0) { g_failed++; printf("FAIL quick save: \"%s\"\n", got); }
 +    }
@@ -21841,6 +23437,23 @@ index 00000000..09174dd5
 +    printf("%s\n", g_failed ? "savestate_refusal: FAILED" : "savestate_refusal: OK");
 +    return g_failed ? 1 : 0;
 +}
+diff --git a/runtime/tests/test_savestate_title_policy.c b/runtime/tests/test_savestate_title_policy.c
+index a633a256..2f8ad15a 100644
+--- a/runtime/tests/test_savestate_title_policy.c
++++ b/runtime/tests/test_savestate_title_policy.c
+@@ -149,8 +149,10 @@ int main(void) {
+         assert(!savestate_request_save(SAVESTATE_QUICK_SLOT));
+         assert(!savestate_request_load(SAVESTATE_QUICK_SLOT));
+         savestate_set_title_blocked(0);
+-        assert(!savestate_slot_path(SAVESTATE_QUICK_SLOT + 1, quick, sizeof quick));
+-        assert(!savestate_request_save(SAVESTATE_QUICK_SLOT + 1));
++        assert(savestate_slot_path(SAVESTATE_AUTO_SLOT, quick, sizeof quick) && strstr(quick, "_auto1.pst"));
++        assert(savestate_slot_path(SAVESTATE_LAST_SLOT, quick, sizeof quick) && strstr(quick, "_auto3.pst"));
++        assert(!savestate_slot_path(SAVESTATE_LAST_SLOT + 1, quick, sizeof quick));
++        assert(!savestate_request_save(SAVESTATE_LAST_SLOT + 1));
+         refusals = 0;
+     }
+     assert(!savestate_title_blocked());
 diff --git a/runtime/tests/test_setup_bios_assets.py b/runtime/tests/test_setup_bios_assets.py
 index 9ed9abf0..bfa20328 100644
 --- a/runtime/tests/test_setup_bios_assets.py
@@ -22576,6 +24189,72 @@ index 00000000..828107c7
 +    printf(bad ? "FAILED: %d of 8 sets differ\n" : "the same pixels in all 8 sets\n", bad);
 +    return bad != 0;
 +}
+diff --git a/runtime/tests/test_ws_feedback_rect.c b/runtime/tests/test_ws_feedback_rect.c
+index 652cd993..2af9422a 100644
+--- a/runtime/tests/test_ws_feedback_rect.c
++++ b/runtime/tests/test_ws_feedback_rect.c
+@@ -56,7 +56,61 @@ static void test_empty_sprite_rejected(void) {
+     assert(ws_feedback_rect_spans(320, 0, 0, LEFT, WIDTH, MARGIN, spans) == 0);
+ }
+ 
++/* TPR local: a trail of four quads, 128 each, over a 512 px picture at VRAM X 0; the pages are 15-bit (0x120) */
++static void test_trail_quads(void) {
++    int bands = 0;
++    for (int i = 0; i < 4; ++i) {
++        WsFeedbackSpan spans[2];
++        const uint16_t page = (uint16_t)(0x120 | i * 2);
++        assert(ws_feedback_same_place(i * 128, 0, page, 0, 0));
++        assert(!ws_feedback_same_place(i * 128 + 1, 0, page, 0, 0));        /* moved by a pixel: no copy of the place */
++        assert(!ws_feedback_same_place(i * 128, 0, (uint16_t)(page & 0x7F), 0, 0));       /* 4-bit texels */
++        assert(!ws_feedback_same_place(i * 128, 0, page, 0, -1));           /* not a framebuffer */
++        bands += ws_feedback_rect_spans(i * 128, 128, i * 128, 0, 512, 85, spans);
++        if (i == 0) assert(span_equals(&spans[0], -85, -85, 85));
++        if (i == 3) assert(span_equals(&spans[0], 512, 512, 85));
++    }
++    assert(bands == 2);
++}
++
++/* TPR local: ws_same_place.c, behind a renderer's front that only takes notes */
++#include "../src/ws_same_place.c"
++static void (*listener)(const GrTexturedRect *);
++static struct { int src_base, src_x, src_y, dst_x, dst_y, w, h, r, raw, semi; } copies[8];
++static int copied;
++int gpu_ws_configured_x_reveal(void) { return 85; }
++int gpu_ws_display_width(void) { return 512; }
++void gpu_get_draw_area(GpuDrawArea *out) { const GpuDrawArea area = { 0, 0, 511, 239, 0, 0 }; *out = area; }
++void gr_set_textured_rect_hook(void (*hook)(const GrTexturedRect *)) { listener = hook; }
++void gr_wide_feedback_rect(int src_base, int src_x, int src_y, int dst_x, int dst_y, int w, int h, int r, int g, int b, int raw, int semi) {
++    (void)g; (void)b;
++    assert(copied < 8);
++    copies[copied].src_base = src_base; copies[copied].src_x = src_x; copies[copied].src_y = src_y; copies[copied].dst_x = dst_x; copies[copied].dst_y = dst_y;
++    copies[copied].w = w; copies[copied].h = h; copies[copied].r = r; copies[copied].raw = raw; copies[copied++].semi = semi;
++}
++static void test_same_place_copies(void) {
++    ws_same_place_copies(1);
++    assert(listener);
++    for (int i = 0; i < 4; ++i) {                       /* the picture at VRAM Y 256 over the one at 0, half and half */
++        const GrTexturedRect q = { i * 128, 0, 128, 240, 0, 0, 100, 100, 100, 0, 0, (uint16_t)(0x130 | i * 2) };
++        listener(&q);
++    }
++    assert(copied == 2);                                /* only the outer two touch an edge */
++    assert(copies[0].src_base == 0 && copies[0].src_x == -85 && copies[0].src_y == 256 && copies[0].dst_x == -85 && copies[0].dst_y == 0);
++    assert(copies[0].w == 85 && copies[0].h == 240 && copies[0].r == 100 && !copies[0].raw && copies[0].semi == 0);
++    assert(copies[1].src_base == 0 && copies[1].src_x == 512 && copies[1].dst_x == 512 && copies[1].w == 85);
++    GrTexturedRect other = { 0, 0, 128, 240, 0, 0, 100, 100, 100, 0, 0, 0x30 };         /* 4-bit texels: a texture like any other */
++    listener(&other);
++    other.x = 200; other.w = 64; other.texpage = 0x133;                                 /* 15-bit, but nowhere near an edge */
++    listener(&other);
++    assert(copied == 2);
++    ws_same_place_copies(0);
++    assert(!listener);
++}
++
+ int main(void) {
++    test_trail_quads();
++    test_same_place_copies();
+     test_left_edge_sprite_gets_left_band();
+     test_right_edge_sprite_gets_right_band();
+     test_full_width_sprite_gets_both_bands();
 diff --git a/runtime/texture_image_dependency.cmake b/runtime/texture_image_dependency.cmake
 index 72a1b467..95515cac 100644
 --- a/runtime/texture_image_dependency.cmake
@@ -23035,7 +24714,7 @@ index 56eee435..98cd91a8 100755
       -o -iname 'bios.cfg' -o -iname 'disc.cfg' \) -print 2>/dev/null || true)"
  [ -z "$STRAY" ] || die "files that must never ship entered the stage:
 diff --git a/tools/package_setup_host.sh b/tools/package_setup_host.sh
-index ca62d3c7..23a94e5e 100755
+index ca62d3c7..20b6684d 100755
 --- a/tools/package_setup_host.sh
 +++ b/tools/package_setup_host.sh
 @@ -11,6 +11,9 @@
@@ -23048,7 +24727,7 @@ index ca62d3c7..23a94e5e 100755
  # Usage (from game repo root):
  #   psxrecomp/tools/package_setup_host.sh \
  #     --build-dir build-ci \
-@@ -497,6 +500,21 @@ copy_tree_filtered "${ROOT}/recomp-ui" "${STAGE}/recomp-ui" \
+@@ -497,6 +500,25 @@ copy_tree_filtered "${ROOT}/recomp-ui" "${STAGE}/recomp-ui" \
    --exclude 'build' \
    --exclude '__pycache__'
  
@@ -23058,9 +24737,13 @@ index ca62d3c7..23a94e5e 100755
 +# BUILD_TESTING only, except in recompiler/, whose CMakeLists names its own always.
 +drop_unused() {
 +  find "$1" -name .git -prune -exec rm -rf {} +
-+  rm -rf "$1/.cache" "$1/.github" "$1/overlay_toolchain" "$1/docs/performance" "$1/docs/assets" \
-+         "$1/runtime/tests" "$1/tools/tests" "$1/tests"
++  rm -rf "$1/.cache" "$1/.github" "$1/overlay_toolchain" "$1/docs" \
++         "$1/runtime/tests" "$1/tools/tests" "$1/tests" "$1/tools/new_project_layout" "$1/recompiler/tests"
 +  local d
++  # The recompiler travels built (its emitters); of its two libraries the tests, examples and manuals stay out.
++  for d in "$1"/recompiler/lib/*/; do [[ -d "${d}" ]] && rm -rf "${d}test" "${d}tests" "${d}examples" "${d}doc"; done
++  # Pictures of consoles this game does not run on, with the notices that belong to them.
++  for d in "$1"/assets/consoles/*/; do [[ -d "${d}" && "${d}" != */psx/ ]] && rm -rf "${d}"; done
 +  for d in "$1"/external/shared-cores/*/ "$1"/lib/*/; do [[ -d "${d}" ]] && rm -rf "${d}tests" "${d}bindings/rust" "${d}.github"; done
 +  return 0
 +}
@@ -23070,7 +24753,7 @@ index ca62d3c7..23a94e5e 100755
  # The UI checkout carries launcher state and standalone demo ROM fixtures.
  # Neither is a source input for a player's game rebuild. Apply this after
  # copying so the rsync and portable cp paths obey the same SDK policy.
-@@ -558,23 +576,21 @@ BIOS dumps, pre-generated game C, or a bundled build-tool pack. Emitters
+@@ -558,23 +580,21 @@ BIOS dumps, pre-generated game C, or a bundled build-tool pack. Emitters
  EOF
  
  case "${ARTIFACT}" in
@@ -23106,7 +24789,7 @@ index ca62d3c7..23a94e5e 100755
      cat >>"${STAGE}/README-SETUP.txt" <<EOF
  Standalone:
  1. Install CMake, Ninja, Python 3, and a C/C++ compiler with your system
-@@ -643,6 +659,7 @@ fi
+@@ -643,6 +663,7 @@ fi
  # Only project-owned staged paths are scanned. Framework trees (psxrecomp/,
  # recomp-ui/) resolve their headers through -I and are not ours to police.
  missing_incs=()
@@ -23114,7 +24797,7 @@ index ca62d3c7..23a94e5e 100755
  for rel in "${PROJECT_FILES[@]}" "${PROJECT_DIRS[@]}"; do
    [[ -e "${STAGE}/${rel}" ]] || continue
    while IFS= read -r src; do
-@@ -662,7 +679,7 @@ for rel in "${PROJECT_FILES[@]}" "${PROJECT_DIRS[@]}"; do
+@@ -662,7 +683,7 @@ for rel in "${PROJECT_FILES[@]}" "${PROJECT_DIRS[@]}"; do
        # a false pass here only forfeits a warning while a false failure would
        # block a good release.
        inc_base="${inc##*/}"
@@ -23823,6 +25506,87 @@ index 02f0c381..0d26e328 100755
  
  # The codegen hash is build output. Keep framework source trees read-only and
  # stage the header produced beside the exact emitter, including multi-config
+diff --git a/tools/tests/test_cli_generate_aot_static.py b/tools/tests/test_cli_generate_aot_static.py
+index 476f6eda..cc4aa07a 100644
+--- a/tools/tests/test_cli_generate_aot_static.py
++++ b/tools/tests/test_cli_generate_aot_static.py
+@@ -248,5 +248,76 @@ class GenerateWiringTest(unittest.TestCase):
+         progress.result.assert_not_called()
+ 
+ 
++class OptionalShardTest(unittest.TestCase):
++    """"static_optional": true: a failed shard is told as a warning and an older one goes; without it, an error."""
++
++    def failed(self, optional):
++        with tempfile.TemporaryDirectory() as folder:
++            root = Path(folder)
++            (root / 'aot').mkdir()
++            (root / 'generated').mkdir()
++            old = root / 'generated' / 'overlays_static_0000.c'
++            old.write_text('an older shard')
++            (root / 'aot' / 'overlays.json').write_text(json.dumps(
++                {'static_output': 'generated/overlays_static.c', 'static_optional': optional}))
++            progress = mock.Mock()
++            with mock.patch.object(cli, 'framework_root', return_value=root / 'nowhere'):
++                status = cli.run_aot_static(
++                    root, root / 'game.toml', game={}, working_disc=root / 'game.cue',
++                    marker=root / 'generated' / 'GAME_dispatch.c', disc_matched_known=True, progress=progress)
++            return status, progress, old.exists()
++
++    def test_required(self):
++        status, progress, old = self.failed(False)
++        self.assertIsNone(status)
++        progress.error.assert_called_once()
++        self.assertTrue(old)
++
++    def test_optional(self):
++        status, progress, old = self.failed(True)
++        self.assertEqual(status, 'failed')
++        progress.error.assert_not_called()
++        self.assertEqual({call.kwargs.get('level') for call in progress.log.call_args_list}, {'warning'})
++        self.assertFalse(old)
++
++    def test_an_oserror_is_a_failed_shard_too(self):
++        with tempfile.TemporaryDirectory() as folder:
++            root = Path(folder)
++            work = root / '.cache' / 'aot-static' / 'generate-x'
++            work.mkdir(parents=True)
++            (work / 'image.c').write_text('x' * 100)
++            (work / 'pipeline.log').write_text('what happened')
++            (root / 'aot').mkdir()
++            for optional in (True, False):
++                (root / 'aot' / 'overlays.json').write_text(json.dumps(
++                    {'static_output': 'generated/overlays_static.c', 'static_optional': optional}))
++                with mock.patch.object(cli, '_run_aot_static', side_effect=OSError(28, 'No space left on device')):
++                    if optional:
++                        self.assertEqual(cli.run_aot_static(root, root / 'game.toml', progress=mock.Mock()), 'failed')
++                        self.assertEqual([p.name for p in work.iterdir()], ['pipeline.log'])
++                    else:
++                        with self.assertRaises(OSError):
++                            cli.run_aot_static(root, root / 'game.toml', progress=mock.Mock())
++
++
++class DiscForTheShardTest(unittest.TestCase):
++    """a later run is handed the .chd again: the cue of the first run is used, when its files are there"""
++
++    def test_kept_cue(self):
++        with tempfile.TemporaryDirectory() as folder:
++            root = Path(folder).resolve()
++            (root / 'disc').mkdir()
++            game = {'exe': 'disc/GAME.EXE'}
++            self.assertIsNone(cli.aot_disc_cue(root, game, root / 'game.chd'))
++            (root / 'disc' / 'Game (USA).cue').write_text('FILE "Game (USA).bin" BINARY\n  TRACK 01 MODE2/2352\n')
++            self.assertIsNone(cli.aot_disc_cue(root, game, root / 'game.chd'))
++            (root / 'disc' / 'Game (USA).bin').write_bytes(b'x')
++            self.assertEqual(cli.aot_disc_cue(root, game, root / 'game.chd'), root / 'disc' / 'Game (USA).cue')
++
++    def test_workers(self):
++        with mock.patch.object(cli.os, 'cpu_count', return_value=128), mock.patch.dict(cli.os.environ, {'PSXRECOMP_AOT_WORKERS': ''}):
++            self.assertEqual(cli._aot_workers(), 61)
++
++
+ if __name__ == '__main__':
+     unittest.main()
 diff --git a/tools/tests/test_cli_rebuild_host.py b/tools/tests/test_cli_rebuild_host.py
 index e7ad6b69..3a47e1c6 100644
 --- a/tools/tests/test_cli_rebuild_host.py

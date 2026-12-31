@@ -1,0 +1,97 @@
+# 40 seconds of the Montressor Race, from the countdown on, for proof_bizhawk.py and proof_recomp.py (--mode level --card CARD --buttons this file).
+# The card: your own memory card, whose first save game has the Montressor Race open (2 tokens or more).
+# slot  step_from  step_to  button word (a bit is 0 while held)  [A or B: taps]  [only while a value of fields.txt is this]
+# The title (slot 0): Start, Load Game, the first save game in the list. A tap is held 3 steps of every 12.
+0     100  100000  BFFF  B  menu=0x800E3DFC              # the first page: Cross on Start
+0     100  100000  FFBF  A  menu=0x800E3E20 line!5|53    # Start: Down, until Load Game is chosen
+0     100  100000  BFFF  B  menu=0x800E3E20 line=5|53    # Cross
+0     100  100000  BFFF  B  card=1                       # the saves are there: Cross
+# The Hub's map (slot 1): Right, until the Montressor Race is in front, then Cross.
+1       5  100000  FFDF  A  planet!0
+1       5  100000  FFDF  A  planet=0 place!1
+1       5  100000  BFFF  B  planet=0 place=1
+# The race (slot 15): GO is at step 252. Hard turns, two jumps over gaps (steps 436 and 967), five bumps into barriers and walls
+# (476, 616, 665, 949, 1121), a brake (700). This race has no boosts to pick up.
+15    251   309  BFFF   # Cross
+15    309   321  BFDF   # Right + Cross
+15    321   342  BFFF   # Cross
+15    342   366  BFDF   # Right + Cross
+15    366   372  BFFF   # Cross
+15    372   390  BFDF   # Right + Cross
+15    390   393  BFFF   # Cross
+15    393   408  BFDF   # Right + Cross
+15    408   417  BFFF   # Cross
+15    417   423  BF7F   # Left + Cross
+15    423   435  BFFF   # Cross
+15    435   441  3FFF   # Cross + Square
+15    441   474  BFFF   # Cross
+15    474   486  BFDF   # Right + Cross
+15    486   492  BF7F   # Left + Cross
+15    492   495  BFFF   # Cross
+15    495   510  BFDF   # Right + Cross
+15    510   519  BFFF   # Cross
+15    519   537  BFDF   # Right + Cross
+15    537   540  BFFF   # Cross
+15    540   552  BFDF   # Right + Cross
+15    552   558  BFFF   # Cross
+15    558   576  BFDF   # Right + Cross
+15    576   585  BFFF   # Cross
+15    585   597  BFDF   # Right + Cross
+15    597   600  BFFF   # Cross
+15    600   615  BFDF   # Right + Cross
+15    615   618  BFFF   # Cross
+15    618   627  BF7F   # Left + Cross
+15    627   633  BFFF   # Cross
+15    633   642  BFDF   # Right + Cross
+15    642   648  BFFF   # Cross
+15    648   654  BF7F   # Left + Cross
+15    654   657  BFFF   # Cross
+15    657   678  BFDF   # Right + Cross
+15    678   700  BF7F   # Left + Cross
+15    700   712  DFFF   # Circle
+15    712   714  BE7F   # Left + L2 + Cross
+15    714   726  BF7F   # Left + Cross
+15    726   735  BFDF   # Right + Cross
+15    735   744  BFFF   # Cross
+15    744   750  BF7F   # Left + Cross
+15    750   771  BFFF   # Cross
+15    771   786  BFDF   # Right + Cross
+15    786   789  BFFF   # Cross
+15    789   792  BF7F   # Left + Cross
+15    792   804  BFFF   # Cross
+15    804   807  BFDF   # Right + Cross
+15    807   813  BFFF   # Cross
+15    813   843  BFDF   # Right + Cross
+15    843   852  BFFF   # Cross
+15    852   864  BF7F   # Left + Cross
+15    864   867  BFFF   # Cross
+15    867   891  BF7F   # Left + Cross
+15    891   894  BFFF   # Cross
+15    894   912  BF7F   # Left + Cross
+15    912   915  BFFF   # Cross
+15    915   933  BF7F   # Left + Cross
+15    933   942  BFFF   # Cross
+15    942   951  BF7F   # Left + Cross
+15    951   954  BFFF   # Cross
+15    954   966  BFDF   # Right + Cross
+15    966   969  3FDF   # Right + Cross + Square
+15    969   972  3FFF   # Cross + Square
+15    972   984  BF7F   # Left + Cross
+15    984   996  BFDF   # Right + Cross
+15    996  1011  BFFF   # Cross
+15   1011  1014  BF7F   # Left + Cross
+15   1014  1017  BFFF   # Cross
+15   1017  1023  BF7F   # Left + Cross
+15   1023  1038  BFFF   # Cross
+15   1038  1053  BF7F   # Left + Cross
+15   1053  1056  BFFF   # Cross
+15   1056  1059  BF7F   # Left + Cross
+15   1059  1062  BFFF   # Cross
+15   1062  1092  BF7F   # Left + Cross
+15   1092  1095  BFFF   # Cross
+15   1095  1101  BF7F   # Left + Cross
+15   1101  1107  BFFF   # Cross
+15   1107  1122  BFDF   # Right + Cross
+15   1122  1131  BF7F   # Left + Cross
+15   1131  1143  BFDF   # Right + Cross
+15   1143  1160  BF7F   # Left + Cross

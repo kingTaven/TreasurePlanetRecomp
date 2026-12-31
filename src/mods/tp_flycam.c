@@ -81,7 +81,7 @@ void tp_flycam_frame(void) {
     if (!want || fly_request) return;
     if (want == 2 && !tp_fly_on()) return;
     const uint32_t slot = tp_r32(TP_LEVEL_CUR), page = tp_r32(TP_MENU_PAGE), state = tp_r32(TP_GAME_STATE);
-    const int ok = slot >= TP_SLOT_HUB && slot <= TP_SLOT_CREDITS && page == 0u &&
+    const int ok = slot >= TP_SLOT_HUB && slot <= TP_SLOT_CREDITS && page == 0u && tp_r32(TP_EXIT_TYPE) == 0u &&   /* not while a level is being left */
                    (tp_fly_on() || (state == TP_STATE_PLAY && tp_r8(TP_FLY_BLOCK) == 0u));
     if (!ok) {
         tp_log(TPL_FLY, "refused (slot %u, page %08X, state %u, flag %u, block %u)", slot, page, state, tp_r32(TP_FLY_ACTIVE), tp_r8(TP_FLY_BLOCK));

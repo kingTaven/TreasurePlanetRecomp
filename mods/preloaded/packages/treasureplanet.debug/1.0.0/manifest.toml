@@ -45,6 +45,17 @@ feature = "smooth-motion"
 id = "treasureplanet.debug.smooth-motion"
 
 [[feature]]
+id = "match-screen"
+name = "Match the Screen (more than 60 FPS)"
+description = "With Smooth Motion on, a faster screen gets as many frames a second as it can show: 90, 120, 144, 165 and more. When the PC can't keep up, it takes fewer by itself. Off stays at 60 and needs less processor time."
+group = "60 FPS"
+default_enabled = true
+
+[[plugin]]
+feature = "match-screen"
+id = "treasureplanet.debug.match-screen"
+
+[[feature]]
 id = "steady-speed"
 name = "Steady Speed"
 description = "Takes the PlayStation's slowdown out of busy places, so the game always keeps its full speed. This changes the game's timing a little. Not for timed runs."
@@ -280,7 +291,7 @@ id = "treasureplanet.debug.characters"
 [[feature]]
 id = "research"
 name = "Research Tools"
-description = "For reverse engineering: logs every button and every unexpected change to enemies and breakables, reports the player model per level, F5 saves a RAM snapshot and F8 a VRAM dump to research/disc (launch from the project folder)."
+description = "For reverse engineering: logs every button and every unexpected change to enemies and breakables, reports the player model per level, F5 saves a RAM snapshot and F8 a VRAM dump to research/disc in the game's folder."
 group = "Debug & Practice"
 channel = "experimental"
 default_enabled = false

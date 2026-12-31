@@ -69,14 +69,16 @@
     {
       "id": "widescreen",
       "label": "Widescreen",
-      "help": "16:9 levels, menus and HUD. Off is the PlayStation's own 4:3. Also in the game's Options.",
+      "help": "Wide levels, menus and HUD: 16:9, 16:10 for a Steam Deck and many laptops, or 21:9 for an ultrawide screen. Off is the PlayStation's own 4:3. The game's Options can switch it too.",
       "in": "tp",
       "group": "Picture",
       "choices": [
         { "label": "Off (4:3)", "set": { "widescreen": "0" } },
-        { "label": "On (16:9)", "set": { "widescreen": "1" } }
+        { "label": "On (16:9)", "set": { "widescreen": "1", "widescreen_shape": "16:9" } },
+        { "label": "On (16:10)", "set": { "widescreen": "1", "widescreen_shape": "16:10" } },
+        { "label": "On (21:9)", "set": { "widescreen": "1", "widescreen_shape": "21:9" } }
       ],
-      "defaults": { "widescreen": "0" }
+      "defaults": { "widescreen": "0", "widescreen_shape": "16:9" }
     },
     {
       "id": "resolution",
@@ -220,6 +222,18 @@
         { "label": "On", "set": { "treasureplanet.debug/smooth-motion": "on" } }
       ],
       "defaults": { "treasureplanet.debug/smooth-motion": "off" }
+    },
+    {
+      "id": "mod-match-screen",
+      "label": "Match the Screen",
+      "help": "With 60 FPS on, a faster screen gets as many frames a second as it can show: 90, 120, 144, 165 and more. Off stays at 60 and needs less processor time.",
+      "in": "mods",
+      "group": "Mods",
+      "choices": [
+        { "label": "Off", "set": { "treasureplanet.debug/match-screen": "off" } },
+        { "label": "On", "set": { "treasureplanet.debug/match-screen": "on" } }
+      ],
+      "defaults": { "treasureplanet.debug/match-screen": "on" }
     },
     {
       "id": "mod-steady-speed",

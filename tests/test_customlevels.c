@@ -101,5 +101,22 @@ void test_customlevels(void) {
     CHECK(restored && !tp_custom_active(4), "left after that: slot 4's own record back, word for word");
     CHECK(tp_custom_prepare(0) == 4u && str_at(tp_r32(rec + TP_LR_WAD), "\\D1\\TESTLVL.WAD;1"), "and it can be picked again");
     tp_custom_release();
+
+    enum { ENTRIES = 0x800C4984 };                           /* the save record's levels, eight bytes each, from slot 1 on */
+    for (uint32_t s = 1u; s <= 18u; ++s) { w32(ENTRIES + 8u * (s - 1u), 0x3C000001u); w32(ENTRIES + 8u * (s - 1u) + 4u, s); }
+    CHECK(tp_custom_prepare(0) == 4u, "picked once more");
+    w32(TP_LEVEL_CUR, 4u); tp_custom_frame();
+    CHECK(tp_r32(ENTRIES + 24u) == 0x3C000001u && tp_r32(ENTRIES + 28u) == 4u, "in the level its finds stay in the save record");
+    w32(TP_LEVEL_CUR, 0u); tp_custom_frame();
+    CHECK(tp_r32(ENTRIES + 24u) == 0x3C000001u, "at the title the record is left alone");
+    w32(TP_LEVEL_CUR, 1u); tp_custom_frame();
+    int gone = 1, own = 1;
+    for (uint32_t s = 1u; s <= 18u; ++s) {
+        const uint32_t a = tp_r32(ENTRIES + 8u * (s - 1u)), b = tp_r32(ENTRIES + 8u * (s - 1u) + 4u);
+        if (s >= 2u && s <= 4u) gone = gone && !a && !b;
+        else own = own && a == 0x3C000001u && b == s;
+    }
+    CHECK(gone, "in the hub the spare slots' entries are empty: a custom level's finds don't count for the percentage");
+    CHECK(own, "the hub's and all 14 levels' entries are as they were");
     CHECK(fake_stray_writes() == 0u, "no writes outside RAM and our memory");
 }

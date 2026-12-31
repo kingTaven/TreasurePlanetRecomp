@@ -21,6 +21,10 @@ static void tp_force_option(uint32_t handle) {
     const uint32_t h = tp_r32(handle);
     if (tp_is_ram(h) && tp_r32(h + TP_OPT_VALUE) != 1u) tp_w32(h + TP_OPT_VALUE, 1u);
 }
+void tp_debug_option_off(uint32_t handle) {
+    const uint32_t h = tp_r32(handle);
+    if (tp_is_ram(h)) tp_w32(h + TP_OPT_VALUE, 0u);
+}
 void tp_debug_all_levels(void)    { tp_force_option(TP_OPT_ALL_LEVELS); }
 void tp_debug_invuln(void)        { tp_force_option(TP_OPT_INVULN); }
 void tp_debug_ammo(void)          { tp_force_option(TP_OPT_AMMO); }

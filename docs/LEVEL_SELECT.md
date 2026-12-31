@@ -16,6 +16,9 @@ slot at `0x800F0EFC`, and a list by world at `0x800F10E1`):
 | Treasure Planet | Treasure Planet 1 (11), Treasure Planet 2 (12), Silver Boss (17), Treasure Planet Race (18) |
 | Hub and extras | Hub (1), the attract demos of Montressor 1, Montressor Race and Montressor 2 (2-4, playable when picked here), Credits (19) |
 
+A demo starts with a save of its own, made for the title screen. Picked here, yours is kept aside and comes
+back at once, so nothing you find in a demo counts and nothing of yours is lost.
+
 ## Adding levels or groups
 
 The list is data at the top of `src/mods/tp_levelsel.c`:

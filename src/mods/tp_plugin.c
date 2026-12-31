@@ -18,12 +18,18 @@
 #include "tp_flycam.h"
 #include "tp_gamelog.h"
 #include "tp_levelsel.h"
+#include "tp_live.h"
+#include "tp_autosave.h"
+#include "tp_keep.h"
+#include "tp_feats.h"
 #include "tp_render.h"
 #include "tp_report.h"
 #include "tp_game.h"
 #include "tp_log.h"
 #include "tp_research.h"
 #include "tp_scene.h"
+#include "tp_things.h"
+#include "tp_tunes.h"
 #include "tp_pace.h"
 #include "tp_sixty.h"
 #include "tp_spin.h"
@@ -75,6 +81,8 @@ PSX_MOD_CONSTRUCTOR(tp_register_plugins) {
     REG(psx_game_register_activation(tp_render_activate));   /* a larger render space: its two buffers */
     REG(psx_game_register_vblank(tp_render_frame));          /* ...kept in place, and each level's peak */
     REG(psx_game_register_activation(tp_scene_activate));    /* custom levels with a scenery file: its packets */
+    REG(psx_game_register_activation(tp_things_activate));   /* ...and Crash's crates, doors and robots in it */
+    REG(psx_game_register_vblank(tp_tunes_frame));           /* ...and his music */
     REG(psx_game_register_function_entry(TP_HOOK_WORLD, tp_scene_draw));             /* ...drawn */
     REG(psx_game_register_function_entry(TP_HOOK_SWEEP_CELL, tp_scene_solid));       /* ...and solid */
     REG(psx_game_register_function_entry(TP_HOOK_RAY_CELL,   tp_scene_solid));
@@ -90,21 +98,27 @@ PSX_MOD_CONSTRUCTOR(tp_register_plugins) {
     REG(psx_game_register_function_entry(TP_HOOK_RENDER_OVERFLOW, tp_crash_overflow));
     REG(psx_game_register_function_entry(TP_HOOK_DRAW,  tp_draw_begins));    /* the wobble fix: awake */
     REG(psx_game_register_function_entry(TP_HOOK_LOGIC, tp_draw_ends));      /* ...and at rest */
+    REG(psx_game_register_function_entry(TP_HOOK_LOGIC, tp_things_step));    /* a custom level's crates, doors and robots, before Jim moves */
     REG(psx_game_register_vblank(tp_sixty_ramlog));          /* research: compares runs (TP_RAMLOG) */
+    REG(psx_game_register_activation(tp_live_activate));    /* the mods that can be switched while playing */
+    REG(psx_game_register_vblank(tp_live_frame));
+    REG(psx_game_register_vblank(tp_autosave_frame));        /* the start of every level, kept by itself */
+    REG(psx_game_register_vblank(tp_feats_frame));           /* achievements */
+    REG(psx_game_register_vblank(tp_keep_frame));            /* copies of the memory cards; F9: a picture of the game */
     REG(psx_game_register_vblank(tp_pace_frame));            /* research: how full each tick is (TP_PACELOG) */
     /* Mods page: Debug & Practice */
     REG(psx_mod_register_activation_plugin(PKG "smooth-motion", tp_sixty_activate));
+    REG(psx_mod_register_activation_plugin(PKG "match-screen", tp_sixty_every));
     REG(psx_mod_register_vblank_plugin(PKG "steady-speed",  tp_pace_steady_frame));
-    REG(psx_mod_register_vblank_plugin(PKG "all-levels",    tp_debug_all_levels));
-    REG(psx_mod_register_vblank_plugin(PKG "invuln",        tp_debug_invuln));
-    REG(psx_mod_register_vblank_plugin(PKG "ammo",          tp_debug_ammo));
-    REG(psx_mod_register_vblank_plugin(PKG "no-race-clock", tp_debug_no_race_clock));
-    REG(psx_mod_register_vblank_plugin(PKG "debug-info",    tp_debug_overlay));
+    REG(psx_mod_register_activation_plugin(PKG "all-levels", tp_live_started));
+    REG(psx_mod_register_activation_plugin(PKG "invuln", tp_live_started));
+    REG(psx_mod_register_activation_plugin(PKG "ammo", tp_live_started));
+    REG(psx_mod_register_activation_plugin(PKG "no-race-clock", tp_live_started));
+    REG(psx_mod_register_activation_plugin(PKG "debug-info", tp_live_started));
     REG(psx_mod_register_activation_plugin(PKG "start-level", tp_title_warp_activate));
     REG(psx_mod_register_vblank_plugin(PKG "flycam",         tp_flycam_frame));
     REG(psx_mod_register_function_entry_plugin(PKG "flycam", TP_HOOK_FRAME, tp_frame_hook));
     REG(psx_mod_register_activation_plugin(PKG "console", tp_console_activate));
-    REG(psx_mod_register_vblank_plugin(PKG "console",     tp_console_frame));
     REG(psx_mod_register_activation_plugin(PKG "level-select", tp_levelsel_activate));
     REG(psx_mod_register_vblank_plugin(PKG "level-select",     tp_levelsel_frame));
     REG(psx_mod_register_function_entry_plugin(PKG "level-select", TP_HOOK_MENU, tp_levelsel_menu_hook));

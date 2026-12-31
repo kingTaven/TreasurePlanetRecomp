@@ -115,7 +115,41 @@ static int paint(int *things, int *drawn) {
     return wrong;
 }
 
+/* A wild scene: walls, slivers, panes, some to be kept, boxes of the game's; twice the same, with the quick answer for the hidden ones and without */
+extern int tp_order_plain;
+static int differs(uint32_t seed, int *left_out) {
+    static uint32_t at[2][MOST], bucket[2][MOST];
+    static int shows[2][MOST];
+    uint32_t n[2] = { 0u, 0u };
+    int differ = 0;
+    for (tp_order_plain = 0; tp_order_plain < 2; ++tp_order_plain) {
+        const int w = tp_order_plain;
+        rnd_state = seed;
+        view(rnd(-200.0f, 200.0f), -300.0f, rnd(0.0f, 300.0f), rnd(-0.5f, 0.5f));
+        for (int k = 0; k < 420; ++k) {
+            const float x = rnd(-700.0f, 700.0f), y = rnd(0.0f, 1800.0f), z = rnd(-300.0f, 500.0f), size = rnd(0.0f, 1.0f) < 0.15f ? 420.0f : 70.0f, what = rnd(0.0f, 1.0f);
+            float t[3][3];
+            for (int j = 0; j < 3; ++j) { t[j][0] = x + rnd(-size, size); t[j][1] = y + rnd(-size, size) * 0.4f; t[j][2] = z + rnd(-size, size); }
+            (void)triangle(t[0], t[1], t[2], -1, what < 0.75f ? TP_ORDER_HIDES : what < 0.9f ? 0u : TP_ORDER_HIDES | TP_ORDER_KEEP);
+            if (k % 90 == 7) solid_box(x, y, z, 40.0f, 80.0f, 0.4f, k / 90);
+        }
+        n[w] = tp_order_make();
+        for (uint32_t k = 0; k < n[w]; ++k) { at[w][k] = tp_order_at(k); bucket[w][k] = tp_order_bucket(at[w][k]); }
+        for (int i = 0; i < n_all; ++i) if (all[i].id >= 0) { shows[w][i] = tp_order_shows((uint32_t)all[i].id); *left_out += !w && !shows[w][i]; }
+    }
+    tp_order_plain = 0;
+    for (int i = 0; i < n_all; ++i) differ += all[i].id >= 0 && shows[0][i] != shows[1][i];
+    return differ + (n[0] != n[1] || memcmp(at[0], at[1], n[0] * sizeof at[0][0]) != 0 || memcmp(bucket[0], bucket[1], n[0] * sizeof bucket[0][0]) != 0);
+}
+
 void test_order(void) {
+    tt_section("the order: the quick answer for the hidden ones changes nothing");
+    if (tp_order_room(MOST)) {
+        int wild = 0, left_out = 0;
+        for (uint32_t k = 0; k < 60u; ++k) wild += differs(1000u + 77u * k, &left_out) != 0;
+        CHECK(!wild, "%d of 60 wild scenes come out otherwise", wild);
+        CHECK(left_out > 60 * 60, "%d triangles show nowhere", left_out);
+    }
     tt_section("the order: at every dot the nearest polygon is on top");
     CHECK(tp_order_room(MOST), "memory for it");
     int wrong = 0, things = 0, most = 0, drawn = 0, given = 0, w, d;

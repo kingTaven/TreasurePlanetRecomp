@@ -83,6 +83,12 @@ static void tp_console_render(char *out, size_t n) {
     while (o > 0 && out[o - 1] == '\n') out[--o] = '\0';
 }
 
+/* The settings menu: switched off while playing. */
+void tp_console_off(void) {
+    C.open = 0;
+    tp_screen_hide(TP_SCREEN_CONSOLE);
+}
+
 void tp_console_frame(void) {
     tp_gamelog_frame();                                /* a finished run of load steps */
     tp_watch_frame();                                  /* the watchers log whether open or not */

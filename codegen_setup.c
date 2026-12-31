@@ -9,9 +9,11 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #if defined(_WIN32)
 #include <windows.h>
 #else
+#include <dirent.h>
 #include <unistd.h>
 #endif
 #endif
@@ -138,7 +140,8 @@ static void tp_update_check(void) {
 #else
     snprintf(path, sizeof path, "%s/%s/%s", root, kCodegenConfig.build_dir_name, kCodegenConfig.exe_basename);
 #endif
-    if (stamped && strcmp(release, built) != 0)
+    const int other = stamped && strcmp(release, built) != 0;
+    if (other)
         snprintf(why, sizeof why, "%s unzipped over a game built from %s", release, built);
     else if (!tp_is_file(path))
         snprintf(why, sizeof why, "the last build did not finish (no game in %s)", kCodegenConfig.build_dir_name);
@@ -146,6 +149,104 @@ static void tp_update_check(void) {
         return;
     if (tp_rebuild_running()) return;
     if (remove(marker) == 0) fprintf(stderr, "TreasurePlanet: %s: Generate & rebuild again\n", why);
+    /* The build writes its new stamp before it compiles. If it breaks off after that, the old game would stand beside the new
+     * stamp, and every later start would run it without a word: it goes first, then the next start finds no game and asks. */
+    if (other) (void)remove(path);
+}
+
+/* What only the build needs goes once the game is built: the generated C code and the build's working files, about 550 MB
+ * of a folder of 1.3 GB. The marker file stays, so nothing asks for the setup again; an update or Generate & rebuild writes
+ * the rest anew. Only what the build itself made is named here: saves, settings, mods and pictures lie in the same folder.
+ * A link is never followed. Only behind a finished build: the generated code is older than the game, and the build's log, if
+ * it is there, no more than two minutes newer (a rebuild on its way writes both). RecompLauncher's setup clears a part itself
+ * (psxrecomp_cli.py, prune_after_rebuild), the log too. TREASUREPLANETRECOMP_KEEP_BUILD_FILES=1 keeps all. */
+static const char* const kBuildFiles[] = { "CMakeFiles", "_deps", "generated", "shared-cores", "build.ninja", ".ninja_deps",
+                                           ".ninja_log", "CMakeCache.txt", "cmake_install.cmake" };
+
+static long long tp_written(const char* path) {                             /* 0: not there */
+    struct stat st;
+    return stat(path, &st) == 0 ? (long long)st.st_mtime : 0;
+}
+
+static int tp_remove_tree(const char* path) {                               /* how many files went */
+    int n = 0;
+#if defined(_WIN32)
+    const DWORD at = GetFileAttributesA(path);
+    if (at == INVALID_FILE_ATTRIBUTES || (at & FILE_ATTRIBUTE_REPARSE_POINT)) return 0;
+    if (!(at & FILE_ATTRIBUTE_DIRECTORY)) return DeleteFileA(path) ? 1 : 0;
+    char p[1400];
+    WIN32_FIND_DATAA f;
+    snprintf(p, sizeof p, "%s\\*", path);
+    const HANDLE h = FindFirstFileA(p, &f);
+    if (h != INVALID_HANDLE_VALUE) {
+        do {
+            if (!strcmp(f.cFileName, ".") || !strcmp(f.cFileName, "..")) continue;
+            if ((size_t)snprintf(p, sizeof p, "%s\\%s", path, f.cFileName) < sizeof p) n += tp_remove_tree(p);
+        } while (FindNextFileA(h, &f));
+        FindClose(h);
+    }
+    RemoveDirectoryA(path);
+#else
+    struct stat st;
+    if (lstat(path, &st) != 0 || S_ISLNK(st.st_mode)) return 0;
+    if (!S_ISDIR(st.st_mode)) return remove(path) == 0;
+    char p[1400];
+    DIR* d = opendir(path);
+    for (struct dirent* e; d && (e = readdir(d)) != NULL;) {
+        if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+        if ((size_t)snprintf(p, sizeof p, "%s/%s", path, e->d_name) < sizeof p) n += tp_remove_tree(p);
+    }
+    if (d) closedir(d);
+    rmdir(path);
+#endif
+    return n;
+}
+
+static void tp_clean_up(void) {
+    const char* root_env = getenv(kCodegenConfig.project_root_env);
+    const char* build_env = getenv(kCodegenConfig.build_dir_env);
+    const char* keep = getenv("TREASUREPLANETRECOMP_KEEP_BUILD_FILES");
+    if ((root_env && root_env[0]) || (build_env && build_env[0]) || (keep && keep[0] && keep[0] != '0')) return;
+    char root[1024], build[1100], path[1400], gen[1200];
+    if (!tp_exe_dir(root, sizeof root)) return;
+    snprintf(path, sizeof path, "%s/VERSION", root);
+    if (!tp_is_file(path)) return;                                          /* not a release folder */
+    snprintf(path, sizeof path, "%s/.git", root);
+    if (tp_written(path)) return;                                           /* somebody works on the source here */
+    snprintf(build, sizeof build, "%s/%s", root, kCodegenConfig.build_dir_name);
+    snprintf(path, sizeof path, "%s/%s", root, kCodegenConfig.gen_marker_relpath);
+    const long long code = tp_written(path);
+#if defined(_WIN32)
+    snprintf(path, sizeof path, "%s/%s.exe", build, kCodegenConfig.exe_basename);
+#else
+    snprintf(path, sizeof path, "%s/%s", build, kCodegenConfig.exe_basename);
+#endif
+    const long long game = tp_written(path);
+    snprintf(path, sizeof path, "%s/.ninja_log", build);
+    const long long log = tp_written(path);
+    if (!code || !game || code > game || log > game + 120 || tp_rebuild_running()) return;
+    int n = 0;
+    snprintf(gen, sizeof gen, "%s", kCodegenConfig.gen_marker_relpath);     /* generated/SCUS_946.47_dispatch.c */
+    char* cut = strstr(gen, "_dispatch.c");
+    for (int i = 0; cut && i < 1000; ++i) {
+        snprintf(path, sizeof path, "%s/%.*s_full_%02d.c", root, (int)(cut - gen), gen, i);
+        n += remove(path) == 0;
+    }
+    snprintf(gen, sizeof gen, "%s", kCodegenConfig.gen_marker_relpath);     /* beside it, the levels' code: overlays_static.c and _0000.c on */
+    if ((cut = strrchr(gen, '/')) != NULL) *cut = 0;
+    static const char* const kLevelCode[] = { "overlays_static.c", "AOT_STATIC_AUDIT.json" };
+    for (int i = 0; i < 1002; ++i) {
+        if (i < 2) snprintf(path, sizeof path, "%s/%s/%s", root, gen, kLevelCode[i]);
+        else snprintf(path, sizeof path, "%s/%s/overlays_static_%04d.c", root, gen, i - 2);
+        n += remove(path) == 0;
+    }
+    snprintf(path, sizeof path, "%s/.cache/aot-static", root);              /* where they were made */
+    n += tp_remove_tree(path);
+    for (size_t i = 0; i < sizeof kBuildFiles / sizeof *kBuildFiles; ++i) {
+        snprintf(path, sizeof path, "%s/%s", build, kBuildFiles[i]);
+        n += tp_remove_tree(path);
+    }
+    if (n) fprintf(stderr, "TreasurePlanet: %d files that only the setup needed are gone\n", n);
 }
 #endif
 
@@ -286,6 +387,7 @@ void psx_game_codegen_forward_if_built(int argc, char** argv) {
 #if defined(TP_SETUP_HOST)
     tp_setup_log();
     tp_update_check();
+    tp_clean_up();
     tp_kept_disc();
     tp_start_with_kept_disc(&argc, &argv);
 #endif

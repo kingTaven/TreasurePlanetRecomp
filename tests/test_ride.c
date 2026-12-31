@@ -13,7 +13,11 @@
 #include <string.h>
 
 static uint8_t before[0x200000];
-static void press(tp_key k) { fake_key(k, 1); tp_char_frame(); fake_key(k, 0); tp_char_frame(); }
+static void press(tp_key k) {
+    const uint32_t t = tp_r32(TP_GAME_TICK);                      /* the level runs (F11 waits for that), then the counter is put back */
+    tp_char_frame(); tp_w32(TP_GAME_TICK, t + 1u); tp_char_frame(); tp_w32(TP_GAME_TICK, t); tp_char_frame();
+    fake_key(k, 1); tp_char_frame(); fake_key(k, 0); tp_char_frame();
+}
 
 static void race(const char *snap, const char *name) {
     if (!fake_load_ram(snap)) return;

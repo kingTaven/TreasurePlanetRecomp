@@ -3,6 +3,7 @@
  *   - F11 again restores every byte of RAM except the restarted animation frame;
  *   - the spin starts on Triangle, hits an enemy in reach once, ends and leaves nothing behind;
  *   - F7 reloads and switching Jims take no more guest memory than activation reserved;
+ *   - F11 while a level loads waits until it runs, and never moves the allocator's marks;
  *   - a save state brings back whoever was in when it was made, in this run of the game and in a later one. */
 #include "tp_test.h"
 #include "tp_char.h"
@@ -17,7 +18,14 @@
 
 static uint8_t before[0x200000];
 
-static void press(tp_key k) { fake_key(k, 1); tp_char_frame(); fake_key(k, 0); tp_char_frame(); }
+/* The game's own steps count on: F11 waits for that after every change of level. The counter is put back. */
+static void level_runs(void) {
+    const uint32_t t = tp_r32(TP_GAME_TICK);
+    tp_char_frame(); tp_w32(TP_GAME_TICK, t + 1u); tp_char_frame(); tp_w32(TP_GAME_TICK, t); tp_char_frame();
+}
+
+static void tap(tp_key k) { fake_key(k, 1); tp_char_frame(); fake_key(k, 0); tp_char_frame(); }
+static void press(tp_key k) { level_runs(); tap(k); }
 
 /* RAM differences, ignoring bytes the test itself or the restart wrote */
 static unsigned diff_except(const uint32_t *ignore, unsigned nignore, uint32_t *first) {
@@ -71,6 +79,57 @@ static void roundtrip(const char *snap, const char *who) {
     uint32_t first[4] = { 0 };
     const unsigned n = diff_except(ignore, 1, first);
     CHECK(n == 0, "%s: %u bytes of RAM differ after restoring Jim (first %08X %08X %08X %08X)", who, n, first[0], first[1], first[2], first[3]);
+}
+
+/* The next level comes in: its slot is set, Jim is there, and the allocator stands right where his buffer begins. */
+static void while_loading(void) {
+    if (!fake_load_ram(SNAP_COAT)) return;
+    level_runs();
+    const uint32_t buf = tp_r32(TP_ANIM_BUF), bottom_before = 0x800B6224u;
+    uint32_t addr[64];
+    tp_w32(TP_LEVEL_CUR, tp_r32(TP_LEVEL_CUR) + 1u);
+    tp_w32(TP_HEAP_PERM_END, buf); tp_w32(bottom_before, buf - 8u);
+    memcpy(before, fake_ram(), sizeof before);
+    tap(TP_KEY_F11);
+    for (int i = 0; i < 100; ++i) tp_char_frame();
+    CHECK(!tp_char()->on, "F11 swapped Crash in while a level was loading");
+    CHECK(tt_ram_diff(before, addr, 64) == 0, "F11 while a level was loading changed the game's memory");
+    tp_w32(TP_GAME_TICK, 0u); tp_char_frame();
+    CHECK(!tp_char()->on, "Crash came in before the level ran");
+    tp_w32(TP_GAME_TICK, 1u); tp_char_frame();
+    CHECK(tp_char()->on, "F11 pressed while loading did not bring Crash in when the level ran");
+    CHECK(tp_r32(TP_HEAP_PERM_END) == buf && tp_r32(bottom_before) == buf - 8u, "the swap moved the allocator's marks (%08X, %08X)", tp_r32(TP_HEAP_PERM_END), tp_r32(bottom_before));
+    press(TP_KEY_F11);
+    CHECK(!tp_char()->on, "Jim did not come back");
+    tp_w32(TP_LEVEL_CUR, tp_r32(TP_LEVEL_CUR) + 1u);               /* pressed twice: a change of mind */
+    tap(TP_KEY_F11); tap(TP_KEY_F11); level_runs();
+    CHECK(!tp_char()->on, "F11 twice while loading brought Crash in");
+}
+
+/* The same level once more (restart, a lost race): its number never changes. From the wish to leave to the first step nothing may move. */
+static void same_level_again(void) {
+    if (!fake_load_ram(SNAP_COAT)) return;
+    press(TP_KEY_F11);
+    CHECK(tp_char()->on, "Crash did not come in");
+    if (!tp_char()->on) return;
+    const uint32_t buf = tp_r32(TP_ANIM_BUF), t = tp_r32(TP_GAME_TICK), bottom_before = 0x800B6224u;
+    uint32_t addr[64];
+    tp_w32(TP_EXIT_TYPE, 1u);
+    for (uint32_t i = 1; i <= 16u; ++i) { tp_w32(TP_GAME_TICK, t + i); tp_char_frame(); tp_char_frame(); }
+    CHECK(tp_char()->on, "Crash left before the picture was dark");
+    tp_w32(TP_EXIT_TYPE, 0u);                                          /* the game let go of the level; its memory is handed out anew */
+    if (!fake_load_ram(SNAP_COAT)) return;
+    tp_w32(TP_GAME_TICK, t + 16u); tp_w32(TP_HEAP_PERM_END, buf); tp_w32(bottom_before, buf - 8u);
+    memcpy(before, fake_ram(), sizeof before);
+    for (int i = 0; i < 4; ++i) tp_char_frame();
+    tap(TP_KEY_F11);
+    for (int i = 0; i < 100; ++i) tp_char_frame();
+    CHECK(tt_ram_diff(before, addr, 64) == 0, "the game's memory changed while the same level loaded again");
+    tp_w32(TP_GAME_TICK, t + 17u); tp_char_frame();
+    CHECK(tp_char()->on, "F11 pressed while the same level loaded did not bring Crash in when it ran");
+    CHECK(tp_r32(TP_HEAP_PERM_END) == buf && tp_r32(bottom_before) == buf - 8u, "the swap moved the allocator's marks");
+    press(TP_KEY_F11);
+    CHECK(!tp_char()->on, "Jim did not come back");
 }
 
 static void spin(void) {
@@ -231,7 +290,7 @@ void test_char(void) {
     { const uint32_t was = tp_mem_notes_size(); tp_char_activate(); CHECK(tp_mem_notes_size() == was, "a second activation notes everything twice"); }
     CHECK(tp_mem_blob.base && tp_mem_level.base && tp_mem_ride.base && tp_mem_notebook.base, "arenas not reserved (pool 1 MB, wanted %u KB)", reserved / 1024u);
     tt_section("Crash on Level 1's coat Jim");
-    if (tt_file_exists("build-release/crash_tp.bin")) roundtrip(SNAP_COAT, "coat Jim"); else tt_skip("build-release/crash_tp.bin");
+    if (tt_file_exists("build-release/crash_tp.bin")) { roundtrip(SNAP_COAT, "coat Jim"); while_loading(); same_level_again(); } else tt_skip("build-release/crash_tp.bin");
     tt_section("Crash on Level 3's shirt Jim");
     if (tt_file_exists("build-release/crash_tp_179.bin")) roundtrip(SNAP_SHIRT, "shirt Jim"); else tt_skip("build-release/crash_tp_179.bin");
     tt_section("the spin");

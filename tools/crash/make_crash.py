@@ -28,7 +28,7 @@ SWITCHES = ('treasureplanet.debug/characters', 'treasureplanet.cortex-power-1/co
 BLOBS = ('crash_tp.bin', 'crash_tp_179.bin', 'crash_ride.bin')
 # What good discs give, on any PC: the start of each file's SHA-256. A change to a tool that changes them on purpose changes them here.
 SUMS = {'crash_tp.bin': '13f20a2c0f2b4359', 'crash_tp_179.bin': '2433018b462e7c23', 'crash_ride.bin': 'ea94740a8d90643d',
-        'cortex-power-1.CORTEX1.WAD': 'd41c6d9979760b0e', 'cortex-power-1.CORTEX1.INF': 'af0c6fc99c1bdf96', 'cortex-power-1.CORTEX1.GEO': '97e31e18c94d4228'}
+        'cortex-power-1.CORTEX1.WAD': 'ba3fa610d899260d', 'cortex-power-1.CORTEX1.INF': '107ab96d5299d13c', 'cortex-power-1.CORTEX1.GEO': 'a5c0bc5c71efe7e0'}
 
 
 class Problem(Exception):

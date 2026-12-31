@@ -60,6 +60,7 @@ change, look at it in the game, then put the new numbers in.
 | `cortex_power_1.toml` | What the level is made of: Crash's level S0000003 at 0.28 of its size, Treasure Planet's Level 2 for everything else. |
 | `tp_customlevel.py` | Builds a level from such a description: its own files, added to the disc in the game's memory, and its entry in the menus. |
 | `tp_crashscene.py` | The whole Crash level at full detail in a scenery file, which `src/mods/tp_scene.c` draws and makes solid. |
+| `tp_crashthings.py` | The level's own crates, robots, platforms, doors, sounds and songs, put into that file; `src/mods/tp_gool.c` runs them, `tp_tunes.c` plays them. |
 | `tp_crashtex.py`, `tp_crashlevel.py`, `tp_decimate.py` | Its textures in the video memory; crates, pickups and the start in their places; fewer triangles for a smaller version of a level. |
 | `tp_lpf.py`, `tp_place.py` | A level's placement file, read and written. |
 | `tp_world.py`, `tp_points.py` | A level's world record and its named points (start, cameras), read and written. |
@@ -70,6 +71,7 @@ change, look at it in the game, then put the new numbers in.
 | File | What it does |
 |---|---|
 | `run_tests.ps1` | Builds and runs the plugin test suite (`docs/TESTING.md`). |
+| `proof\proof_all.py` | Plays the demos on BizHawk and in the game and compares them step by step (`docs/PROOF.md`). |
 | `regen.ps1` | Regenerates the recompiled game code with `psxrecomp\psxrecomp_cli.py` and checks every entry hook listed in `game.toml` made it in. |
 | `sync_mods.ps1` | Copies the repo's mod packages into `build-release\mods\bundled`, where the game reads them. |
 | `hud_audit.py` | Checks every level's widescreen HUD from run logs. |

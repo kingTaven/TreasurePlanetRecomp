@@ -18,6 +18,10 @@
  * Which face each number holds is in the game's memory (the 4th number of its normal), so it survives a save state; a
  * running check beside the first two corners tells when a state was loaded, and everything is read again.
  *
+ * A file of version 2 also brings its pictures along, more than video memory has room for: each is loaded when it is needed
+ * (tp_pictures.c). And Crash's own crates, doors, robots and platforms (tp_things.c): they are drawn here among the scenery,
+ * and what of them is solid is a box each, whose faces are numbered after the file's own.
+ *
  * Nothing here runs unless an installed level names such a file, and nothing is drawn or written outside that level. */
 #include "tp_scene.h"
 #include "tp_customlevels.h"
@@ -26,6 +30,8 @@
 #include "tp_guest.h"
 #include "tp_log.h"
 #include "tp_order.h"
+#include "tp_pictures.h"
+#include "tp_things.h"
 #include "mod_plugins.h"
 #include "pgxp.h"
 #include "psx_motion.h"
@@ -35,7 +41,8 @@
 #include <string.h>
 
 #define SC_MAGIC      0x43535054u           /* "TPSC" */
-#define SC_VERSION    1u
+#define SC_PLAIN      1u                    /* version 1: the scenery alone, its pictures in the level's own */
+#define SC_WHOLE      2u                    /* version 2: with its pictures and things */
 #define SC_NONE       0xFFFFu
 /* drawing */
 #define SC_SPACE      (1024u * 1024u)       /* bytes of packets a picture: a whole level's from far above, nearly */
@@ -55,6 +62,10 @@
 #define SC_LISTED     1024u                 /* no list of the game's is longer */
 #define SC_MOTION_RA  0x8B000000u           /* Smooth Motion tells the clusters apart by it, as it does the game's routines */
 #define SC_MOTION_CUT 0x8C000000u           /* ...and their cut triangles */
+#define SC_MOTION_OWN 0x8D000000u           /* ...and Crash's things */
+#define SC_PARTS      640u                  /* triangles and corners of a thing: at most */
+#define SC_BOXES      GO_OBJECTS            /* their boxes, by the thing's number */
+#define SC_SIDES      12u                   /* faces a box */
 /* solid */
 #define SC_SQUARE     8u                    /* the faces are looked up by squares of 256 units */
 #define SC_SQUARES    (32768u >> SC_SQUARE)
@@ -77,7 +88,7 @@
 typedef struct { float x, y, z; uint8_t color[4]; } sc_vertex;
 typedef struct { uint16_t v[3], texture; } sc_triangle;
 typedef struct { uint8_t command, mask, period, phase; uint32_t frame; } sc_texture;
-typedef struct { uint16_t uv[3], clut, page, zero; } sc_frame;
+typedef struct { uint16_t uv[3], clut, page, sheet; } sc_frame;       /* sheet: 0, it has its place in video memory; else 1 + which one, and uv from its corner */
 typedef struct { float x, y, z, radius; uint32_t vertex, vertices, triangle, triangles; } sc_cluster;
 typedef struct { float lo[3], hi[3]; uint8_t color[3], sky; } sc_room;
 typedef struct { int16_t at[3], zero; } sc_place;
@@ -101,8 +112,9 @@ static struct {
     const sc_frame *frame;
     const sc_cluster *cluster;
     const sc_room *room;
-    const sc_place *point, *normal;
-    const sc_face *face;
+    sc_place *point, *normal;                /* these three: longer than in the file, by the boxes' */
+    sc_face *face;
+    uint32_t sheets, faces;                  /* the file's sheets of pictures; its faces and the boxes' */
     /* drawing */
     uint8_t *flat;                           /* by triangle: a floor or a ceiling */
     float (*extent)[2][3];                   /* by cluster: the box around it */
@@ -111,7 +123,7 @@ static struct {
     sc_seen *seen;                           /* a cluster's vertices */
     uint32_t *cut;                           /* a cluster's triangles to cut */
     uint32_t *out, words;                    /* a picture's packets */
-    struct { uint32_t node, triangle, cluster; } polygon[SC_POLYGONS];       /* where its packet begins; which one it is, or a part of */
+    struct { uint32_t node, triangle, cluster, sheet; } polygon[SC_POLYGONS];        /* where its packet begins; which one it is, or a part of; its picture */
     uint32_t polygons, picture;
     uint32_t most_polygons, dropped;
     /* solid */
@@ -129,14 +141,17 @@ static struct {
     int stood[SC_PLACES][3], gap[3];         /* where Jim stood last, the latest at the end; where Jim hung last */
     uint32_t places, hung;
     int lo[3], hi[3], way[2];                /* the box Jim has not left; what the player pushed first in it */
+    uint8_t solid[SC_BOXES];                 /* a thing's box: 0 none, 1 its top, 2 all of it */
+    sc_box around[SC_BOXES];
 } S;
 
 /* ---- the file ---- */
-static int sc_measure(const sc_header *h, uint32_t size) {            /* the tables fill the file exactly */
+static uint32_t sc_measure(const sc_header *h, uint32_t size) {       /* where the tables end: in version 1 they fill the file exactly */
     const uint64_t n = sizeof *h + (uint64_t)h->vertices * sizeof(sc_vertex) + (uint64_t)h->triangles * sizeof(sc_triangle) +
         (uint64_t)h->textures * sizeof(sc_texture) + (uint64_t)h->frames * sizeof(sc_frame) + (uint64_t)h->clusters * sizeof(sc_cluster) +
         (uint64_t)h->rooms * sizeof(sc_room) + ((uint64_t)h->points + h->normals) * sizeof(sc_place) + (uint64_t)h->faces * sizeof(sc_face);
-    return h->magic == SC_MAGIC && h->version == SC_VERSION && n == size && h->skies <= h->clusters && h->faces && h->faces < SC_NONE;
+    return h->magic == SC_MAGIC && (h->version == SC_PLAIN ? n == size : h->version == SC_WHOLE && n < size) && h->skies <= h->clusters && h->faces &&
+        h->faces < SC_NONE - SC_BOXES * SC_SIDES && h->points < SC_NONE - SC_BOXES * 8u && h->normals < SC_NONE - 6u ? (uint32_t)n : 0u;
 }
 
 static int sc_sound(void) {                                           /* every number in it points inside its table */
@@ -153,6 +168,7 @@ static int sc_sound(void) {                                           /* every n
         const sc_texture *t = &S.texture[i];
         if ((t->command & 4u) && (t->frame >= S.n.frames || t->mask >= S.n.frames - t->frame || t->period > 31u)) return 0;
     }
+    for (uint32_t i = 0; i < S.n.frames; ++i) if (S.frame[i].sheet > S.sheets) return 0;
     for (uint32_t i = 0; i < S.n.faces; ++i) {
         const sc_face *f = &S.face[i];
         if (f->normal >= S.n.normals) return 0;
@@ -162,21 +178,49 @@ static int sc_sound(void) {                                           /* every n
 }
 
 static void *sc_room_for(size_t n, size_t size) { return calloc(n ? n : 1u, size); }
+static void *sc_longer(const void *from, size_t n, size_t more, size_t size) {
+    void *to = sc_room_for(n + more, size);
+    if (to) memcpy(to, from, n * size);
+    return to;
+}
+
+/* The boxes' faces: the top's two first, the bottom's last; a corner's number has a bit each for x, y, z. Where they are comes later (tp_scene_box) */
+static void sc_boxes(void) {
+    static const uint8_t side[6][4] = { { 4, 5, 7, 6 }, { 0, 1, 5, 4 }, { 1, 3, 7, 5 }, { 2, 6, 7, 3 }, { 0, 4, 6, 2 }, { 0, 2, 3, 1 } };
+    static const int16_t out[6][3] = { { 0, 0, 4096 }, { 0, -4096, 0 }, { 4096, 0, 0 }, { 0, 4096, 0 }, { -4096, 0, 0 }, { 0, 0, -4096 } };
+    for (uint32_t k = 0; k < 6u; ++k) memcpy(S.normal[S.n.normals + k].at, out[k], sizeof out[k]);
+    for (uint32_t b = 0; b < SC_BOXES; ++b) {
+        sc_face *f = &S.face[S.n.faces + b * SC_SIDES];
+        for (uint32_t k = 0; k < SC_SIDES; ++k) {
+            const uint8_t *c = side[k / 2u];
+            f[k].v[0] = (uint16_t)(S.n.points + 8u * b + c[0]);
+            f[k].v[1] = (uint16_t)(S.n.points + 8u * b + c[1u + (k & 1u)]);
+            f[k].v[2] = (uint16_t)(S.n.points + 8u * b + c[2u + (k & 1u)]);
+            f[k].normal = (uint16_t)(S.n.normals + k / 2u);
+            f[k].surface = SC_NONE;
+        }
+        for (uint32_t k = 0; k < SC_SIDES; ++k) for (uint32_t e = 0; e < 3u; ++e)
+            for (uint32_t o = 0; o < SC_SIDES; ++o) for (uint32_t g = 0; g < 3u; ++g)
+                if (f[o].v[g] == f[k].v[(e + 1u) % 3u] && f[o].v[(g + 1u) % 3u] == f[k].v[e]) f[k].beside[e] = (uint16_t)(S.n.faces + b * SC_SIDES + o);
+    }
+}
 
 static int sc_prepare(void) {
+    const uint32_t own = S.n.version == SC_WHOLE ? GO_OBJECTS : 0u, faces = S.n.faces + own * SC_SIDES;       /* room for its things */
     uint32_t most = 1;
     for (uint32_t i = 0; i < S.n.clusters; ++i) if (S.cluster[i].vertices > most) most = S.cluster[i].vertices;
-    S.flat = sc_room_for(S.n.triangles, 1);
+    S.faces = faces;
+    S.flat = sc_room_for(S.n.triangles + own * SC_PARTS, 1);
     S.extent = sc_room_for(S.n.clusters, sizeof *S.extent);
-    S.shown = sc_room_for(S.n.triangles, sizeof *S.shown);
-    S.shown_in = sc_room_for(S.n.clusters, sizeof *S.shown_in);
+    S.shown = sc_room_for(S.n.triangles + own * SC_PARTS, sizeof *S.shown);
+    S.shown_in = sc_room_for(S.n.clusters + own, sizeof *S.shown_in);
     S.order = sc_room_for(S.n.clusters, sizeof *S.order);
     S.seen = sc_room_for(most, sizeof *S.seen);
     S.cut = sc_room_for(S.n.triangles, sizeof *S.cut);
     S.square = sc_room_for(SC_SQUARES * SC_SQUARES + 1u, sizeof *S.square);
-    S.box = sc_room_for(S.n.faces, sizeof *S.box);
+    S.box = sc_room_for(faces, sizeof *S.box);
     S.asked = sc_room_for(S.n.faces, sizeof *S.asked);
-    S.slot_of = sc_room_for(S.n.faces, sizeof *S.slot_of);
+    S.slot_of = sc_room_for(faces, sizeof *S.slot_of);
     if (!S.flat || !S.extent || !S.shown || !S.shown_in || !S.order || !S.seen || !S.cut || !S.square || !S.box || !S.asked || !S.slot_of) return 0;
     for (uint32_t i = 0; i < S.n.clusters; ++i) {
         const sc_vertex *v = S.vertex + S.cluster[i].vertex;
@@ -217,6 +261,10 @@ static int sc_prepare(void) {
 }
 
 static void sc_drop(void) {
+    tp_pictures_close(); tp_things_close();
+    memset(S.solid, 0, sizeof S.solid);
+    free(S.point); free(S.normal); free(S.face);
+    S.point = S.normal = NULL; S.face = NULL; S.sheets = 0;
     free(S.data); free(S.flat); free(S.extent); free(S.shown); free(S.shown_in); free(S.order); free(S.seen); free(S.cut); free(S.square); free(S.in_square); free(S.box); free(S.asked); free(S.slot_of);
     S.data = S.flat = NULL; S.extent = NULL; S.shown = S.shown_in = NULL; S.order = NULL; S.seen = NULL; S.cut = S.square = S.in_square = S.asked = NULL; S.box = NULL; S.slot_of = NULL;
     S.tables = 0;
@@ -235,7 +283,8 @@ static void sc_read(const char *path) {
         return;
     }
     memcpy(&S.n, S.data, sizeof S.n);
-    if (sc_measure(&S.n, size)) {
+    const uint32_t end = sc_measure(&S.n, size), more = S.n.version == SC_WHOLE ? SC_BOXES : 0u;
+    if (end) {
         const uint8_t *at = S.data + sizeof S.n;
         S.vertex = (const void *)at;   at += S.n.vertices * sizeof *S.vertex;
         S.triangle = (const void *)at; at += S.n.triangles * sizeof *S.triangle;
@@ -243,11 +292,18 @@ static void sc_read(const char *path) {
         S.frame = (const void *)at;    at += S.n.frames * sizeof *S.frame;
         S.cluster = (const void *)at;  at += S.n.clusters * sizeof *S.cluster;
         S.room = (const void *)at;     at += S.n.rooms * sizeof *S.room;
-        S.point = (const void *)at;    at += S.n.points * sizeof *S.point;
-        S.face = (const void *)at;     at += S.n.faces * sizeof *S.face;
-        S.normal = (const void *)at;
-        if (sc_sound() && sc_prepare()) {
-            tp_log(TPL_LEVELSEL, "scenery file %s: %u triangles, %u solid faces", path, S.n.triangles, S.n.faces);
+        S.point = sc_longer(at, S.n.points, more * 8u, sizeof *S.point);   at += S.n.points * sizeof *S.point;
+        S.face = sc_longer(at, S.n.faces, more * SC_SIDES, sizeof *S.face); at += S.n.faces * sizeof *S.face;
+        S.normal = sc_longer(at, S.n.normals, more ? 6u : 0u, sizeof *S.normal);
+        at = S.data + end;
+        if (more) {                                          /* two blocks, each with a name, its size, its tables */
+            const uint32_t left = size - end, first = left >= 8u ? ((const uint32_t *)at)[1] : 0u;
+            if (first >= 8u && !(first & 3u) && first < left && (S.sheets = (uint32_t)tp_pictures_open(at, first)) != 0u &&
+                !tp_things_open(at + first, left - first, S.n.textures)) S.sheets = 0;
+        }
+        if (S.point && S.face && S.normal && (!more || S.sheets) && sc_sound() && sc_prepare()) {
+            if (more) sc_boxes();
+            tp_log(TPL_LEVELSEL, "scenery file %s: %u triangles, %u solid faces%s", path, S.n.triangles, S.n.faces, more ? ", with pictures and things" : "");
             return;
         }
     }
@@ -263,6 +319,12 @@ static int sc_here(void) {
     if (!path) {
         if (S.most_polygons) tp_log(TPL_MEM, "scenery file %s: at most %u polygons a picture (%u dropped), %u solid faces near a question, %u put in place%s",
                                     S.path, S.most_polygons, S.dropped, S.most_near, S.moved, S.full ? ", more than fit" : "");
+        if (S.sheets && S.most_polygons) {
+            uint32_t most, cells, missing;
+            tp_pictures_report(&most, &cells, &missing);
+            tp_log(TPL_MEM, "scenery file %s: at most %u of %u places for pictures at once%s", S.path, most, cells, missing ? ", more than fit" : "");
+        }
+        if (S.most_polygons) { tp_pictures_again(); tp_things_left(); }
         S.most_polygons = S.dropped = S.most_near = S.moved = 0;
         S.full = 0;
         return 0;
@@ -276,7 +338,7 @@ static int sc_here(void) {
 void tp_scene_activate(void) {
     if (S.space || !tp_custom_has_scenery()) return;
     S.out = malloc(SC_SPACE);
-    if (S.out && tp_order_room(SC_POLYGONS)) S.space = psx_mod_alloc_gpu_dma_memory(2u * SC_SPACE, 64u);
+    if (S.out && tp_order_room(SC_POLYGONS)) S.space = psx_mod_alloc_gpu_dma_memory(2u * SC_SPACE + 64u, 64u);       /* and a mark: the picture drawn last */
     if (!S.space) { tp_log(TPL_MEM, "no room for the packets of a level's scenery file: it stays empty"); return; }
     tp_log(TPL_MEM, "a level has a scenery file: its packets at %08X, 2 x %u KB", S.space, SC_SPACE / 1024u);
 }
@@ -436,6 +498,7 @@ static void sc_put(const sc_texture *t, const sc_frame *f, uint32_t triangle, co
     for (int k = 0; k < 3; ++k) { spot[k][0] = (float)at[k][0] / 65536.0f - V.left; spot[k][1] = (float)at[k][1] / 65536.0f - V.up; }
     (void)tp_order_add((const float (*)[2])spot, depth, sc_bucket(depth, S.flat[triangle]), triangle, V.sky ? TP_ORDER_SKY :
                        (t->command & SC_HIDES ? TP_ORDER_HIDES : 0u) | (S.shown[triangle] == S.picture - 1u ? TP_ORDER_KEEP : 0u));
+    S.polygon[S.polygons].sheet = f ? f->sheet : 0u;
     S.polygon[S.polygons].node = S.words;
     S.polygon[S.polygons].triangle = triangle;
     S.polygon[S.polygons++].cluster = V.cluster;
@@ -571,15 +634,29 @@ static void sc_hand_over(uint32_t which) {
     memset(first, 0, sizeof first);
     const uint32_t drawn = tp_order_make();
     if (drawn > S.most_polygons) S.most_polygons = drawn;
+    if (S.sheets) tp_pictures_begin(SC_SPACE / 4u - S.words);
     for (uint32_t k = drawn; k-- > 0;) {
         const uint32_t i = tp_order_at(k), b = tp_order_bucket(i), node = S.polygon[i].node;
+        if (S.polygon[i].sheet) {                            /* where its picture is, or will be before it is drawn */
+            uint32_t *w = S.out + node, uv, page;
+            if (!tp_pictures_need(S.polygon[i].sheet - 1u, w[6] >> 23 & 1u, &uv, &page)) continue;
+            w[3] += uv; w[6] += uv | page << 16; w[9] += uv;
+        }
         if (first[b]) S.out[node] |= (V.base + 4u * (first[b] - 1u)) & 0xFFFFFFu; else last[b] = node + 1u;
         first[b] = node + 1u;
         if (tp_order_shows(i)) S.shown[S.polygon[i].triangle] = S.shown_in[S.polygon[i].cluster] = S.picture;
     }
+    if (S.sheets) {                                          /* the new ones are loaded before anything is drawn */
+        uint32_t end;
+        const uint32_t at = S.words, words = tp_pictures_load(S.out + at, V.base + 4u * at, &end), b = TP_BUCKET_LAST;
+        if (words) {
+            if (first[b]) S.out[at + end] |= (V.base + 4u * (first[b] - 1u)) & 0xFFFFFFu; else last[b] = at + end + 1u;
+            first[b] = at + 1u;
+            S.words += words;
+        }
+    }
     for (uint32_t b = 0; b <= TP_BUCKET_LAST; ++b) {
         const uint32_t was = first[b] ? tp_r32(TP_BUCKETS + 8u * b) : 0u;
-        if (was - V.base < SC_SPACE) return;                 /* drawn already since the last flip: those packets are in use */
         if (was) S.out[last[b] - 1u] |= was & 0xFFFFFFu;
     }
     if (!S.words || !psx_mod_write_gpu_draw_memory(V.base, S.out, 4u * S.words)) return;
@@ -588,6 +665,86 @@ static void sc_hand_over(uint32_t which) {
         if (!first[b]) continue;
         if (!tp_r32(TP_BUCKETS + 8u * b)) tp_w32(TP_BUCKETS + 8u * b + 4u, V.base + 4u * (last[b] - 1u));
         tp_w32(TP_BUCKETS + 8u * b, V.base + 4u * (first[b] - 1u));
+    }
+}
+
+/* The game draws once more before the last picture was shown: its packets are still linked, and in use */
+static int sc_drawn_already(void) {
+    for (uint32_t b = 0; b <= TP_BUCKET_LAST; ++b) if (tp_r32(TP_BUCKETS + 8u * b) - V.base < SC_SPACE) return 1;
+    return 0;
+}
+
+/* Crash's own things: each like a cluster, its triangles numbered after the file's */
+static void sc_draw_own(void) {
+    static float place[SC_PARTS][3];
+    static go_triangle part[SC_PARTS];
+    static sc_seen seen[SC_PARTS];
+    go_view view;
+    for (int k = 0; k < 3; ++k) { view.eye[k] = V.from[k]; view.right[k] = V.m[k]; view.up[k] = -V.m[3 + k]; }
+    for (int i = 1; i < GO_OBJECTS; ++i) {
+        float mid[3], ball[3], radius;
+        int corners;
+        uint32_t which, cuts = 0;
+        if (!tp_things_ball(i, mid, &radius)) continue;
+        for (int k = 0; k < 3; ++k) mid[k] -= V.from[k];
+        sc_turn(mid, ball);
+        if (!sc_in_view(ball, radius)) continue;
+        V.cluster = S.n.clusters + (uint32_t)i;
+        if (S.shown_in[V.cluster] != S.picture - 1u) {
+            float lo[3], hi[3], box[8][3];
+            for (int k = 0; k < 3; ++k) { lo[k] = mid[k] - radius; hi[k] = mid[k] + radius; }
+            sc_box_ahead(lo, hi, box);
+            if (tp_order_covered((const float (*)[3])box)) continue;
+        }
+        const int n = tp_things_mesh(i, &view, place, (int)SC_PARTS, part, (int)SC_PARTS, &corners, &which);
+        const uint32_t first = S.n.triangles + (uint32_t)i * SC_PARTS;
+        for (int k = 0; k < corners; ++k) {
+            for (int j = 0; j < 3; ++j) place[k][j] -= V.from[j];
+            sc_see(&seen[k], place[k]);
+        }
+        for (int cut = 0; cut < 2 && (!cut || cuts); ++cut) {        /* those to cut after the others, as the clusters' */
+            g_psx_motion_ra = SC_MOTION_OWN + 2u * which + (uint32_t)cut;
+            for (int t = 0; t < n; ++t) {
+                const go_triangle *p = &part[t];
+                const sc_texture *x = &S.texture[p->texture];
+                const sc_frame *f = (x->command & 4u) ? &S.frame[x->frame] : NULL;
+                const sc_seen *s[3] = { &seen[p->v[0]], &seen[p->v[1]], &seen[p->v[2]] };
+                const uint32_t any = s[0]->out | s[1]->out | s[2]->out;
+                const float *a = place[p->v[0]], *b = place[p->v[1]], *c = place[p->v[2]];
+                int32_t at[3][2];
+                uint32_t uv[3] = { 0, 0, 0 };
+                int large = (any & (SC_OUT_NEAR | SC_OUT_CHIP)) != 0;
+                for (int j = 0; j < 3; ++j) {
+                    at[j][0] = s[j]->x; at[j][1] = s[j]->y;
+                    if (V.motion && !cut) sc_moving(place[p->v[j]], sc_word(at[j][0], at[j][1]), at[j]);
+                }
+                if (p->away || (s[0]->out & s[1]->out & s[2]->out & ~(uint32_t)SC_OUT_CHIP)) continue;
+                for (int j = 0; j < 3; ++j) {
+                    const int e = (j + 1) % 3;
+                    large |= abs((at[j][0] >> 16) - (at[e][0] >> 16)) >= SC_WIDE || abs((at[j][1] >> 16) - (at[e][1] >> 16)) >= SC_HIGH;
+                }
+                cuts += (uint32_t)large;
+                if (large != cut) continue;
+                const float u[3] = { b[0] - a[0], b[1] - a[1], b[2] - a[2] }, w[3] = { c[0] - a[0], c[1] - a[1], c[2] - a[2] };
+                const float nx = u[1] * w[2] - u[2] * w[1], ny = u[2] * w[0] - u[0] * w[2], nz = u[0] * w[1] - u[1] * w[0];
+                S.flat[first + (uint32_t)t] = nz * nz > nx * nx + ny * ny;
+                if (f) for (int j = 0; j < 3; ++j)           /* a square's lower half: its 4th corner is across the first */
+                    uv[j] = !p->half ? f->uv[j] : j < 2 ? f->uv[j + 1] : (uint32_t)f->uv[1] + f->uv[2] - f->uv[0];
+                if (cut) {
+                    sc_corner corner[3];
+                    for (int j = 0; j < 3; ++j) {
+                        memcpy(corner[j].at, s[j]->at, sizeof corner[j].at);
+                        memcpy(corner[j].rel, place[p->v[j]], sizeof corner[j].rel);
+                        for (int q = 0; q < 3; ++q) corner[j].color[q] = (float)(p->color[j] >> 8 * q & 255u);
+                        corner[j].uv[0] = (float)(uv[j] & 255u); corner[j].uv[1] = (float)(uv[j] >> 8);
+                    }
+                    sc_draw_cut(corner, x, f, first + (uint32_t)t);
+                    continue;
+                }
+                const float depth[3] = { s[0]->at[2], s[1]->at[2], s[2]->at[2] };
+                sc_put(x, f, first + (uint32_t)t, (const int32_t (*)[2])at, depth, p->color, uv);
+            }
+        }
     }
 }
 
@@ -688,7 +845,8 @@ void tp_scene_draw(CPUState *cpu, uint32_t address) {
     V.base = S.space + which * SC_SPACE;
     sc_view(cpu);
     const int sky = sc_behind();
-    if (tp_r32(TP_WORLD_HIDDEN)) return;
+    if (tp_r32(TP_WORLD_HIDDEN) || sc_drawn_already()) return;
+    if (S.sheets && tp_r32(S.space + 2u * SC_SPACE) != S.picture) tp_pictures_again();       /* a save state: video memory is another's */
     const uint32_t ra = g_psx_motion_ra, ground = S.n.clusters - S.n.skies;
     uint32_t n = 0;
     S.polygons = S.words = 0;
@@ -704,11 +862,13 @@ void tp_scene_draw(CPUState *cpu, uint32_t address) {
     }
     qsort(S.order, n, sizeof *S.order, sc_nearer);
     for (uint32_t k = 0; k < n; ++k) if (!sc_hidden(S.order[k].i)) sc_draw_cluster(S.order[k].i, ticks);
+    if (S.sheets) sc_draw_own();
     V.far = 1e9f;                                            /* the sky is beyond any draw distance */
     V.sky = 1;
     for (uint32_t i = ground; sky && i < S.n.clusters; ++i) sc_draw_cluster(i, ticks);
     g_psx_motion_ra = ra;
     sc_hand_over(which);
+    if (S.sheets) (void)psx_mod_write_gpu_draw_memory(S.space + 2u * SC_SPACE, &S.picture, sizeof S.picture);
 }
 
 /* ---- solid ---- */
@@ -721,12 +881,13 @@ static void sc_changed(uint32_t what) {
 /* What the tables hold, from the tables themselves: after a level's start or a save state */
 static void sc_reread(uint32_t vertices, uint32_t check) {
     const uint32_t faces = tp_r32(TP_WORLD_FACES), normals = tp_r32(TP_WORLD_NORMALS);
-    memset(S.slot_of, 0xFF, S.n.faces * sizeof *S.slot_of);
+    memset(S.slot_of, 0xFF, S.faces * sizeof *S.slot_of);
+    tp_pictures_again();
     memset(S.used, 0, sizeof S.used);
     for (uint32_t s = 0; s < S.slots; ++s) {
         const uint16_t f = tp_r16(normals + 8u * s + 6u);
-        S.face_in[s] = f < S.n.faces ? f : SC_NONE;
-        if (f < S.n.faces) S.slot_of[f] = (uint16_t)s;
+        S.face_in[s] = f < S.faces ? f : SC_NONE;
+        if (f < S.faces) S.slot_of[f] = (uint16_t)s;
         for (uint32_t k = 0; k < 3u; ++k) S.link[s][k] = tp_r16(faces + 16u * s + 8u + 2u * k);
     }
     S.tables = vertices;
@@ -738,6 +899,11 @@ static void sc_link(uint32_t faces, uint32_t slot, uint32_t edge, uint16_t to) {
     S.link[slot][edge] = to;
     tp_w16(faces + 16u * slot + 8u + 2u * edge, to);
     sc_changed(slot << 18 | edge << 16 | to);
+}
+
+static void sc_corners(uint32_t f, uint32_t s, uint32_t vertices) {
+    for (uint32_t k = 0; k < 3u; ++k) for (uint32_t j = 0; j < 3u; ++j)
+        tp_w16(vertices + 8u * (3u * s + k) + 2u * j, (uint16_t)S.point[S.face[f].v[k]].at[j]);
 }
 
 /* A face's number in the tables. A new one takes the number that was needed longest ago */
@@ -755,11 +921,8 @@ static uint32_t sc_place_face(uint32_t f, uint32_t faces, uint32_t vertices, uin
         S.slot_of[was] = SC_NONE;
     }
     const sc_face *face = &S.face[f];
-    for (uint32_t k = 0; k < 3u; ++k) {
-        const int16_t *p = S.point[face->v[k]].at;
-        for (uint32_t j = 0; j < 3u; ++j) tp_w16(vertices + 8u * (3u * s + k) + 2u * j, (uint16_t)p[j]);
-        sc_link(faces, s, k, SC_NONE);
-    }
+    sc_corners(f, s, vertices);
+    for (uint32_t k = 0; k < 3u; ++k) sc_link(faces, s, k, SC_NONE);
     for (uint32_t j = 0; j < 3u; ++j) tp_w16(normals + 8u * s + 2u * j, (uint16_t)S.normal[face->normal].at[j]);
     tp_w16(normals + 8u * s + 6u, (uint16_t)f);
     tp_w8(TP_FACES_SEEN + (s >> 3), (uint8_t)(tp_r8(TP_FACES_SEEN + (s >> 3)) & ~(1u << (s & 7u))));       /* this one was not tested yet */
@@ -860,62 +1023,133 @@ static int sc_stands(const int *at, int radius) {
         S.ground = S.normal[S.face[f].normal].at[2] >= (int)(SC_FLAT * 4096.0f) && sc_near_box(&S.box[f], at, under, radius + SC_SLACK) &&
                    sc_meets(&S.face[f], at, under, radius, 1, NULL);
     }
+    for (uint32_t b = 0; b < SC_BOXES && !S.ground; ++b)
+        S.ground = S.solid[b] && sc_near_box(&S.box[S.n.faces + b * SC_SIDES], at, under, radius + SC_SLACK);
     return S.ground;
+}
+
+/* The faces a question needs */
+typedef struct { const int *from, *to; int radius, reach, move, ray, lo[3], hi[3]; const int *level; uint32_t n, list[SC_LIST]; } sc_question;
+
+static int sc_beyond(const sc_box *b, const sc_question *q) {
+    return b->lo[0] > q->hi[0] || b->hi[0] < q->lo[0] || b->lo[1] > q->hi[1] || b->hi[1] < q->lo[1] || b->lo[2] > q->hi[2] || b->hi[2] < q->lo[2];
+}
+
+static void sc_need(sc_question *q, uint32_t f) {
+    if (sc_beyond(&S.box[f], q) || !sc_near_box(&S.box[f], q->from, q->to, q->reach) ||
+        !(q->ray || sc_meets(&S.face[f], q->from, q->to, q->radius, q->move, q->level))) return;
+    if (q->n >= SC_LIST || q->n >= S.slots) { S.full = 1; return; }
+    q->list[q->n++] = f;
+    if (S.slot_of[f] != SC_NONE) S.used[S.slot_of[f]] = S.question;          /* these stay */
 }
 
 /* The faces near a ball's way from one place to another go into the tables and their list; cell: only those of this
  * cell of the grid, as its own list would have them (the game asks for the cells beside it too) */
 static void sc_ask(uint32_t question, const int *from, const int *to, int radius, const int *cell) {
-    static uint32_t near_it[SC_LIST];
+    static sc_question q;
     static const int bits[3] = { 10, 10, 11 };               /* a cell is 1024 x 1024 x 2048 units */
     const uint32_t faces = tp_r32(TP_WORLD_FACES), vertices = tp_r32(TP_WORLD_VERTICES), normals = tp_r32(TP_WORLD_NORMALS);
     const uint32_t list = tp_r32(TP_WORLD_CELL_LISTS), check = tp_r16(vertices + 6u) | (uint32_t)tp_r16(vertices + 14u) << 16;
-    const int move = question == TP_HOOK_SWEEP_CELL, ray = question == TP_HOOK_RAY_CELL;
-    if (radius < 0) radius = 0;
+    const int level[3] = { to[0], to[1], to[2] > from[2] ? to[2] : from[2] };
+    q.from = from; q.to = to; q.n = 0;
+    q.move = question == TP_HOOK_SWEEP_CELL; q.ray = question == TP_HOOK_RAY_CELL;
+    q.radius = radius < 0 ? 0 : radius;
     /* where a ball meets a plane is up to one radius from its middle, and the face up to one more from there, across */
-    const int reach = radius + (ray ? SC_MARGIN : SC_SLACK + (move ? radius / 2 : 0));
-    int lo[3], hi[3], level[3] = { to[0], to[1], to[2] > from[2] ? to[2] : from[2] };
-    uint32_t n = 0;
+    q.reach = q.radius + (q.ray ? SC_MARGIN : SC_SLACK + (q.move ? q.radius / 2 : 0));
     if (vertices != S.tables || check != S.check) sc_reread(vertices, check);
-    const int stands = move && (tp_r32(TP_MOVE_FLAGS) & TP_MOVE_JIM) && sc_stands(from, radius);
+    q.level = q.move && (tp_r32(TP_MOVE_FLAGS) & TP_MOVE_JIM) && sc_stands(from, q.radius) ? level : NULL;
     if (!++S.question) { memset(S.asked, 0, S.n.faces * sizeof *S.asked); memset(S.used, 0, sizeof S.used); S.question = 1u; }
     for (int k = 0; k < 3; ++k) {
-        lo[k] = (from[k] < to[k] ? from[k] : to[k]) - reach;
-        hi[k] = (from[k] > to[k] ? from[k] : to[k]) + reach;
+        q.lo[k] = (from[k] < to[k] ? from[k] : to[k]) - q.reach;
+        q.hi[k] = (from[k] > to[k] ? from[k] : to[k]) + q.reach;
         if (!cell) continue;
         const int c0 = cell[k] * (1 << bits[k]) - SC_MARGIN, c1 = (cell[k] + 1) * (1 << bits[k]) + SC_MARGIN;
-        if (lo[k] < c0) lo[k] = c0;
-        if (hi[k] > c1) hi[k] = c1;
+        if (q.lo[k] < c0) q.lo[k] = c0;
+        if (q.hi[k] > c1) q.hi[k] = c1;
     }
-    const int x0 = lo[0] < 0 ? 0 : lo[0] >> SC_SQUARE, x1 = hi[0] > 32767 ? (int)SC_SQUARES - 1 : hi[0] >> SC_SQUARE;
-    const int y0 = lo[1] < 0 ? 0 : lo[1] >> SC_SQUARE, y1 = hi[1] > 32767 ? (int)SC_SQUARES - 1 : hi[1] >> SC_SQUARE;
+    const int x0 = q.lo[0] < 0 ? 0 : q.lo[0] >> SC_SQUARE, x1 = q.hi[0] > 32767 ? (int)SC_SQUARES - 1 : q.hi[0] >> SC_SQUARE;
+    const int y0 = q.lo[1] < 0 ? 0 : q.lo[1] >> SC_SQUARE, y1 = q.hi[1] > 32767 ? (int)SC_SQUARES - 1 : q.hi[1] >> SC_SQUARE;
     for (int y = y0; y <= y1; ++y) for (int x = x0; x <= x1; ++x) {
-        const uint32_t q = (uint32_t)y * SC_SQUARES + (uint32_t)x;
-        for (uint32_t k = S.square[q]; k < S.square[q + 1u]; ++k) {
+        const uint32_t at = (uint32_t)y * SC_SQUARES + (uint32_t)x;
+        for (uint32_t k = S.square[at]; k < S.square[at + 1u]; ++k) {
             const uint32_t f = S.in_square[k];
-            const sc_box *b = &S.box[f];
             if (S.asked[f] == S.question) continue;
             S.asked[f] = S.question;
-            if (b->lo[0] > hi[0] || b->hi[0] < lo[0] || b->lo[1] > hi[1] || b->hi[1] < lo[1] || b->lo[2] > hi[2] || b->hi[2] < lo[2] ||
-                !sc_near_box(b, from, to, reach) || !(ray || sc_meets(&S.face[f], from, to, radius, move, stands ? level : NULL))) continue;
-            if (n >= SC_LIST || n >= S.slots) { S.full = 1; continue; }
-            near_it[n++] = f;
-            if (S.slot_of[f] != SC_NONE) S.used[S.slot_of[f]] = S.question;          /* these stay */
+            sc_need(&q, f);
         }
     }
-    for (uint32_t k = 0; k < n; ++k) {
-        const uint32_t s = sc_place_face(near_it[k], faces, vertices, normals);
+    for (uint32_t b = 0; b < SC_BOXES; ++b) {
+        if (!S.solid[b] || sc_beyond(&S.around[b], &q)) continue;
+        for (uint32_t k = 0; k < (S.solid[b] == 1u ? 2u : SC_SIDES); ++k) sc_need(&q, S.n.faces + b * SC_SIDES + k);
+    }
+    for (uint32_t k = 0; k < q.n; ++k) {
+        const uint32_t s = sc_place_face(q.list[k], faces, vertices, normals);
         S.used[s] = S.question;
         tp_w16(list + 2u * k, (uint16_t)s);
     }
-    tp_w16(list + 2u * n, SC_NONE);
-    for (uint32_t k = 0; k < n; ++k) for (uint32_t j = 0; j < 3u; ++j) {
-        const uint16_t b = S.face[near_it[k]].beside[j];
-        sc_link(faces, S.slot_of[near_it[k]], j, b == SC_NONE ? SC_NONE : S.slot_of[b]);
+    tp_w16(list + 2u * q.n, SC_NONE);
+    for (uint32_t k = 0; k < q.n; ++k) for (uint32_t j = 0; j < 3u; ++j) {
+        const uint16_t b = S.face[q.list[k]].beside[j];
+        sc_link(faces, S.slot_of[q.list[k]], j, b == SC_NONE ? SC_NONE : S.slot_of[b]);
     }
     tp_w16(vertices + 6u, (uint16_t)S.check);
     tp_w16(vertices + 14u, (uint16_t)(S.check >> 16));
-    if (n > S.most_near) S.most_near = n;
+    if (q.n > S.most_near) S.most_near = q.n;
+}
+
+int tp_scene_ready(void) { return sc_here() && S.sheets; }
+
+/* The highest floor of the scenery at a place or under it; its kind: 0, or 3 Crash's slime */
+int tp_scene_floor(const float at[3], float *high, int *kind) {
+    int found = 0;
+    if (!S.data || at[0] < 0.0f || at[1] < 0.0f || at[0] > 32767.0f || at[1] > 32767.0f) return 0;
+    const uint32_t q = ((uint32_t)at[1] >> SC_SQUARE) * SC_SQUARES + ((uint32_t)at[0] >> SC_SQUARE);
+    for (uint32_t k = S.square[q]; k < S.square[q + 1u]; ++k) {
+        const uint32_t f = S.in_square[k];
+        const int16_t *n = S.normal[S.face[f].normal].at;
+        if (n[2] < 2048 || (float)S.box[f].lo[2] > at[2] || (found && (float)S.box[f].hi[2] <= *high)) continue;
+        const int16_t *v[3] = { S.point[S.face[f].v[0]].at, S.point[S.face[f].v[1]].at, S.point[S.face[f].v[2]].at };
+        int in = 1;
+        for (int j = 0; j < 3 && in; ++j) {
+            const int16_t *a = v[j], *b = v[(j + 1) % 3];
+            in = ((float)b[0] - a[0]) * (at[1] - a[1]) - ((float)b[1] - a[1]) * (at[0] - a[0]) >= -0.5f;
+        }
+        const float z = (float)v[0][2] - ((float)n[0] * (at[0] - v[0][0]) + (float)n[1] * (at[1] - v[0][1])) / (float)n[2];
+        if (!in || z > at[2] || (found && z <= *high)) continue;
+        *high = z; *kind = S.face[f].surface == SC_NONE ? 0 : S.face[f].surface;
+        found = 1;
+    }
+    return found;
+}
+
+/* A thing's box, in whole units: where it is now. how: 0 it is gone, 1 only its top is solid, 2 all of it. The game may go on
+ * asking about a face it knows by its number, so what the tables hold of the box moves with it */
+void tp_scene_box(uint32_t b, const int *lo, const int *hi, int how) {
+    if (b >= SC_BOXES || !S.data || S.n.version != SC_WHOLE) return;
+    sc_box *a = &S.around[b];
+    const int low[3] = { how ? lo[0] : 0, how ? lo[1] : 0, how ? lo[2] : -32000 }, high[3] = { how ? hi[0] : 0, how ? hi[1] : 0, how ? hi[2] : -32000 };
+    if (S.solid[b] == how && (!how || (a->lo[0] == lo[0] && a->lo[1] == lo[1] && a->lo[2] == lo[2] &&
+                                       a->hi[0] == hi[0] && a->hi[1] == hi[1] && a->hi[2] == hi[2]))) return;
+    S.solid[b] = (uint8_t)how;
+    for (int k = 0; k < 3; ++k) { a->lo[k] = (int16_t)low[k]; a->hi[k] = (int16_t)high[k]; }
+    for (uint32_t c = 0; c < 8u; ++c) for (int k = 0; k < 3; ++k) S.point[S.n.points + 8u * b + c].at[k] = c >> k & 1u ? a->hi[k] : a->lo[k];
+    const uint32_t vertices = tp_r32(TP_WORLD_VERTICES);
+    const int ours = vertices == S.tables && S.check == (tp_r16(vertices + 6u) | (uint32_t)tp_r16(vertices + 14u) << 16);
+    for (uint32_t k = 0; k < SC_SIDES; ++k) {
+        const uint32_t f = S.n.faces + b * SC_SIDES + k;
+        const sc_place *p[3] = { &S.point[S.face[f].v[0]], &S.point[S.face[f].v[1]], &S.point[S.face[f].v[2]] };
+        for (int j = 0; j < 3; ++j) {
+            S.box[f].lo[j] = p[0]->at[j] < p[1]->at[j] ? p[0]->at[j] < p[2]->at[j] ? p[0]->at[j] : p[2]->at[j] : p[1]->at[j] < p[2]->at[j] ? p[1]->at[j] : p[2]->at[j];
+            S.box[f].hi[j] = p[0]->at[j] > p[1]->at[j] ? p[0]->at[j] > p[2]->at[j] ? p[0]->at[j] : p[2]->at[j] : p[1]->at[j] > p[2]->at[j] ? p[1]->at[j] : p[2]->at[j];
+        }
+        if (!ours || S.slot_of[f] == SC_NONE) continue;
+        sc_corners(f, S.slot_of[f], vertices);
+        sc_changed((uint32_t)S.slot_of[f] << 16 | f);
+    }
+    S.ground_at[0] = -1;                                     /* sc_stands asks again */
+    if (!ours) return;
+    tp_w16(vertices + 6u, (uint16_t)S.check);
+    tp_w16(vertices + 14u, (uint16_t)(S.check >> 16));
 }
 
 void tp_scene_solid(CPUState *cpu, uint32_t address) {

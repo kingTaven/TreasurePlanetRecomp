@@ -7,6 +7,7 @@
 #include <stddef.h>
 #include <stdint.h>
 void tp_watch_frame(void);
+unsigned tp_watch_loads(void);                            /* how often a level's data came in; counts with the console off too */
 void tp_watch_data_loaded(void);                              /* from tp_gamelog.c: */
 void tp_watch_load_started(void);                             /*   the level's files start loading */
 void tp_watch_movie(const char *name);                        /*   its intro movie starts */

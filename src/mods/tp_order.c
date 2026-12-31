@@ -199,6 +199,33 @@ static void or_put(uint32_t from, uint32_t first, uint32_t then) {     /* from: 
     if (O.pairs < OR_PAIRS) O.pair[O.pairs++] = (or_pair){ (uint16_t)first, (uint16_t)then, 1u, 0u };
 }
 
+/* The furthest dot in each square of the finished buffer (0: one with nothing), and with it a quick answer: is all of a polygon behind what is
+ * there, also a dot further on each side, as or_compare looks? 1 only when that is certain. In a Crash level it is three out of four */
+#define OR_TILE 8
+int tp_order_plain;                          /* the tests: without the quick answer */
+static float or_far[(TP_ORDER_HIGH + OR_TILE - 1) / OR_TILE][(TP_ORDER_WIDE + OR_TILE - 1) / OR_TILE];
+static void or_tiles(void) {
+    for (int v = 0; v < TP_ORDER_HIGH; v += OR_TILE) for (int u = 0; u < O.wide; u += OR_TILE) {
+        float far_one = 1e6f;
+        for (int y = v; y < v + OR_TILE && y < TP_ORDER_HIGH; ++y) for (int x = u; x < u + OR_TILE && x < O.wide; ++x) far_one = or_least(far_one, O.depth[y][x]);
+        or_far[v / OR_TILE][u / OR_TILE] = far_one * OR_SAME;
+    }
+}
+static int or_is_hidden(const or_polygon *p) {
+    int y0;
+    const int y1 = or_rows(p, 1.0f, &y0);
+    const int x0 = or_from(or_least(p->x[0], or_least(p->x[1], p->x[2])) - 1.0f), x1 = or_to(or_most(p->x[0], or_most(p->x[1], p->x[2])) + 1.0f);
+    if (y0 > y1 || x0 > x1) return 0;
+    for (int v = y0 / OR_TILE; v <= y1 / OR_TILE; ++v) {
+        const int top = v * OR_TILE, y = p->down > 0.0f ? (top + OR_TILE - 1 < y1 ? top + OR_TILE - 1 : y1) : (top > y0 ? top : y0);
+        for (int u = x0 / OR_TILE; u <= x1 / OR_TILE; ++u) {
+            const int left = u * OR_TILE, x = p->across > 0.0f ? (left + OR_TILE - 1 < x1 ? left + OR_TILE - 1 : x1) : (left > x0 ? left : x0);
+            if (or_depth(p, (float)x, (float)y) * 1.0001f >= or_far[v][u]) return 0;      /* its nearest dot in this square; a little nearer for the rounding */
+        }
+    }
+    return 1;
+}
+
 /* One polygon at each of its dots: does it show (a dot further on each side: a sliver may cover the middle of none), what
  * comes before it or after it, on which side of a thing is it */
 static void or_compare(uint32_t i) {
@@ -258,6 +285,10 @@ static uint32_t or_ready_now(uint32_t i, uint32_t b) {
     return p->bucket > b ? p->bucket : b;
 }
 
+/* Those still to draw, side by side: what each waits for, and which it is. A ring makes the whole of it be searched, some hundred times a picture */
+static uint32_t or_waits[65536];
+static uint16_t or_who[65536];
+
 uint32_t tp_order_make(void) {
     uint32_t b = 0, n = 0, all = 0;
     for (uint32_t i = O.polygons; i-- > 0;) {                /* the sky first, the file's first on top */
@@ -267,10 +298,11 @@ uint32_t tp_order_make(void) {
         O.order[n++] = (uint16_t)i;
     }
     const uint32_t skies = n;
+    or_tiles();
     for (uint32_t i = 0; i < O.polygons; ++i) {
         or_polygon *p = &O.polygon[i];
         if (p->done) continue;
-        if (p->thin) p->shows = 1; else or_compare(i);
+        if (p->thin) p->shows = 1; else if (tp_order_plain || p->how & TP_ORDER_KEEP || !or_is_hidden(p)) or_compare(i);
         if (p->shows || (p->how & TP_ORDER_KEEP)) ++all; else p->done = 1;
     }
     for (uint32_t k = 0; k < O.pairs; ++k) {
@@ -279,22 +311,30 @@ uint32_t tp_order_make(void) {
         ++O.polygon[q->then].before; O.polygon[q->then].wait += q->dots;
     }
     memset(or_ready, 0, sizeof or_ready);
-    for (uint32_t i = 0; i < O.polygons; ++i) if (!O.polygon[i].done && !O.polygon[i].before) b = or_ready_now(i, b);
+    uint32_t left = 0;
+    for (uint32_t i = 0; i < O.polygons; ++i) if (!O.polygon[i].done) {
+        O.polygon[i].place = (uint16_t)left; or_who[left] = (uint16_t)i; or_waits[left++] = O.polygon[i].wait;       /* its place in that list until it is drawn */
+        if (!O.polygon[i].before) b = or_ready_now(i, b);
+    }
     /* the furthest of the ready ones, one after the other. None ready: they go round in a ring, and the one that spoils the fewest dots is next */
     while (n < skies + all) {
         while (b > 0u && !or_ready[b]) --b;
         uint32_t i = or_ready[b];
         if (i) or_ready[b] = O.polygon[--i].next;
         else {
-            uint32_t least = UINT32_MAX;
-            for (uint32_t k = 0; k < O.polygons; ++k) if (!O.polygon[k].done && O.polygon[k].wait < least) { least = O.polygon[k].wait; i = k; }
+            uint32_t least = UINT32_MAX, k = 0;
+            for (uint32_t j = 0; j < left; ++j) least = or_waits[j] < least ? or_waits[j] : least;
+            while (or_waits[k] != least) ++k;
+            i = or_who[k];
         }
         or_polygon *p = &O.polygon[i];
+        or_waits[p->place] = UINT32_MAX;
         p->done = 1; p->place = (uint16_t)n;
         O.order[n++] = (uint16_t)i;
         for (uint32_t k = p->pair; k; k = O.pair[k - 1u].next) {
             or_polygon *q = &O.polygon[O.pair[k - 1u].then];
             q->wait -= O.pair[k - 1u].dots;
+            if (!q->done) or_waits[q->place] = q->wait;
             if (!--q->before && !q->done) b = or_ready_now(O.pair[k - 1u].then, b);
         }
     }

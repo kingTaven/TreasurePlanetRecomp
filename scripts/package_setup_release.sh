@@ -76,7 +76,7 @@ case "${ARTIFACT_TAG}" in
 esac
 for _tool in crash/{make_crash,jim_disc,crash1_common,crash1_export,crash1_world,crash1_zones}.py \
              crash/{crash_bones,crash_mesh,crash_ride,crash_space,crash_to_tp,ride_bones,tpcr_blob}.py \
-             levels/{tp_customlevel,tp_crashlevel,tp_crashscene,tp_crashtex,tp_decimate,tp_package}.py \
+             levels/{tp_customlevel,tp_crashlevel,tp_crashscene,tp_crashtex,tp_crashthings,tp_decimate,tp_package}.py \
              levels/{tp_lpf,tp_lpf_patch,tp_place,tp_points,tp_world}.py levels/cortex_power_1.toml; do
   EXTRA_PROJECT+=(--project-file "tools/${_tool}")
 done
@@ -114,4 +114,5 @@ exec bash "${PACKAGER}" \
   --project-file codegen_setup.h \
   --project-file README.md \
   --project-dir seeds \
+  --project-dir aot \
   "${EXTRA_PROJECT[@]}"

@@ -43,10 +43,14 @@ sys.path.insert(0, os.path.join(os.path.dirname(HERE), 'crash'))
 import crash1_world as CW, crash1_zones as CZ
 from crash1_common import colinfo, eid_name, rgninfo, uv_quad
 from tp_crashlevel import START_ABOVE_FLOOR, cross, norm, solid_from_drawn, sub
+from tp_crashthings import Things
 from tp_crashtex import raw_region
 
-MAGIC, VERSION = b'TPSC', 1
+MAGIC = b'TPSC'                                                     # version 1; 2: with its pictures (Pictures.block) and things (tp_crashthings.py) after the tables
 SPARE = (960, 256, 64, 256)                                        # x, y, width, height in VRAM halfwords and rows
+EMPTY = ((960, 160, 64, 96), (928, 256, 32, 224))                  # nothing is ever there in a level (looked at in Level 2, playing and paused)
+STRIPS = ((128, 240, 384, 16), (0, 497, 512, 15))                  # nor under the game's two pictures: room for palettes, but for what Crash's spin keeps there (tools/crash/crash_to_tp.py, SPIN_TEX_Y)
+CELL = (16, 32)                                                    # pictures loaded when they come into view: a place's halfwords and rows
 FOG_ROWS = 16                                                      # a 4-bit scenery palette and its fogged copies under it
 CLUSTER = 512                                                      # world units: triangles drawn or left out together
 OPAQUE = 3                                                         # colinfo's semi_trans: 0 average, 1 add, 2 subtract
@@ -144,16 +148,16 @@ class Packer:
 
 class Textures:
     """every texture region the level names -> its place in VRAM; the pictures and palettes as VRAM edits"""
-    def __init__(self, S, tpages, areas):
+    def __init__(self, S, tpages, areas, more=()):
+        """more: [(region key, rgninfo)] beside the scenery's"""
         self.areas = areas
         self.regions = {}                                          # region key -> (width, height, rows of 15-bit colors)
         self.where = {}                                            # rows -> (x, y, bits, clut)
-        for s in S.values():
-            for p in s['polygons']:
-                for key, rgn in self.frames(s, p):
-                    if key and key not in self.regions and key[0] in tpages:
-                        w, h, _, rows = raw_region(tpages[key[0]], key[1], rgn, uv_quad)
-                        self.regions[key] = (w, h, tuple(map(tuple, rows)))
+        for used in itertools.chain((self.frames(s, p) for s in S.values() for p in s['polygons']), [more]):
+            for key, rgn in used:
+                if key and key not in self.regions and key[0] in tpages:
+                    w, h, _, rows = raw_region(tpages[key[0]], key[1], rgn, uv_quad)
+                    self.regions[key] = (w, h, tuple(map(tuple, rows)))
         self.edits = []
         self.pack()
 
@@ -171,7 +175,8 @@ class Textures:
                          r['offs_y'], r['uv_idx'] % 25), r))
         return out
 
-    def pack(self):
+    def indexed(self, room):
+        """room(n) -> x, y in VRAM for a palette of n colors. -> {picture: (bits, palette, rows of halfwords)}; the palettes as VRAM edits"""
         pictures = {r: (w, h) for w, h, r in self.regions.values()}
         colors = {r: frozenset(c for row in r for c in row) for r in pictures}
         self.holes = {r for r in pictures if 0 in colors[r]}       # color 0 is not drawn: what is behind shows there
@@ -185,33 +190,36 @@ class Textures:
             member[r] = i
         own = {}                                                   # 16-color palettes: equal sets share one
         for r in small: own.setdefault(colors[r], None)
-        packer = Packer(self.areas)
         clut = lambda x, y: x >> 4 | y << 6
         order = lambda cs, n: sorted(cs) + [0] * (n - len(cs))
         tables = []
         for cs in shared:
-            pal = order(cs, 256); x, y = packer.palette(256)
+            pal = order(cs, 256); x, y = room(256)
             self.edits.append((x, y, [pal])); tables.append((clut(x, y), {c: i for i, c in reversed(list(enumerate(pal)))}))
         for cs in own:
-            pal = order(cs, 16); x, y = packer.palette(16)
+            pal = order(cs, 16); x, y = room(16)
             self.edits.append((x, y, [pal])); own[cs] = (clut(x, y), {c: i for i, c in reversed(list(enumerate(pal)))})
+        out = {}
         for r in sorted(pictures, key=lambda r: (-pictures[r][1], -pictures[r][0], r)):
-            w, h = pictures[r]
+            w = pictures[r][0]
             if r in member:
                 at, index = tables[member[r]]
-                x, y = packer.picture(w // 2, h)
-                rows = [[index[row[k]] | index[row[k + 1]] << 8 for k in range(0, w, 2)] for row in r]
-                self.where[r] = (x, y, 8, at)
+                out[r] = 8, at, [[index[row[k]] | index[row[k + 1]] << 8 for k in range(0, w, 2)] for row in r]
             else:
                 at, index = own[colors[r]]
-                x, y = packer.picture(w // 4, h, 64)
-                rows = [[index[row[k]] | index[row[k + 1]] << 4 | index[row[k + 2]] << 8 | index[row[k + 3]] << 12
-                         for k in range(0, w, 4)] for row in r]
-                self.where[r] = (x, y, 4, at)
+                out[r] = 4, at, [[index[row[k]] | index[row[k + 1]] << 4 | index[row[k + 2]] << 8 | index[row[k + 3]] << 12
+                                  for k in range(0, w, 4)] for row in r]
+        self.report = f'{len(pictures)} pictures ({len(small)} in 4 bits, {len(large)} in 8) with {len(own)} + {len(shared)} palettes'
+        return out
+
+    def pack(self):
+        packer = Packer(self.areas)
+        for r, (bits, at, rows) in self.indexed(packer.palette).items():
+            x, y = packer.picture(len(rows[0]), len(rows), 64 if bits == 4 else 0)
+            self.where[r] = (x, y, bits, at)
             self.edits.append((x, y, rows))
-        self.report = (f'{len(pictures)} pictures ({len(small)} in 4 bits, {len(large)} in 8) with {len(own)} + {len(shared)} '
-                       f'palettes, {packer.used} of {len({(i, j) for x, y, w, h in self.areas for j in range(y, y + h) for i in range(x, x + w)})} '
-                       f'free halfwords of VRAM')
+        self.report += (f', {packer.used} of {len({(i, j) for x, y, w, h in self.areas for j in range(y, y + h) for i in range(x, x + w)})} '
+                        f'free halfwords of VRAM')
 
     def frame(self, key, rgn, blend):
         """one frame's packet words: the corners' u | v << 8, the palette, the page"""
@@ -223,14 +231,72 @@ class Textures:
         return struct.pack('<6H', *(u0 + u | v0 + v << 8 for u, v in q), at, page, 0)
 
 
-def drawn(S, tpages, place, sky_scale, areas, black):
-    """black: rooms' boxes that are black from outside. -> the drawing tables: (vertices, triangles, textures, frames, clusters, sky clusters, Textures, [(positions, None or
-    the see-through picture)])"""
-    tx = Textures(S, tpages, areas)
+class Pictures(Textures):
+    """the same for a level with more pictures than VRAM has room for: they stay in the file, and tp_scene.c loads each when
+    it comes into view, into one or more of the places of CELL size. Only the palettes keep a place"""
+    def pack(self):
+        cw, ch = CELL
+        free = [bytearray(1024) for _ in range(512)]
+        def mark(places, what):
+            for x, y, w, h in places:
+                for row in free[y:y + h]: row[x:x + w] = what * w
+        mark(self.areas, b'\1')
+        self.cells = [(x, y) for y in range(0, 512, ch) for x in range(0, 1024, cw) if all(all(row[x:x + cw]) for row in free[y:y + ch])]
+        mark(((x, y, cw, ch) for x, y in self.cells), b'\0'); mark(STRIPS, b'\1')
+        room = {256: [], 16: []}                                   # palettes: in the strips first, then in what is too low for a picture's place
+        for y in sorted(range(512), key=lambda y: not any(a <= y < a + h for _, a, _, h in STRIPS)):
+            x = 0
+            while x < 1024:
+                n = next((n for n in room if x + n <= 1024 and all(free[y][x:x + n])), 0)
+                if n: room[n].append((x, y))
+                x += n or 16
+        def palette(n):
+            if not room[n] and n == 16 and room[256]: x, y = room[256].pop(0); room[16] = [(x + k, y) for k in range(0, 256, 16)]
+            if not room[n]: raise ValueError('no room for the palettes')
+            return room[n].pop(0)
+        self.sheets, shelves = [], []                              # a sheet: (cells wide, cells high, rows); small pictures share one
+        for r, (bits, at, rows) in self.indexed(palette).items():
+            w, h = len(rows[0]), len(rows)
+            wide, high = -(-w // cw), -(-h // ch)
+            if wide > 2 or high > 2: raise ValueError(f'a picture of {w} x {h} halfwords: more than 2 x 2 places')
+            spot = next((s for s in shelves if s[1] + w <= cw and s[2] + h <= ch and h <= s[3]), None) if wide == high == 1 else None
+            if not spot and wide == high == 1 and (w <= cw // 2 or h <= ch // 2):
+                low = next((s for s in shelves if s[4] and s[2] + s[3] + h <= ch), None)          # a new row in a sheet that has room under its last one
+                if low: spot = [low[0], 0, low[2] + low[3], h, True]; low[4] = False; shelves.append(spot)
+            if spot: n, x, y = spot[:3]; spot[1] += w
+            else:
+                n, x, y = len(self.sheets), 0, 0
+                self.sheets.append((wide, high, [[0] * (wide * cw) for _ in range(high * ch)]))
+                if wide == high == 1: shelves.append([n, w, 0, h, True])
+            for k, row in enumerate(rows): self.sheets[n][2][y + k][x:x + w] = row
+            self.where[r] = (n, x, y, bits, at)
+        self.report += f' on {len(self.sheets)} sheets, {sum(w * h for w, h, _ in self.sheets)} places of {cw} x {ch} in all, {len(self.cells)} of them at a time'
+
+    def frame(self, key, rgn, blend):
+        """its numbers as Textures has them, but from the corner of its sheet, which the last one names"""
+        n, x, y, bits, at = self.where[self.regions[key][2]]
+        q = uv_quad(rgn['uv_idx'])[:3]
+        page = (blend if blend != OPAQUE else 0) << 5 | (1 if bits == 8 else 0) << 7
+        return struct.pack('<6H', *(x * (16 // bits) + u | y + v << 8 for u, v in q), at, page, n + 1)
+
+    def block(self):
+        """"TPPC", u32 bytes, cells, sheets, palettes, colors, halfwords; the cells (u16 x, y), the sheets (u16 cells wide, high, u32 first halfword), the palettes (u16 x, y, colors, 0),
+        their colors, the pictures"""
+        colors, table, sheets, words = [], [], [], []
+        for x, y, (row,) in self.edits: table.append(struct.pack('<4H', x, y, len(row), 0)); colors += row
+        for w, h, rows in self.sheets: sheets.append(struct.pack('<2HI', w, h, len(words))); words += itertools.chain(*rows)
+        body = (b''.join(struct.pack('<2H', *c) for c in self.cells) + b''.join(sheets) + b''.join(table) + struct.pack(f'<{len(colors)}H', *colors)
+                + struct.pack(f'<{len(words)}H', *words))
+        return struct.pack('<4s6I', b'TPPC', 28 + len(body), len(self.cells), len(self.sheets), len(table), len(colors), len(words)) + body
+
+
+def drawn(S, tpages, place, sky_scale, areas, black, things=None):
+    """black: rooms' boxes that are black from outside; things: a tp_crashthings.Things. -> the drawing tables: (vertices, triangles, textures, frames, clusters, sky clusters,
+    Textures, [(positions, None or the see-through picture)], the texture for a thing's picture)"""
+    tx = Pictures(S, tpages, areas, things.regions) if things else Textures(S, tpages, areas)
     frames, frame_at, textures, texture_at = [], {}, [], {}
-    def texture(s, p):
-        col = colinfo(s['words'][p['tinf']])
-        fr = tx.frames(s, p)
+    def texture(s, p): return number(colinfo(s['words'][p['tinf']]), tx.frames(s, p), p)
+    def number(col, fr, p):
         if not fr or any(k not in tx.regions for k, _ in fr): cmd, run, mask, period, phase = 0x30 | HIDES, (), 0, 0, 0
         else:
             blend = col['semi_trans']
@@ -280,7 +346,7 @@ def drawn(S, tpages, place, sky_scale, areas, black):
         P = [(-x * sky_scale, -z * sky_scale, y * sky_scale) for x, y, z in CW.world_positions(s)]
         cluster([([P[c] for c in p['corners']], [s['vertices'][c]['rgb'] for c in p['corners']], texture(s, p)) for p in s['polygons']])
         nsky += 1
-    return vertices, triangles, textures, frames, clusters, nsky, tx, solid
+    return vertices, triangles, textures, frames, clusters, nsky, tx, solid, lambda picture, color: number(colinfo(color), [picture] if picture else [], None)
 
 
 class Crash:
@@ -524,9 +590,9 @@ def skirts(drawn):
     return out
 
 
-def solid_mesh(tris):
+def solid_mesh(tris, surface=lambda t: 0xFFFF):
     """triangles (three corner places each) -> (vertices, faces, normals) as the game's collision tables hold
-    them, each face with the ones across its edges; whole numbers, flat ones left out"""
+    them, each face with the ones across its edges; whole numbers, flat ones left out. surface: (a face's corners) -> its kind"""
     index, vertices, faces, normals = {}, [], [], []
     for t in dict.fromkeys(tuple(tuple(round(c) for c in p) for p in t) for t in tris):
         n = cross(sub(t[1], t[0]), sub(t[2], t[0])); l = norm(n)
@@ -545,7 +611,7 @@ def solid_mesh(tris):
             a, b = v[k], v[(k + 1) % 3]                            # way; not this face's own back; the flattest first
             c = [g for g in runs[(b, a)] if set(faces[g]) != set(v)]
             near.append(max(c, key=lambda g: sum(normals[f][j] * normals[g][j] for j in range(3))) if c else 0xFFFF)
-        out.append(struct.pack('<8H', *v, f, *near, 0xFFFF))
+        out.append(struct.pack('<8H', *v, f, *near, surface([vertices[p] for p in v])))
     return ([struct.pack('<4h', *p, 0) for p in vertices], out, [struct.pack('<4h', *(round(4096 * x) for x in n), 0) for n in normals])
 
 
@@ -567,10 +633,11 @@ def rooms(entries, S, place):
     return out, [(lo, hi) for lo, hi in plain if any(all(lo[k] <= to[k] + 1 and hi[k] >= at[k] - 1 for k in range(3)) for at, to in boxes)]
 
 
-def write_file(vertices, triangles, textures, frames, clusters, nsky, room, sv, sf, sn):
-    head = MAGIC + struct.pack('<11I', VERSION, len(vertices), len(triangles), len(textures), len(frames), len(clusters), nsky,
+def write_file(vertices, triangles, textures, frames, clusters, nsky, room, sv, sf, sn, things=b''):
+    """things: the blocks of version 2"""
+    head = MAGIC + struct.pack('<11I', 2 if things else 1, len(vertices), len(triangles), len(textures), len(frames), len(clusters), nsky,
                                len(room), len(sv), len(sf), len(sn))
-    return head + b''.join(b''.join(t) for t in (vertices, triangles, textures, frames, clusters, room, sv, sf, sn))
+    return head + b''.join(b''.join(t) for t in (vertices, triangles, textures, frames, clusters, room, sv, sf, sn)) + things
 
 
 def slots(m):
@@ -585,8 +652,8 @@ def slots(m):
     for k in ('objects', 'chunks', 't1', 't6', 't7', 't8', 't9', 't10', 't11', 't12', '_t12_order'): m[k] = []
 
 
-def build(nsf, at, scale, areas):
-    """areas: free_vram's -> (scenery file, VRAM edits, entities, place(x, y, z) -> whole world units, (x0, y0, z0,
+def build(nsf, at, scale, areas, things=False, level=0):
+    """areas: free_vram's; things: Crash's own crates, doors, robots and so on too, from Crash's level of that number -> (scenery file, VRAM edits, entities, place(x, y, z) -> whole world units, (x0, y0, z0,
     x1, y1, z1), what was built)"""
     entries, tpages = CW.level_from_files(nsf)
     S = CW.sections(entries)
@@ -594,11 +661,13 @@ def build(nsf, at, scale, areas):
     start = next((e['points'][0] for e in ents if e['type'] == 0), None)
     if start is None: sys.exit('the Crash level has no start (no entity of type 0)')
     floor = CZ.floor_finder(S)(*start)
-    if floor is None: sys.exit('no scenery under Crash\'s start')
+    if floor is None: floor = start[1] - 164                       # nothing drawn there (some bosses' places): as far under it as in Cortex Power
     def place(x, y, z):                                            # tp_crashlevel.placer, not rounded
         return (at[0] - (x - start[0]) * scale, at[1] - (z - start[2]) * scale, at[2] - START_ABOVE_FLOOR + (y - floor) * scale)
     room, black = rooms(entries, S, place)
-    vertices, triangles, textures, frames, clusters, nsky, tx, tris = drawn(S, tpages, place, scale, areas, black)
+    own = Things(entries, tpages) if things else None
+    vertices, triangles, textures, frames, clusters, nsky, tx, tris, texture = drawn(S, tpages, place, scale, areas, black, own)
+    block = own.write(texture, place(start[0], floor, start[2]), (start[0], floor, start[2]), scale, level) if own else b''
     crash = Crash(CZ.collision_boxes(entries), place)
     ground = ground_pictures(tris, crash)
     seen = [tuple(tuple(p) for p in t) for t, picture in tris if picture is None or picture in ground]
@@ -606,11 +675,15 @@ def build(nsf, at, scale, areas):
     bridge = bridges(solid, crash)
     rail = rails(solid + [t for t, wide in bridge if wide > 40], [t for t, wide in bridge if wide <= 40], crash) + skirts(seen)
     bridge = [t for t, _ in bridge]
-    sv, sf, sn = solid_mesh(solid + bridge + rail)
-    geo = write_file(vertices, triangles, textures, frames, clusters, nsky, room, sv, sf, sn)
+    def slime(t):
+        kinds = crash.at(*(sum(p[k] for p in t) / 3 for k in range(3)), FLOOR_NEAR)
+        return CZ.SLIME if CZ.SLIME in kinds and CZ.FLOOR not in kinds else 0xFFFF
+    sv, sf, sn = solid_mesh(solid + bridge + rail, slime) if things else solid_mesh(solid + bridge + rail)
+    geo = write_file(vertices, triangles, textures, frames, clusters, nsky, room, sv, sf, sn, tx.block() + block if own else b'')
     pts = [p for t, _ in tris for p in t]
     extent = tuple(min(p[k] for p in pts) for k in range(3)) + tuple(max(p[k] for p in pts) for k in range(3))
     what = (f'{len(tris)} triangles, all of them, in {len(clusters)} clusters, {len(textures)} textures ({len(frames)} frames); {tx.report}; '
             f'{len(sf)} solid faces, {len(ground)} see-through picture(s) and {len(rail)} faces of undrawn walls and {len(bridge)} of undrawn floors among them; '
             f'{len(room)} zones with a sky or a color behind; scenery file {len(geo)} bytes')
-    return geo, tx.edits, ents, lambda *p: tuple(round(v) for v in place(*p)), extent, what
+    if own: what += '; ' + own.report
+    return geo, [] if own else tx.edits, ents, lambda *p: tuple(round(v) for v in place(*p)), extent, what
